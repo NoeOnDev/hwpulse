@@ -332,6 +332,10 @@ Revisión de punta a punta de la app y de la extensión en un GNOME Shell anidad
 
 **Estado 9c (2026-11-27):** completada. La barra lateral lleva el icono de cada página y los grupos Hardware, Sistema y Herramientas; la app usa los iconos que instala la extensión (y, en compilaciones de desarrollo, los del repositorio). El Resumen tiene una tarjeta por componente (procesador, memoria, cada GPU, cada disco, batería, ventiladores y periféricos) con el valor principal, los secundarios debajo y la gráfica; pulsar una tarjeta abre su página. Las páginas con varios dispositivos los separan con un título (iGPU Intel y GPU NVIDIA; Ethernet, Wi-Fi y Tailscale), y Red junta descarga y subida en una gráfica de dos líneas por interfaz y oculta las desconectadas. Las gráficas muestran el valor más alto de su escala, "hace 2 min" y, al pasar el ratón, el valor y cuándo fue. Las frecuencias de 1000 MHz o más se muestran en GHz (`3.49 GHz`) en la app, la terminal y la extensión. Probado en el GNOME Shell anidado con el hardware real.
 
+**Estado 9d (2026-11-27):** completada. La página Procesos tiene un buscador (nombre, usuario o PID), ordena por cualquier columna al pulsar su cabecera (una flecha marca la columna y el sentido; pulsar otra vez invierte el orden) y muestra el icono de la aplicación de cada proceso, buscado entre las aplicaciones instaladas por su ejecutable o su identificador; los procesos sin aplicación llevan un icono genérico atenuado. El desplegable "Ordenar por" desaparece. Probado en el GNOME Shell anidado: buscar "frig" deja solo los procesos de Frigate y la cabecera "Memoria" los ordena de mayor a menor.
+
+**Fase 9 completada.**
+
 ## Pruebas
 
 - **Unitarias** con fixtures reales de este equipo: cada proveedor lee de un directorio raíz configurable.
