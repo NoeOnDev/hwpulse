@@ -52,7 +52,7 @@ Las fuentes basadas en eventos (BlueZ, fwupd, PipeWire) usan `snapshot.rs`: una 
 
 Todas las rutas se resuelven contra un `SysRoot`: `/` en producción, `fixtures/<equipo>/` en las pruebas o con `hwpulsed --sysroot`.
 
-Para añadir hardware nuevo (por ejemplo AMD) se crea un proveedor nuevo; el resto del sistema no cambia.
+Para añadir hardware nuevo se crea un proveedor nuevo; el resto del sistema no cambia. La condición es usar los **ids comunes**: lo que significa lo mismo se llama igual en todos los fabricantes (`cpu.package.temp`, `gpu.<fabricante><n>.temp`, `gpu.<fabricante><n>.usage`…), así la barra, la app y las alertas no necesitan conocer al fabricante. AMD (`k10temp` y `amdgpu`) se añadió así ([ADR 0009](adr/0009-second-vendor-amd.md)).
 
 ## Flujo de datos
 

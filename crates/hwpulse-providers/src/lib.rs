@@ -11,6 +11,7 @@
 //! files are opened once and re-read in place, nothing is read unless it is
 //! wanted, and devices that are asleep are not woken up.
 
+mod amdgpu;
 mod audio;
 mod bluetooth;
 mod cpu;
@@ -39,6 +40,7 @@ use std::sync::Arc;
 
 use hwpulse_core::{Category, MetricDescriptor, MetricId, Tier, Unit, Value};
 
+pub use amdgpu::AmdGpuProvider;
 pub use cpu::CpuProvider;
 pub use devices::{DevicesProvider, Hotplug, watch_hotplug};
 pub use disk::DiskProvider;
@@ -192,6 +194,7 @@ pub fn discover(options: &DiscoveryOptions) -> Vec<Box<dyn Provider>> {
     add(boxed(NvmeTempProvider::discover(root)), "nvme");
     add(boxed(HwmonProvider::discover(root)), "hwmon");
     add(boxed(IntelGpuProvider::discover(root)), "igpu");
+    add(boxed(AmdGpuProvider::discover(root)), "amdgpu");
     add(boxed(NetworkTrafficProvider::discover(root)), "net");
     add(boxed(NetworkLinkProvider::discover(root)), "net-link");
     add(boxed(SystemProvider::discover(root)), "system");

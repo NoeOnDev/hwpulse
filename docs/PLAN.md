@@ -276,6 +276,14 @@ Se hace por partes, cada una con su revisión y su commit:
 - **Probado en el equipo de referencia:** el diálogo de polkit apareció, la prueba empezó y su progreso se vio en la app; los cambios de frecuencia y de umbrales se aplicaron y guardaron.
 - **Fallo corregido:** un segundo `hwpulsed` ya no puede quitarle el nombre del bus al primero, lo que habría duplicado las alertas.
 
+**Estado 7d (2026-11-27):** completada ([ADR 0009](adr/0009-second-vendor-amd.md)).
+- **CPU AMD:** `k10temp` da `cpu.package.temp` (antes `cpu.tctl.temp`, que habría dejado sin dato la barra, el resumen y la alerta) y `cpu.ccd.<n>.temp`.
+- **GPU AMD:** nuevo proveedor `amdgpu`, solo con sysfs, con uso, VRAM, tres temperaturas (incluida la de la VRAM), consumo, frecuencias y ventilador, sin despertar una GPU en reposo.
+- **Fixture sintética:** `fixtures/synthetic-amd-desktop` está escrita a partir de la documentación del kernel. Con ella se comprobaron las pruebas, el daemon con `--sysroot` y la app.
+- **Sin cambios en el equipo de referencia.** Falta probarlo en hardware AMD real.
+
+**Fase 7 completada.**
+
 ## Pruebas
 
 - **Unitarias** con fixtures reales de este equipo: cada proveedor lee de un directorio raíz configurable.

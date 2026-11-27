@@ -1,0 +1,8 @@
+machine: synthetic-amd-desktop
+captured: never (synthetic, written by hand)
+source: Linux kernel documentation: Documentation/hwmon/k10temp.rst,
+  Documentation/gpu/amdgpu/thermal.rst and Documentation/gpu/amdgpu/driver-misc.rst
+describes: AMD Ryzen with two CCDs (k10temp), a discrete Radeon (card1,
+  amdgpu, runtime PM) and the integrated Radeon of the same CPU (card0)
+note: values are plausible, not measured; this fixture checks that the
+  provider layer handles AMD hardware, not the accuracy of any reading.

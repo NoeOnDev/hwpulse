@@ -124,12 +124,12 @@ enum Layout {
 fn layout(metric: &Metric, overview: bool) -> Layout {
     let segments: Vec<&str> = metric.id.split('.').collect();
     let field = segments.last().copied().unwrap_or_default();
-    // cpu.thread.3.usage, cpu.core.2.temp → compact tiles.
-    if !overview && let [_, kind @ ("thread" | "core"), number, _] = segments.as_slice() {
-        let (noun, of) = if *kind == "thread" {
-            ("Hilo", "por hilo")
-        } else {
-            ("Núcleo", "por núcleo")
+    // cpu.thread.3.usage, cpu.core.2.temp, cpu.ccd.1.temp → compact tiles.
+    if !overview && let [_, kind @ ("thread" | "core" | "ccd"), number, _] = segments.as_slice() {
+        let (noun, of) = match *kind {
+            "thread" => ("Hilo", "por hilo"),
+            "ccd" => ("CCD", "por CCD"),
+            _ => ("Núcleo", "por núcleo"),
         };
         let what = match field {
             "usage" => "Uso",

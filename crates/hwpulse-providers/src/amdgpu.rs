@@ -1,0 +1,362 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! AMD GPUs (`amdgpu` driver), discrete and integrated, from sysfs alone:
+//! no library, no root.
+//!
+//! Files (kernel `Documentation/gpu/amdgpu/`): `gpu_busy_percent`,
+//! `mem_busy_percent` and `mem_info_vram_*` in the PCI device directory,
+//! and the driver's hwmon chip for temperatures (`edge`, `junction`, `mem`),
+//! power (µW), clocks (Hz) and the fan.
+//!
+//! Every one of those reads resumes a runtime-suspended GPU, so, like the
+//! NVIDIA provider, nothing but `power/runtime_status` is read while the
+//! GPU sleeps.
+
+use hwpulse_core::{Category, MetricDescriptor, Tier, Unit, Value};
+
+use crate::sysfs::{CachedFile, list_dir, parse_sensor_file, read_trimmed};
+use crate::{ProviderError, Readings, SysRoot, descriptor, is_wanted};
+
+const AMD_VENDOR: &str = "0x1002";
+
+/// One numeric field: where it comes from and how to scale it.
+#[derive(Debug)]
+struct Field {
+    index: usize,
+    file: CachedFile,
+    scale: f64,
+}
+
+#[derive(Debug)]
+struct Gpu {
+    /// `power/runtime_status`, with the metric index of the state.
+    runtime: Option<(Option<usize>, CachedFile)>,
+    fields: Vec<Field>,
+}
+
+/// AMD GPU metrics.
+#[derive(Debug)]
+pub struct AmdGpuProvider {
+    metrics: Vec<MetricDescriptor>,
+    gpus: Vec<Gpu>,
+}
+
+/// A source file of an AMD GPU and how it is offered.
+struct Source<'a> {
+    field: &'a str,
+    label: &'a str,
+    unit: Unit,
+    path: std::path::PathBuf,
+    scale: f64,
+}
+
+impl AmdGpuProvider {
+    /// Returns `None` when no AMD GPU with the `amdgpu` sysfs files exists.
+    pub fn discover(root: &SysRoot) -> Result<Option<Self>, ProviderError> {
+        let devices: Vec<std::path::PathBuf> = list_dir(&root.path("/sys/class/drm"), |n| {
+            n.strip_prefix("card")
+                .is_some_and(|rest| rest.bytes().all(|b| b.is_ascii_digit()))
+        })
+        .into_iter()
+        .map(|(_, dir)| dir.join("device"))
+        .filter(|device| {
+            read_trimmed(&device.join("vendor")).as_deref() == Some(AMD_VENDOR)
+                && device.join("gpu_busy_percent").exists()
+        })
+        .collect();
+
+        let mut metrics = Vec::new();
+        let mut gpus = Vec::new();
+        let several = devices.len() > 1;
+        for (number, device) in devices.iter().enumerate() {
+            let gpu_id = format!("amd{number}");
+            // "Temperatura de la GPU" alone is ambiguous with two of them.
+            let suffix = if several {
+                format!(" (AMD {})", number + 1)
+            } else {
+                String::new()
+            };
+            let mut add = |field: &str, label: &str, unit: Unit| {
+                let m = descriptor(
+                    &["gpu", &gpu_id, field],
+                    format!("{label}{suffix}"),
+                    unit,
+                    Category::Gpu,
+                    Tier::Fast,
+                )?;
+                metrics.push(m);
+                Some(metrics.len() - 1)
+            };
+
+            let runtime =
+                CachedFile::open_optional(device.join("power/runtime_status")).map(|file| {
+                    (
+                        add("state", "Estado de energía de la GPU", Unit::None),
+                        file,
+                    )
+                });
+            let mut fields = Vec::new();
+            for source in sources(device) {
+                let Some(file) = CachedFile::open_optional(&source.path) else {
+                    continue;
+                };
+                if let Some(index) = add(source.field, source.label, source.unit) {
+                    fields.push(Field {
+                        index,
+                        file,
+                        scale: source.scale,
+                    });
+                }
+            }
+            gpus.push(Gpu { runtime, fields });
+        }
+        if metrics.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(Self { metrics, gpus }))
+    }
+}
+
+/// Files of the PCI device directory: `(field, label, unit, file)`.
+const DEVICE_FILES: [(&str, &str, Unit, &str); 4] = [
+    ("usage", "Uso de la GPU", Unit::Percent, "gpu_busy_percent"),
+    (
+        "mem_bus",
+        "Uso del bus de memoria",
+        Unit::Percent,
+        "mem_busy_percent",
+    ),
+    ("vram_used", "VRAM usada", Unit::Bytes, "mem_info_vram_used"),
+    (
+        "vram_total",
+        "VRAM total",
+        Unit::Bytes,
+        "mem_info_vram_total",
+    ),
+];
+
+/// The files offered for one GPU, in display order; missing ones are
+/// skipped by the caller.
+fn sources(device: &std::path::Path) -> Vec<Source<'static>> {
+    let mut list: Vec<Source<'static>> = DEVICE_FILES
+        .iter()
+        .map(|&(field, label, unit, name)| Source {
+            field,
+            label,
+            unit,
+            path: device.join(name),
+            scale: 1.0,
+        })
+        .collect();
+    if let Some(hwmon) = list_dir(&device.join("hwmon"), |n| n.starts_with("hwmon"))
+        .into_iter()
+        .map(|(_, dir)| dir)
+        .find(|dir| read_trimmed(&dir.join("name")).as_deref() == Some("amdgpu"))
+    {
+        list.extend(hwmon_sources(&hwmon));
+    }
+    list
+}
+
+/// Sensors of the driver's hwmon chip.
+fn hwmon_sources(hwmon: &std::path::Path) -> Vec<Source<'static>> {
+    let mut list = Vec::new();
+    // Labelled sensors: temp*_label (edge, junction, mem), then
+    // freq*_label (sclk, mclk).
+    let mut labelled = list_dir(hwmon, |n| {
+        matches!(parse_sensor_file(n), Some(("temp" | "freq", _, "input")))
+    });
+    labelled.sort_by_key(|(name, _)| !name.starts_with("temp"));
+    for (name, path) in labelled {
+        let Some((kind, number, _)) = parse_sensor_file(&name) else {
+            continue;
+        };
+        let label = read_trimmed(&hwmon.join(format!("{kind}{number}_label"))).unwrap_or_default();
+        let (field, text, unit, scale) = match (kind, label.as_str()) {
+            ("temp", "edge") => ("temp", "Temperatura de la GPU", Unit::Celsius, 0.001),
+            ("temp", "junction") => (
+                "temp_junction",
+                "Temperatura del punto más caliente",
+                Unit::Celsius,
+                0.001,
+            ),
+            ("temp", "mem") => ("temp_mem", "Temperatura de la VRAM", Unit::Celsius, 0.001),
+            ("freq", "sclk") => (
+                "clock_graphics",
+                "Frecuencia del núcleo",
+                Unit::Megahertz,
+                1e-6,
+            ),
+            ("freq", "mclk") => (
+                "clock_memory",
+                "Frecuencia de la memoria",
+                Unit::Megahertz,
+                1e-6,
+            ),
+            _ => continue,
+        };
+        list.push(Source {
+            field,
+            label: text,
+            unit,
+            path,
+            scale,
+        });
+    }
+    // Older chips report an average, newer ones an instant value.
+    let power = ["power1_average", "power1_input"]
+        .into_iter()
+        .map(|name| hwmon.join(name))
+        .find(|path| path.exists());
+    if let Some(path) = power {
+        list.push(Source {
+            field: "power",
+            label: "Consumo de la GPU",
+            unit: Unit::Watts,
+            path,
+            scale: 1e-6,
+        });
+    }
+    list.push(Source {
+        field: "power_limit",
+        label: "Límite de consumo",
+        unit: Unit::Watts,
+        path: hwmon.join("power1_cap"),
+        scale: 1e-6,
+    });
+    list.push(Source {
+        field: "fan",
+        label: "Ventilador de la GPU",
+        unit: Unit::Rpm,
+        path: hwmon.join("fan1_input"),
+        scale: 1.0,
+    });
+    list
+}
+
+impl crate::Provider for AmdGpuProvider {
+    fn name(&self) -> &'static str {
+        "amdgpu"
+    }
+
+    fn tier(&self) -> Tier {
+        Tier::Fast
+    }
+
+    fn metrics(&self) -> &[MetricDescriptor] {
+        &self.metrics
+    }
+
+    fn read(&mut self, wanted: &[bool], out: &mut Readings) -> Result<(), ProviderError> {
+        for gpu in &mut self.gpus {
+            let suspended = match &mut gpu.runtime {
+                Some((state, file)) => {
+                    let suspended = file.read_equals("suspended")?;
+                    if let Some(index) = state
+                        && is_wanted(wanted, Some(*index))
+                    {
+                        let text = if suspended { "suspended" } else { "active" };
+                        out.push(*index, Value::Text(text.into()));
+                    }
+                    suspended
+                }
+                None => false,
+            };
+            // Any other read would wake the GPU up.
+            if suspended {
+                continue;
+            }
+            for field in &mut gpu.fields {
+                if is_wanted(wanted, Some(field.index))
+                    && let Ok(raw) = field.file.read_f64()
+                {
+                    out.number(field.index, raw * field.scale);
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Provider;
+    use crate::test_support::{ids, read_all, value_of};
+
+    fn fixture() -> SysRoot {
+        SysRoot::new(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../fixtures/synthetic-amd-desktop"),
+        )
+    }
+
+    #[test]
+    fn discovers_discrete_and_integrated_gpus() {
+        let provider = AmdGpuProvider::discover(&fixture()).unwrap().unwrap();
+        assert_eq!(
+            ids(&provider),
+            [
+                // card0: the integrated Radeon (no fan, instant power).
+                "gpu.amd0.state",
+                "gpu.amd0.usage",
+                "gpu.amd0.vram_used",
+                "gpu.amd0.vram_total",
+                "gpu.amd0.temp",
+                "gpu.amd0.clock_graphics",
+                "gpu.amd0.power",
+                // card1: the discrete Radeon.
+                "gpu.amd1.state",
+                "gpu.amd1.usage",
+                "gpu.amd1.mem_bus",
+                "gpu.amd1.vram_used",
+                "gpu.amd1.vram_total",
+                "gpu.amd1.temp",
+                "gpu.amd1.temp_junction",
+                "gpu.amd1.temp_mem",
+                "gpu.amd1.clock_graphics",
+                "gpu.amd1.clock_memory",
+                "gpu.amd1.power",
+                "gpu.amd1.power_limit",
+                "gpu.amd1.fan",
+            ]
+        );
+        assert_eq!(
+            provider.metrics()[13].label,
+            "Temperatura del punto más caliente (AMD 2)"
+        );
+    }
+
+    #[test]
+    fn reads_and_scales_values() {
+        let mut provider = AmdGpuProvider::discover(&fixture()).unwrap().unwrap();
+        let values = read_all(&mut provider);
+        assert_eq!(value_of(&values, "gpu.amd1.usage"), Some(37.0));
+        assert_eq!(value_of(&values, "gpu.amd1.temp"), Some(54.0));
+        assert_eq!(value_of(&values, "gpu.amd1.temp_mem"), Some(58.0));
+        assert_eq!(value_of(&values, "gpu.amd1.power"), Some(87.0));
+        assert_eq!(value_of(&values, "gpu.amd1.clock_graphics"), Some(2254.0));
+        assert_eq!(value_of(&values, "gpu.amd1.fan"), Some(1180.0));
+        assert_eq!(value_of(&values, "gpu.amd0.power"), Some(12.0));
+        assert_eq!(
+            value_of(&values, "gpu.amd1.vram_total"),
+            Some(17_163_091_968.0)
+        );
+    }
+
+    #[test]
+    fn suspended_gpu_is_not_woken() {
+        let dir = tempfile::tempdir().unwrap();
+        let device = dir.path().join("sys/class/drm/card1/device");
+        std::fs::create_dir_all(device.join("power")).unwrap();
+        std::fs::write(device.join("vendor"), "0x1002\n").unwrap();
+        std::fs::write(device.join("gpu_busy_percent"), "40\n").unwrap();
+        std::fs::write(device.join("power/runtime_status"), "suspended\n").unwrap();
+        let mut provider = AmdGpuProvider::discover(&SysRoot::new(dir.path()))
+            .unwrap()
+            .unwrap();
+        let values = read_all(&mut provider);
+        assert_eq!(values.len(), 1, "only the power state: {values:?}");
+        assert_eq!(values[0].1, Value::Text("suspended".into()));
+    }
+}

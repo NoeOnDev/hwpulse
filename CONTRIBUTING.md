@@ -86,6 +86,8 @@ scripts/capture-fixtures.sh
 
 El script **anonimiza** números de serie, UUID y direcciones MAC antes de guardarlos. Nunca se suben capturas sin anonimizar (`fixtures/**/raw/` está en `.gitignore`).
 
+Para hardware que no se tiene a mano se admite una **fixture sintética**, escrita a partir de la documentación del kernel y marcada como tal en su `MANIFEST` (por ejemplo `fixtures/synthetic-amd-desktop/`, ADR 0009). Si tienes ese hardware, una captura real con `scripts/capture-fixtures.sh` es la mejor contribución.
+
 ## Reglas de código
 
 Ver [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (capas, dependencias y convenciones) y [docs/adr/0004-performance-rules.md](docs/adr/0004-performance-rules.md) (rendimiento).

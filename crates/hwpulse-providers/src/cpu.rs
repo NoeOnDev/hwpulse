@@ -259,16 +259,23 @@ fn discover_temperatures(root: &SysRoot) -> Vec<(MetricDescriptor, CachedFile)> 
         let inputs = list_dir(&dir, |n| {
             matches!(parse_sensor_file(n), Some(("temp", _, "input")))
         });
-        for (file_name, path) in inputs {
-            let Some((_, number, _)) = parse_sensor_file(&file_name) else {
-                continue;
-            };
-            let label = read_trimmed(&dir.join(format!("temp{number}_label")))
-                .unwrap_or_else(|| format!("temp{number}"));
+        let labelled: Vec<(String, std::path::PathBuf)> = inputs
+            .into_iter()
+            .filter_map(|(file_name, path)| {
+                let (_, number, _) = parse_sensor_file(&file_name)?;
+                let label = read_trimmed(&dir.join(format!("temp{number}_label")))
+                    .unwrap_or_else(|| format!("temp{number}"));
+                Some((label, path))
+            })
+            .collect();
+        // k10temp: Tdie, when present, is the real die temperature and Tctl
+        // carries a fan-control offset (first Ryzen generations).
+        let has_tdie = labelled.iter().any(|(label, _)| label == "Tdie");
+        for (label, path) in labelled {
             let Some(file) = CachedFile::open_optional(&path) else {
                 continue;
             };
-            let (segments, human): (Vec<String>, String) = classify_cpu_sensor(&label);
+            let (segments, human): (Vec<String>, String) = classify_cpu_sensor(&label, has_tdie);
             let segments: Vec<&str> = segments.iter().map(String::as_str).collect();
             if let Some(descriptor) =
                 descriptor(&segments, human, Unit::Celsius, Category::Cpu, Tier::Fast)
@@ -280,8 +287,10 @@ fn discover_temperatures(root: &SysRoot) -> Vec<(MetricDescriptor, CachedFile)> 
     found
 }
 
-/// Maps a hwmon label to id segments and a Spanish label.
-fn classify_cpu_sensor(label: &str) -> (Vec<String>, String) {
+/// Maps a hwmon label to id segments and a Spanish label. The package
+/// temperature is always `cpu.package.temp`, whatever the vendor, so the
+/// panel, the overview and the alerts work on Intel and AMD alike.
+fn classify_cpu_sensor(label: &str, has_tdie: bool) -> (Vec<String>, String) {
     if let Some(package) = label.strip_prefix("Package id ") {
         let segment = if package == "0" {
             "package".to_owned()
@@ -299,11 +308,33 @@ fn classify_cpu_sensor(label: &str) -> (Vec<String>, String) {
             format!("Temperatura del núcleo {core}"),
         );
     }
-    // k10temp: Tctl, Tdie, Tccd1…
-    (
-        vec!["cpu".into(), label.to_lowercase(), "temp".into()],
-        format!("Temperatura {label}"),
-    )
+    // k10temp (AMD): Tctl, Tdie, Tccd1…
+    match label {
+        "Tdie" => (
+            vec!["cpu".into(), "package".into(), "temp".into()],
+            "Temperatura del paquete".into(),
+        ),
+        "Tctl" if !has_tdie => (
+            vec!["cpu".into(), "package".into(), "temp".into()],
+            "Temperatura del paquete".into(),
+        ),
+        "Tctl" => (
+            vec!["cpu".into(), "tctl".into(), "temp".into()],
+            "Temperatura de control (Tctl)".into(),
+        ),
+        _ => {
+            if let Some(ccd) = label.strip_prefix("Tccd") {
+                return (
+                    vec!["cpu".into(), "ccd".into(), ccd.into(), "temp".into()],
+                    format!("Temperatura del CCD {ccd}"),
+                );
+            }
+            (
+                vec!["cpu".into(), label.to_lowercase(), "temp".into()],
+                format!("Temperatura {label}"),
+            )
+        }
+    }
 }
 
 #[cfg(test)]
@@ -311,6 +342,30 @@ mod tests {
     use super::*;
     use crate::Provider;
     use crate::test_support::{ids, read_all, value_of, victus};
+
+    #[test]
+    fn amd_sensors_use_the_common_ids() {
+        let root = SysRoot::new(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../fixtures/synthetic-amd-desktop"),
+        );
+        let mut provider = CpuProvider::discover(&root).unwrap().unwrap();
+        let values = read_all(&mut provider);
+        assert_eq!(value_of(&values, "cpu.package.temp"), Some(52.25));
+        assert_eq!(value_of(&values, "cpu.ccd.1.temp"), Some(48.0));
+        assert_eq!(value_of(&values, "cpu.ccd.2.temp"), Some(47.25));
+        assert_eq!(value_of(&values, "cpu.freq"), Some(4515.0));
+
+        // First Ryzen generations: Tdie is the package, Tctl is kept apart.
+        assert_eq!(
+            classify_cpu_sensor("Tctl", true),
+            (
+                vec!["cpu".into(), "tctl".into(), "temp".into()],
+                "Temperatura de control (Tctl)".into()
+            )
+        );
+        assert_eq!(classify_cpu_sensor("Tdie", true).0[1], "package");
+    }
 
     #[test]
     fn discovers_reference_machine() {

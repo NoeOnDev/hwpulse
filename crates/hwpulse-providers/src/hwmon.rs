@@ -11,8 +11,9 @@ use hwpulse_core::{Category, MetricDescriptor, Tier, Unit, sanitize_segment};
 use crate::sysfs::{CachedFile, list_dir, parse_sensor_file, read_trimmed};
 use crate::{ProviderError, Readings, SysRoot, descriptor, is_wanted};
 
-/// Chips handled by another provider.
-const DEDICATED: [&str; 3] = ["coretemp", "k10temp", "nvme"];
+/// Chips handled by another provider. `amdgpu` must stay out: reading its
+/// sensors would wake a runtime-suspended GPU.
+const DEDICATED: [&str; 4] = ["coretemp", "k10temp", "nvme", "amdgpu"];
 
 /// Generic hwmon sensors.
 #[derive(Debug)]
