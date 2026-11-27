@@ -42,6 +42,16 @@ scripts/measure.sh 60 'cpu.*' 'gpu.*'
 
 Mide durante 60 s la CPU, los despertares y la memoria del daemon mientras hay una suscripción a esas métricas. Sin patrones mide el daemon en reposo. Cada fase debe cumplir el presupuesto del [ADR 0004](docs/adr/0004-performance-rules.md).
 
+## Desarrollar la extensión
+
+`scripts/dev-install.sh` enlaza `extension/hwpulse@hwpulse.dev` a tus extensiones de GNOME, así que cada cambio se aplica al recargar GNOME Shell (Alt+F2, `r`, Enter en X11). Los errores aparecen en:
+
+```bash
+journalctl --user -f -o cat _COMM=gnome-shell
+```
+
+La lógica pura (formato de valores, patrones, avisos) vive en `format.js` y se prueba con `node --test 'extension/tests/*.test.mjs'`, que también ejecuta `scripts/check.sh`.
+
 ## Pruebas con datos reales
 
 Los proveedores se prueban contra copias de `/sys` y `/proc` del equipo real, guardadas en `fixtures/<equipo>/`. Para capturar o actualizar las de este equipo:

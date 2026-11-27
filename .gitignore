@@ -4,3 +4,5 @@
 *.log
 # Raw captures before anonymization never get committed
 /fixtures/**/raw/
+# Built by glib-compile-schemas during installation
+gschemas.compiled

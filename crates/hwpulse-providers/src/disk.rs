@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use hwpulse_core::{Category, MetricDescriptor, Tier, Unit};
 
-use crate::sysfs::CachedFile;
+use crate::sysfs::{CachedFile, read_trimmed};
 use crate::{ProviderError, Readings, SysRoot, any_wanted, descriptor, is_wanted};
 
 const SECTOR_BYTES: f64 = 512.0;
@@ -49,16 +49,16 @@ impl DiskProvider {
         let text = diskstats.read_str()?.to_owned();
         let mut metrics = Vec::new();
         let mut disks = Vec::new();
+        let nvme_drives = parse_diskstats(&text)
+            .filter(|(name, _)| is_whole_disk(name) && name.starts_with("nvme"))
+            .count();
         for (name, counters) in parse_diskstats(&text).filter(|(name, _)| is_whole_disk(name)) {
+            let of = of_disk(root, name, nvme_drives);
             let mut indexes = [0; 3];
             let specs = [
-                ("read", format!("Lectura de {name}"), Unit::BytesPerSecond),
-                (
-                    "write",
-                    format!("Escritura de {name}"),
-                    Unit::BytesPerSecond,
-                ),
-                ("busy", format!("Actividad de {name}"), Unit::Percent),
+                ("read", format!("Lectura {of}"), Unit::BytesPerSecond),
+                ("write", format!("Escritura {of}"), Unit::BytesPerSecond),
+                ("busy", format!("Actividad {of}"), Unit::Percent),
             ];
             let mut complete = true;
             for (slot, (field, label, unit)) in indexes.iter_mut().zip(specs) {
@@ -171,6 +171,26 @@ pub(crate) fn parse_diskstats(text: &str) -> impl Iterator<Item = (&str, Counter
     })
 }
 
+/// How labels refer to a disk: "del SSD" when it is the only NVMe drive,
+/// otherwise its model and kernel name, or just the kernel name.
+pub(crate) fn of_disk(root: &SysRoot, block: &str, nvme_drives: usize) -> String {
+    let model = nvme_controller(block)
+        .and_then(|c| read_trimmed(&root.path(&format!("/sys/class/nvme/{c}/model"))))
+        .filter(|m| !m.is_empty());
+    match model {
+        Some(_) if nvme_drives == 1 => "del SSD".to_owned(),
+        Some(model) => format!("de {model} ({block})"),
+        None => format!("de {block}"),
+    }
+}
+
+/// `nvme0n1` → `nvme0`.
+fn nvme_controller(block: &str) -> Option<String> {
+    let rest = block.strip_prefix("nvme")?;
+    let (controller, _) = rest.split_once('n')?;
+    Some(format!("nvme{controller}"))
+}
+
 /// Whole disks only (no partitions, loop devices or RAM disks).
 fn is_whole_disk(name: &str) -> bool {
     let digits_then_end = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
@@ -214,6 +234,16 @@ mod tests {
                 "disk.nvme0n1.write",
                 "disk.nvme0n1.busy"
             ]
+        );
+    }
+
+    #[test]
+    fn single_nvme_drive_is_called_the_ssd() {
+        let provider = DiskProvider::discover(&victus()).unwrap().unwrap();
+        let labels: Vec<&str> = provider.metrics.iter().map(|m| m.label.as_str()).collect();
+        assert_eq!(
+            labels,
+            ["Lectura del SSD", "Escritura del SSD", "Actividad del SSD"]
         );
     }
 

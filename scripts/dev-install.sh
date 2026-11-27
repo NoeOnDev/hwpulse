@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Install a development build for the current user only (no sudo):
-# binaries in ~/.local/bin, the systemd user unit and the D-Bus activation
-# file. The daemon then starts on demand the first time a client (the CLI,
-# the extension, the app) talks to dev.hwpulse.Daemon.
+# binaries in ~/.local/bin, the systemd user unit, the D-Bus activation
+# file and the GNOME Shell extension (linked to the repository, so edits
+# apply after reloading GNOME Shell). The daemon then starts on demand the
+# first time a client (the CLI, the extension, the app) talks to
+# dev.hwpulse.Daemon.
 #
 # Usage: scripts/dev-install.sh [--uninstall]
 
@@ -12,11 +14,15 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 bin_dir="$HOME/.local/bin"
 unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 dbus_dir="${XDG_DATA_HOME:-$HOME/.local/share}/dbus-1/services"
+uuid="hwpulse@hwpulse.dev"
+extension_src="$repo_root/extension/$uuid"
+extension_dir="${XDG_DATA_HOME:-$HOME/.local/share}/gnome-shell/extensions/$uuid"
 
 if [[ "${1:-}" == "--uninstall" ]]; then
     systemctl --user stop hwpulsed.service 2>/dev/null || true
+    gnome-extensions disable "$uuid" 2>/dev/null || true
     rm -f "$bin_dir/hwpulsed" "$bin_dir/hwpulse" \
-        "$unit_dir/hwpulsed.service" "$dbus_dir/dev.hwpulse.Daemon.service"
+        "$unit_dir/hwpulsed.service" "$dbus_dir/dev.hwpulse.Daemon.service" "$extension_dir"
     systemctl --user daemon-reload
     echo "HwPulse development build removed."
     exit 0
@@ -32,4 +38,18 @@ systemctl --user daemon-reload
 # Pick up a new binary if an older daemon is running.
 systemctl --user try-restart hwpulsed.service
 
+glib-compile-schemas "$extension_src/schemas"
+mkdir -p "$(dirname "$extension_dir")"
+if [[ -e "$extension_dir" && ! -L "$extension_dir" ]]; then
+    echo "$extension_dir exists and is not a link to this repository; leaving it alone." >&2
+else
+    ln -sfn "$extension_src" "$extension_dir"
+fi
+
 echo "Installed. Try: hwpulse watch"
+if gnome-extensions info "$uuid" >/dev/null 2>&1; then
+    echo "Extension: reload GNOME Shell (Alt+F2, r, Enter on X11) to apply changes."
+else
+    echo "Extension: reload GNOME Shell once (Alt+F2, r, Enter on X11; log out and in on Wayland),"
+    echo "then enable it with: gnome-extensions enable $uuid"
+fi

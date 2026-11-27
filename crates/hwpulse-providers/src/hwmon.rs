@@ -54,7 +54,7 @@ impl HwmonProvider {
                 };
                 let name = read_trimmed(&dir.join(format!("{kind}{number}_label")))
                     .unwrap_or_else(|| number.to_string());
-                let label = format!("{word} {name} ({chip})");
+                let label = friendly_label(&chip, kind, word, &name, number);
                 let sensor = format!("{kind}{number}");
                 let Some(file) = CachedFile::open_optional(&path) else {
                     continue;
@@ -103,6 +103,17 @@ impl crate::Provider for HwmonProvider {
     }
 }
 
+/// Human label for a sensor. Fans need no chip name (laptops have one fan
+/// controller) and the ACPI thermal zone is the board temperature.
+fn friendly_label(chip: &str, kind: &str, word: &str, name: &str, number: u32) -> String {
+    match (chip, kind) {
+        ("acpitz", "temp") if number == 1 => "Temperatura de la placa (ACPI)".to_owned(),
+        ("acpitz", "temp") => format!("Temperatura de la placa {number} (ACPI)"),
+        (_, "fan") => format!("{word} {name}"),
+        _ => format!("{word} {name} ({chip})"),
+    }
+}
+
 /// Spanish word, unit, scale to the unit, and category of a sensor kind.
 fn kind_info(kind: &str) -> Option<(&'static str, Unit, f64, Category)> {
     Some(match kind {
@@ -144,6 +155,17 @@ mod tests {
             !ids.iter()
                 .any(|i| i.contains("coretemp") || i.contains("nvme") || i.contains("bat0"))
         );
+    }
+
+    #[test]
+    fn friendly_labels() {
+        let provider = HwmonProvider::discover(&victus()).unwrap().unwrap();
+        let labels: Vec<&str> = provider.metrics.iter().map(|m| m.label.as_str()).collect();
+        assert!(
+            labels.contains(&"Temperatura de la placa (ACPI)"),
+            "{labels:?}"
+        );
+        assert!(labels.contains(&"Ventilador 1"), "{labels:?}");
     }
 
     #[test]

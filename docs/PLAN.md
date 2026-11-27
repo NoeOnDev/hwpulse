@@ -217,6 +217,8 @@ Cada fase termina con una demostración en este equipo y una medición del consu
 
 **Hecho cuando:** el indicador funciona en la barra real sin afectar a la fluidez de GNOME Shell durante una sesión de uso normal.
 
+**Estado (2026-11-27):** extensión activa en el equipo de referencia sin errores. Integración con Zorin validada: el diseño usa la barra superior estándar de GNOME (con `zorin-dash` abajo y `zorin-taskbar` desactivado), así que el indicador se añade con `Main.panel.addToStatusArea`, como las extensiones de Zorin. En tres rondas de 20 s con y sin la extensión, el consumo de GNOME Shell (0,2–4,4 % de un núcleo según la actividad del escritorio) no mostró una diferencia distinguible del ruido.
+
 ### Fase 3 — App de escritorio (base)
 - Ventana, navegación, página de resumen y páginas de CPU, NVIDIA, iGPU, Memoria y Almacenamiento con gráficas.
 - Suscripción ligada al panel visible y botón de la extensión que abre la app.

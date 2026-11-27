@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<schemalist>
+  <enum id="org.gnome.shell.extensions.hwpulse.Position">
+    <value nick="left" value="0"/>
+    <value nick="center" value="1"/>
+    <value nick="right" value="2"/>
+  </enum>
+
+  <schema id="org.gnome.shell.extensions.hwpulse" path="/org/gnome/shell/extensions/hwpulse/">
+    <key name="panel-metrics" type="as">
+      <default>['cpu.usage', 'cpu.package.temp', 'memory.usage', 'gpu.*.temp']</default>
+      <summary>Métricas de la barra</summary>
+      <description>Identificadores o patrones con * de las métricas que se muestran en la barra superior, en este orden.</description>
+    </key>
+    <key name="panel-interval" type="u">
+      <range min="1" max="10"/>
+      <default>1</default>
+      <summary>Intervalo de actualización de la barra, en segundos</summary>
+    </key>
+    <key name="show-tags" type="b">
+      <default>true</default>
+      <summary>Mostrar etiquetas (CPU, RAM, GPU…) delante de cada valor</summary>
+    </key>
+    <key name="panel-position" enum="org.gnome.shell.extensions.hwpulse.Position">
+      <default>'right'</default>
+      <summary>Zona de la barra donde se coloca el indicador</summary>
+    </key>
+    <key name="temp-warning" type="i">
+      <range min="40" max="110"/>
+      <default>80</default>
+      <summary>Temperatura de aviso, en °C</summary>
+    </key>
+    <key name="temp-critical" type="i">
+      <range min="40" max="120"/>
+      <default>90</default>
+      <summary>Temperatura crítica, en °C</summary>
+    </key>
+  </schema>
+</schemalist>

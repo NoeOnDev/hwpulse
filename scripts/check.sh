@@ -17,6 +17,19 @@ cargo lint
 step "cargo test"
 cargo t
 
+step "extension: settings schema"
+glib-compile-schemas --strict --dry-run extension/hwpulse@hwpulse.dev/schemas
+
+if command -v node >/dev/null 2>&1; then
+    step "extension: JavaScript syntax and tests"
+    for file in extension/hwpulse@hwpulse.dev/*.js; do
+        node --check "$file"
+    done
+    node --test 'extension/tests/*.test.mjs'
+else
+    printf '\n(skipping extension JavaScript checks: node is not installed)\n'
+fi
+
 if cargo deny --version >/dev/null 2>&1; then
     step "cargo deny check"
     cargo deny check

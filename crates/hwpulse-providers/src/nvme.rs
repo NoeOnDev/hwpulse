@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use hwpulse_core::{Category, MetricDescriptor, Tier, Unit, sanitize_segment};
 
-use crate::disk::parse_diskstats;
+use crate::disk::{of_disk, parse_diskstats};
 use crate::sysfs::{CachedFile, list_dir, parse_sensor_file, read_trimmed};
 use crate::{ProviderError, Readings, SysRoot, any_wanted, descriptor, is_wanted};
 
@@ -51,12 +51,15 @@ impl NvmeTempProvider {
         };
         let mut metrics = Vec::new();
         let mut drives = Vec::new();
-        let chips = list_dir(&root.path("/sys/class/hwmon"), |n| n.starts_with("hwmon"))
+        let chips: Vec<_> = list_dir(&root.path("/sys/class/hwmon"), |n| n.starts_with("hwmon"))
             .into_iter()
-            .filter(|(_, dir)| read_trimmed(&dir.join("name")).as_deref() == Some("nvme"));
-        for (position, (_, dir)) in chips.enumerate() {
+            .filter(|(_, dir)| read_trimmed(&dir.join("name")).as_deref() == Some("nvme"))
+            .collect();
+        let drive_count = chips.len();
+        for (position, (_, dir)) in chips.into_iter().enumerate() {
             let controller = controller_name(&dir).unwrap_or_else(|| format!("nvme{position}"));
             let block = namespace_name(root, &controller);
+            let of = of_disk(root, &block, drive_count);
             let mut sensors = Vec::new();
             let inputs = list_dir(&dir, |n| {
                 matches!(parse_sensor_file(n), Some(("temp", _, "input")))
@@ -73,9 +76,9 @@ impl NvmeTempProvider {
                     format!("temp_{}", sanitize_segment(&label))
                 };
                 let human = if label == "Composite" {
-                    format!("Temperatura de {block}")
+                    format!("Temperatura {of}")
                 } else {
-                    format!("Temperatura de {block} ({label})")
+                    format!("Temperatura {of} ({label})")
                 };
                 let Some(file) = CachedFile::open_optional(&path) else {
                     continue;
@@ -190,6 +193,11 @@ mod tests {
         assert_eq!(
             ids(&provider),
             ["disk.nvme0n1.temp", "disk.nvme0n1.temp_sensor_2"]
+        );
+        let labels: Vec<&str> = provider.metrics.iter().map(|m| m.label.as_str()).collect();
+        assert_eq!(
+            labels,
+            ["Temperatura del SSD", "Temperatura del SSD (Sensor 2)"]
         );
     }
 

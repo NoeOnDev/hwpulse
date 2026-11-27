@@ -1,0 +1,37 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+
+.hwpulse-panel {
+    spacing: 10px;
+}
+
+.hwpulse-panel-item {
+    spacing: 5px;
+}
+
+.hwpulse-tag {
+    font-weight: bold;
+    font-size: 0.85em;
+}
+
+/* Tabular digits keep equal-length values the same width; the minimum
+   width fits two digits plus a unit ("68°", "54%"), so the panel only
+   shifts when a value reaches three digits. */
+.hwpulse-value {
+    font-feature-settings: "tnum";
+    min-width: 1.9em;
+    text-align: right;
+}
+
+.hwpulse-menu-value {
+    font-feature-settings: "tnum";
+    padding-left: 24px;
+}
+
+.hwpulse-warning {
+    color: #f8e45c;
+}
+
+.hwpulse-critical {
+    color: #ff7b63;
+    font-weight: bold;
+}
