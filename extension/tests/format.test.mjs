@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
 import {
-    alertClass, formatValue, gpuStateOf, groupForPanel, matches, panelGroupKey, resolve, shortTag, summaryRows, summaryText,
+    alertClass, colourThresholds, formatValue, gpuStateOf, groupForPanel, matches, panelGroupKey, resolve, shortTag, summaryRows, summaryText,
 } from '../hwpulse@hwpulse.dev/format.js';
 
 const metric = (id, unit, label = '') => ({id, unit, label});
@@ -55,14 +55,27 @@ test('short tags', () => {
     assert.equal(shortTag(metric('peripheral.mx_master_4.battery', 'percent', 'Batería: MX Master 4')), 'MX Master');
 });
 
-test('alerts', () => {
-    const thresholds = {warning: 80, critical: 90};
+test('colours follow the alert rules', () => {
+    const rules = [
+        {id: 'cpu_temp', enabled: true, threshold: 95},
+        {id: 'gpu_temp', enabled: false, threshold: 87},
+        {id: 'peripheral_battery', enabled: true, threshold: 20},
+    ];
+    const thresholds = colourThresholds(rules);
     const temp = metric('cpu.package.temp', 'celsius');
-    assert.equal(alertClass(temp, 60, thresholds), null);
+    assert.equal(alertClass(temp, 80, thresholds), null);
     assert.equal(alertClass(temp, 85, thresholds), 'hwpulse-warning');
     assert.equal(alertClass(temp, 95, thresholds), 'hwpulse-critical');
-    assert.equal(alertClass(metric('peripheral.mx_keys_mini.battery', 'percent'), 10, thresholds), 'hwpulse-warning');
-    assert.equal(alertClass(metric('cpu.usage', 'percent'), 10, thresholds), null);
+    // A disabled rule colours nothing.
+    assert.equal(alertClass(metric('gpu.nvidia0.temp', 'celsius'), 99, thresholds), null);
+    // Rules missing from the list keep their defaults (SSD at 70 °C).
+    assert.equal(alertClass(metric('disk.nvme0n1.temp', 'celsius'), 70, thresholds), 'hwpulse-critical');
+    assert.equal(alertClass(metric('peripheral.mx_keys_mini.battery', 'percent'), 20, thresholds), 'hwpulse-warning');
+    assert.equal(alertClass(metric('peripheral.mx_keys_mini.battery', 'percent'), 21, thresholds), null);
+    assert.equal(alertClass(metric('battery.bat0.percent', 'percent'), 12, thresholds), 'hwpulse-warning');
+    assert.equal(alertClass(metric('cpu.usage', 'percent'), 99, thresholds), null);
+    // Without the daemon's rules: the defaults.
+    assert.equal(alertClass(metric('gpu.nvidia0.temp', 'celsius'), 80, colourThresholds(null)), 'hwpulse-warning');
 });
 
 test('panel groups split GPUs by device', () => {

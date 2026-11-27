@@ -155,25 +155,64 @@ export function resolve(patterns, metrics) {
     return result;
 }
 
+/** How far below an alert's temperature the value turns amber. */
+const WARNING_MARGIN = 10;
+
 /**
- * Style class for a value that crosses a warning threshold, or null.
+ * Which metrics each alert rule of the daemon watches, and in which
+ * direction. The colours follow the same thresholds as the notifications,
+ * so the panel never disagrees with an alert.
+ */
+const COLOURED_RULES = [
+    {rule: 'cpu_temp', patterns: ['cpu.package.temp', 'cpu.core.*.temp', 'cpu.ccd.*.temp'], high: true, fallback: 95},
+    {rule: 'gpu_temp', patterns: ['gpu.*.temp', 'gpu.*.temp_junction'], high: true, fallback: 87},
+    {rule: 'ssd_temp', patterns: ['disk.*.temp'], high: true, fallback: 70},
+    {rule: 'peripheral_battery', patterns: ['peripheral.*.battery'], high: false, fallback: 15},
+];
+
+/** The laptop battery has no HwPulse alert (GNOME warns); amber at 15 %. */
+const LAPTOP_BATTERY_LOW = 15;
+
+/**
+ * Colour thresholds from the daemon's rules (`ListAlertRules`); without
+ * them (an older daemon), the rules' defaults. A disabled rule colours
+ * nothing.
+ *
+ * @param {Array<{id: string, enabled: boolean, threshold: number}>|null} rules
+ * @returns {object[]} pass it to alertClass()
+ */
+export function colourThresholds(rules) {
+    return COLOURED_RULES.flatMap(spec => {
+        const rule = rules?.find(r => r.id === spec.rule);
+        if (rule && !rule.enabled)
+            return [];
+        return [{patterns: spec.patterns, high: spec.high, threshold: rule ? rule.threshold : spec.fallback}];
+    });
+}
+
+/**
+ * Style class for a value near or past its alert threshold, or null:
+ * temperatures turn amber 10 °C before the alert and red at it; batteries
+ * turn amber at or below it.
  *
  * @param {object} metric `{id, unit}`
  * @param {number|string|undefined} value
- * @param {{warning: number, critical: number}} temperature thresholds in °C
+ * @param {object[]} thresholds from colourThresholds()
  * @returns {string|null}
  */
-export function alertClass(metric, value, temperature) {
+export function alertClass(metric, value, thresholds) {
     if (typeof value !== 'number')
         return null;
-    if (metric.unit === 'celsius') {
-        if (value >= temperature.critical)
+    for (const {patterns, high, threshold} of thresholds) {
+        if (!patterns.some(p => matches(p, metric.id)))
+            continue;
+        if (!high)
+            return value <= threshold ? 'hwpulse-warning' : null;
+        if (value >= threshold)
             return 'hwpulse-critical';
-        if (value >= temperature.warning)
-            return 'hwpulse-warning';
+        return value >= threshold - WARNING_MARGIN ? 'hwpulse-warning' : null;
     }
-    const isBattery = metric.id.startsWith('peripheral.') || metric.id.endsWith('.percent');
-    if (isBattery && metric.unit === 'percent' && value <= 15)
+    if (matches('battery.*.percent', metric.id) && value <= LAPTOP_BATTERY_LOW)
         return 'hwpulse-warning';
     return null;
 }

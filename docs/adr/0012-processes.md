@@ -14,7 +14,7 @@ El plan preveía ver por proceso el uso de CPU, memoria, disco y GPU, incluidos 
 
 **Los procesos no son métricas.** Aparecen y desaparecen cada segundo, así que no entran en el registro ni en las suscripciones. El daemon ofrece `GetProcesses()`, que devuelve todos los procesos menos los hilos del kernel. Las tasas de CPU, disco y GPU se miden entre dos llamadas consecutivas. Solo se escanea cuando alguien lo pide: la página Procesos de la app lo hace cada 2 s mientras está visible, y `hwpulse top` hace dos llamadas separadas por un segundo.
 
-- **Datos por proceso:** PID, nombre, usuario (`/etc/passwd`), CPU (% de un núcleo, como `top`), memoria residente, lectura y escritura de disco (B/s), uso de GPU (SM de NVIDIA, %) y VRAM.
+- **Datos por proceso:** PID, nombre, usuario (`/etc/passwd`), CPU (% del procesador entero desde el [ADR 0014](0014-ui-coherence.md); antes, de un núcleo, como `top`), memoria residente, lectura y escritura de disco (B/s), uso de GPU (SM de NVIDIA, %) y VRAM.
 - **GPU:** NVML se carga solo si la GPU está despierta (no se despierta una GPU en reposo, ADR 0004) y se libera 15 s después de la última petición, junto con los contadores.
 - **Disco de otros usuarios:** no se intenta leer, porque el kernel lo deniega siempre. Se muestra "—" salvo que esté activada la opción siguiente.
 

@@ -34,6 +34,10 @@ const INTERFACE_XML = `
       <arg type="a{sv}" name="values"/>
     </signal>
     <signal name="MetricsChanged"/>
+    <method name="ListAlertRules">
+      <arg type="a(ssbbsdddd)" direction="out" name="rules"/>
+    </method>
+    <signal name="AlertsChanged"/>
   </interface>
 </node>`;
 
@@ -65,9 +69,11 @@ export class DaemonClient {
      * @param {object} handlers
      * @param {Function} [handlers.onMetricsChanged] metrics were added or removed
      * @param {Function} [handlers.onAvailabilityChanged] called with true/false
+     * @param {Function} [handlers.onAlertsChanged] alert rules or active alerts changed
      */
-    constructor({onMetricsChanged = null, onAvailabilityChanged = null} = {}) {
+    constructor({onMetricsChanged = null, onAvailabilityChanged = null, onAlertsChanged = null} = {}) {
         this._onMetricsChanged = onMetricsChanged;
+        this._onAlertsChanged = onAlertsChanged;
         this._onAvailabilityChanged = onAvailabilityChanged;
         this._cancellable = new Gio.Cancellable();
         this._subscriptions = new Set();
@@ -93,6 +99,7 @@ export class DaemonClient {
             this._proxy.connectSignal('Sample',
                 (_proxy, _sender, [id, _timestamp, values]) => this._onSample(id, values)),
             this._proxy.connectSignal('MetricsChanged', () => this._onMetricsChanged?.()),
+            this._proxy.connectSignal('AlertsChanged', () => this._onAlertsChanged?.()),
         ];
         this._ownerId = this._proxy.connect('notify::g-name-owner', () => this._onOwnerChanged());
     }
@@ -111,6 +118,16 @@ export class DaemonClient {
     async listMetrics() {
         const [list] = await this._proxy.ListMetricsAsync();
         return list.map(([id, label, unit, category, tier]) => ({id, label, unit, category, tier}));
+    }
+
+    /**
+     * The daemon's alert rules, whose thresholds also colour the values.
+     *
+     * @returns {Promise<Array<{id: string, enabled: boolean, threshold: number}>>}
+     */
+    async listAlertRules() {
+        const [list] = await this._proxy.ListAlertRulesAsync();
+        return list.map(([id, _label, enabled, _passive, _unit, threshold]) => ({id, enabled, threshold}));
     }
 
     /**

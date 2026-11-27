@@ -36,6 +36,14 @@ if [[ "${1:-}" == "--inside" ]]; then
     [[ -n "$sysroot" ]] && daemon_args=(--sysroot "$sysroot")
     "$repo_root/target/debug/hwpulsed" "${daemon_args[@]}" >"$work/daemon.log" 2>&1 &
     daemon=$!
+    # The shell must not start before the daemon owns its name: the
+    # extension would ask for it first and D-Bus would start the installed
+    # daemon instead (then this one cannot take the name).
+    if ! gdbus wait --session --timeout 20 dev.hwpulse.Daemon >/dev/null 2>&1; then
+        echo "nested-shell: the development daemon did not start; see $work/daemon.log" >&3
+        kill "$daemon" 2>/dev/null || true
+        exit 1
+    fi
     # Some sessions (Zorin OS) disable extensions while starting up, so
     # during the first minute enable it again whenever it is not running.
     (

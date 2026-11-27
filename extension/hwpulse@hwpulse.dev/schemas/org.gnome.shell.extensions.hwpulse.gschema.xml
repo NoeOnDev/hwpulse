@@ -26,15 +26,5 @@
       <default>'right'</default>
       <summary>Zona de la barra donde se coloca el indicador</summary>
     </key>
-    <key name="temp-warning" type="i">
-      <range min="40" max="110"/>
-      <default>80</default>
-      <summary>Temperatura de aviso, en °C</summary>
-    </key>
-    <key name="temp-critical" type="i">
-      <range min="40" max="120"/>
-      <default>90</default>
-      <summary>Temperatura crítica, en °C</summary>
-    </key>
   </schema>
 </schemalist>

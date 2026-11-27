@@ -23,7 +23,7 @@ export default class HwPulsePreferences extends ExtensionPreferences {
         page.add(metricsGroup.group);
         page.add(metricsGroup.addGroup);
         page.add(behaviorGroup(settings));
-        page.add(alertsGroup(settings));
+        page.add(alertsGroup());
 
         // The daemon list is only needed to show labels and offer metrics.
         const client = new DaemonClient();
@@ -163,20 +163,14 @@ function behaviorGroup(settings) {
     return group;
 }
 
-function alertsGroup(settings) {
+function alertsGroup() {
+    // The colours follow the daemon's alert thresholds, so the panel and the
+    // notifications always agree; they are changed in one place, the app.
     const group = new Adw.PreferencesGroup({
-        title: 'Avisos',
-        description: 'Las temperaturas se resaltan al superar estos valores. Las baterías, al bajar del 15 %.',
+        title: 'Colores de aviso',
+        description: 'Las temperaturas se ponen en ámbar 10 °C antes de su alerta y en rojo al alcanzarla; '
+            + 'las baterías de los periféricos, en ámbar al bajar de la suya. '
+            + 'Los umbrales se cambian en la app HwPulse: menú ☰ → Preferencias → Alertas.',
     });
-    for (const [key, title, min, max] of [
-        ['temp-warning', 'Temperatura de aviso (°C)', 40, 110],
-        ['temp-critical', 'Temperatura crítica (°C)', 40, 120],
-    ]) {
-        const row = Adw.SpinRow.new_with_range(min, max, 1);
-        row.title = title;
-        row.value = settings.get_int(key);
-        row.connect('notify::value', () => settings.set_int(key, Math.round(row.value)));
-        group.add(row);
-    }
     return group;
 }

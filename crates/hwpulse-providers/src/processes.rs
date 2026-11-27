@@ -32,7 +32,8 @@ pub struct ProcessRow {
     pub pid: u32,
     pub name: String,
     pub user: String,
-    /// Share of one core, like `top` (can exceed 100 on several cores).
+    /// Share of the whole processor (all cores), 0–100, like GNOME's
+    /// System Monitor.
     pub cpu: f64,
     /// Resident memory in bytes.
     pub rss: u64,
@@ -46,12 +47,14 @@ pub struct ProcessRow {
 }
 
 /// Counters remembered between scans.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct Previous {
     /// `starttime` from `stat`: a reused pid gets a new one.
     start: u64,
     cpu_ticks: u64,
     io: Option<(u64, u64)>,
+    /// Full name when `comm` was cut short (read once per process).
+    name: Option<String>,
 }
 
 /// Parsed `/proc/<pid>/stat`.
@@ -102,6 +105,31 @@ fn read_into<'a>(path: &Path, buffer: &'a mut String) -> Option<&'a str> {
     Some(buffer.as_str())
 }
 
+/// Longest name the kernel keeps in `comm` (`TASK_COMM_LEN` − 1).
+const COMM_MAX: usize = 15;
+
+/// The full name of a process whose `comm` was cut to [`COMM_MAX`]
+/// bytes, from the first word of its command line: `frigate.detecto` →
+/// `frigate.detector:coral`. `None` when the command line does not start
+/// with the short name (a renamed thread, an interpreter running a script).
+pub(crate) fn full_name(comm: &str, cmdline: &[u8]) -> Option<String> {
+    let first = cmdline.split(|b| *b == 0).next()?;
+    let first = String::from_utf8_lossy(first);
+    let base = first.rsplit('/').next()?;
+    let word = base.split_whitespace().next()?;
+    (word.len() > comm.len() && word.starts_with(comm)).then(|| word.chars().take(64).collect())
+}
+
+/// Online CPUs: the `cpuN` lines of `/proc/stat`.
+fn count_cpus(root: &SysRoot) -> f64 {
+    let count = std::fs::read_to_string(root.path("/proc/stat")).map_or(0, |text| {
+        text.lines()
+            .filter(|l| l.starts_with("cpu") && l.as_bytes().get(3).is_some_and(u8::is_ascii_digit))
+            .count()
+    });
+    f64::from(u32::try_from(count.max(1)).unwrap_or(1))
+}
+
 /// User names by uid, from `/etc/passwd`.
 fn read_users(root: &SysRoot) -> HashMap<u32, String> {
     std::fs::read_to_string(root.path("/etc/passwd"))
@@ -121,6 +149,8 @@ pub struct ProcessScanner {
     root: SysRoot,
     page_size: u64,
     ticks_per_second: f64,
+    /// Online CPUs, to report CPU use as a share of the whole processor.
+    cpus: f64,
     users: HashMap<u32, String>,
     /// Our own uid: `/proc/<pid>/io` of other users is never readable.
     own_uid: u32,
@@ -157,6 +187,7 @@ impl ProcessScanner {
             own_uid: std::fs::metadata("/proc/self").map_or(u32::MAX, |m| m.uid()),
             page_size: u64::try_from(rustix::param::page_size()).unwrap_or(4096),
             ticks_per_second: rustix::param::clock_ticks_per_second() as f64,
+            cpus: count_cpus(&root),
             root,
             previous: HashMap::new(),
             previous_at: None,
@@ -215,6 +246,7 @@ impl ProcessScanner {
                     100.0 * stat.cpu_ticks.saturating_sub(p.cpu_ticks) as f64
                         / self.ticks_per_second
                         / s
+                        / self.cpus
                 }
                 _ => 0.0,
             };
@@ -223,17 +255,25 @@ impl ProcessScanner {
                 (Some(_), None) => (Some(0.0), Some(0.0)),
                 _ => (None, None),
             };
+            let name = match before {
+                Some(p) => p.name.clone(),
+                None if stat.name.len() == COMM_MAX => std::fs::read(dir.join("cmdline"))
+                    .ok()
+                    .and_then(|cmdline| full_name(&stat.name, &cmdline)),
+                None => None,
+            };
             current.insert(
                 pid,
                 Previous {
                     start: stat.start,
                     cpu_ticks: stat.cpu_ticks,
                     io,
+                    name: name.clone(),
                 },
             );
             rows.push(ProcessRow {
                 pid,
-                name: stat.name,
+                name: name.unwrap_or(stat.name),
                 user: self
                     .users
                     .get(&uid)
@@ -324,6 +364,29 @@ mod tests {
         assert_eq!(stat.start, 987_654);
         assert_eq!(stat.rss_pages, 5120);
         assert_eq!(stat.flags & KERNEL_THREAD, 0);
+    }
+
+    #[test]
+    fn full_names_of_cut_comms() {
+        assert_eq!(
+            full_name("frigate.detecto", b"frigate.detector:coral\0").as_deref(),
+            Some("frigate.detector:coral")
+        );
+        assert_eq!(
+            full_name("tracker-extract", b"/usr/libexec/tracker-extract-3\0--x\0").as_deref(),
+            Some("tracker-extract-3")
+        );
+        // setproctitle with spaces: the first word, here no longer than comm.
+        assert_eq!(
+            full_name("frigate.process", b"frigate.process camera1\0"),
+            None
+        );
+        // An interpreter: the command line does not start with the name.
+        assert_eq!(
+            full_name("my-long-script.", b"/usr/bin/python3\0x.py\0"),
+            None
+        );
+        assert_eq!(full_name("abc", b""), None);
     }
 
     #[test]

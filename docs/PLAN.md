@@ -317,6 +317,17 @@ Por partes, cada una con su revisión y su commit:
 
 **Mejoras tras publicar (2026-11-27):** la barra muestra por defecto el uso de la GPU junto a su temperatura, y "reposo" cuando la GPU dedicada duerme (antes, guiones). El menú pasó de una lista de unas 40 filas, más alta que la pantalla y sin scroll, a una fila por componente; si aun así no cabe, se desplaza. Probado en un GNOME Shell anidado: con la pantalla real, a 560 px y a 380 px de alto (aparece la barra de desplazamiento y "Abrir HwPulse" sigue visible), y con la fixture de AMD con una GPU dormida.
 
+### Fase 9 — Revisión de la interfaz
+
+Revisión de punta a punta de la app y de la extensión en un GNOME Shell anidado (`scripts/nested-shell.sh`), y mejoras en cuatro partes:
+
+- **9a — Errores y coherencia** ([ADR 0014](adr/0014-ui-coherence.md)): colores de aviso de la barra y el menú con los umbrales de las alertas, en píldoras legibles en paneles claros; gráficas escalonadas para datos lentos y por eventos; sin tarjetas vacías; páginas estáticas sin frecuencia ni exportar; procesos con la CPU sobre el total y nombres completos.
+- **9b — Extensión:** iconos en la barra (por defecto) en vez de "CPU / RAM / GPU", menú con iconos y minibarras, nombres cortos de periféricos, preferencias con nombres legibles, selector por categorías y vista previa.
+- **9c — App: navegación y Resumen:** iconos y grupos en la barra lateral, Resumen con una tarjeta por componente, secciones por dispositivo, gráficas con escala, tiempo y valor al pasar el ratón.
+- **9d — App: Procesos:** buscador, orden al pulsar la cabecera e icono de cada aplicación.
+
+**Estado 9a (2026-11-27):** completada. Probado en el GNOME Shell anidado con el hardware real: con la alerta del CPU bajada a 78 °C, 76 °C sale en ámbar y 78 °C en rojo sobre el panel claro de Zorin; la tarjeta vacía del segundo sensor del SSD ya no aparece; la temperatura del SSD y la batería se dibujan como líneas continuas; Sistema no muestra frecuencia ni exportar; Procesos muestra `frigate.detector:onnx` en vez de `frigate.detecto` y la CPU de `tracker-extract` en 13 % en vez de 154,9 %. El "— —" de la batería en el menú venía del script de prueba (la extensión arrancaba antes que el daemon de desarrollo y D-Bus lanzaba el instalado); el script ahora espera al daemon.
+
 ## Pruebas
 
 - **Unitarias** con fixtures reales de este equipo: cada proveedor lee de un directorio raíz configurable.

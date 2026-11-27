@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 
 use futures_util::{Stream, StreamExt};
-use hwpulse_core::{Category, Unit, Value};
+use hwpulse_core::{Category, Tier, Unit, Value};
 use hwpulse_proto::{
     AlertRuleInfo, DaemonProxy, PeripheralSettingInfo, ProcessInfo, value_from_variant,
 };
@@ -17,6 +17,7 @@ pub(crate) struct Metric {
     pub(crate) label: String,
     pub(crate) unit: Unit,
     pub(crate) category: Option<Category>,
+    pub(crate) tier: Tier,
 }
 
 pub(crate) type Values = HashMap<String, Value>;
@@ -41,11 +42,12 @@ impl Client {
             .list_metrics()
             .await?
             .into_iter()
-            .map(|(id, label, unit, category, _tier)| Metric {
+            .map(|(id, label, unit, category, tier)| Metric {
                 id,
                 label,
                 unit: Unit::from_wire(&unit).unwrap_or(Unit::None),
                 category: Category::from_wire(&category),
+                tier: Tier::from_wire(&tier).unwrap_or(Tier::Fast),
             })
             .collect())
     }

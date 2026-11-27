@@ -479,7 +479,7 @@ async fn show(window: Rc<MainWindow>, kind: PageKind, title: &'static str) {
         return;
     }
     let page = Rc::new(Page::build(kind, &metrics));
-    window.set_content(title, true, page.widget());
+    window.set_content(title, page.is_live(), page.widget());
     if kind == PageKind::Category(Category::Peripherals) {
         glib::spawn_future_local(add_peripheral_settings(
             Rc::clone(&window),

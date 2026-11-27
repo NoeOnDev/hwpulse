@@ -26,12 +26,21 @@
     font-feature-settings: "tnum";
 }
 
+/* Values near or past an alert. A tinted background instead of a text
+   colour, so they read on light panels (Zorin) and dark ones alike. */
+.hwpulse-warning,
+.hwpulse-critical {
+    border-radius: 4px;
+    padding: 0 3px;
+}
+
 .hwpulse-warning {
-    color: #f8e45c;
+    background-color: rgba(229, 165, 10, 0.45);
 }
 
 .hwpulse-critical {
-    color: #ff7b63;
+    background-color: #c01c28;
+    color: #ffffff;
     font-weight: bold;
 }
 

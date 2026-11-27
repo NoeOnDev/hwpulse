@@ -23,7 +23,7 @@ import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
 import {DaemonClient} from './dbus.js';
 import {
-    alertClass, formatValue, gpuStateOf, groupForPanel, panelGroupKey, resolve, shortTag, summaryRows, summaryText,
+    alertClass, colourThresholds, formatValue, gpuStateOf, groupForPanel, panelGroupKey, resolve, shortTag, summaryRows, summaryText,
 } from './format.js';
 
 const APP_ID = 'dev.hwpulse.HwPulse.desktop';
@@ -53,6 +53,7 @@ class HwPulseIndicator extends PanelMenu.Button {
         this._summaryStates = new Map();
         this._panelSubscription = null;
         this._summarySubscription = null;
+        this._colours = colourThresholds(null);
         this._destroyed = false;
 
         this._box = new St.BoxLayout({style_class: 'panel-status-menu-box hwpulse-panel'});
@@ -65,6 +66,7 @@ class HwPulseIndicator extends PanelMenu.Button {
 
         this._client = new DaemonClient({
             onMetricsChanged: () => this._reload(),
+            onAlertsChanged: () => this._loadColours(),
             onAvailabilityChanged: available => {
                 if (available)
                     this._reload();
@@ -99,6 +101,7 @@ class HwPulseIndicator extends PanelMenu.Button {
                 return;
             this._metrics = metrics;
             this._statusItem.visible = false;
+            this._loadColours();
             this._rebuildPanel();
             if (this.menu.isOpen)
                 this._onMenuToggled(true);
@@ -185,11 +188,24 @@ class HwPulseIndicator extends PanelMenu.Button {
             .catch(error => this._showUnavailable(error));
     }
 
+    /** Colour thresholds from the daemon's alert rules. */
+    async _loadColours() {
+        try {
+            const rules = await this._client.listAlertRules();
+            if (this._destroyed)
+                return;
+            this._colours = colourThresholds(rules);
+            // Recolour the panel on the next sample even if no text changes
+            // (the menu is rebuilt each time it opens).
+            for (const item of this._panelItems.values())
+                item.text = null;
+        } catch (error) {
+            console.debug(`HwPulse: alert rules unavailable: ${error.message}`);
+        }
+    }
+
     _thresholds() {
-        return {
-            warning: this._settings.get_int('temp-warning'),
-            critical: this._settings.get_int('temp-critical'),
-        };
+        return this._colours;
     }
 
     _updatePanel(values) {

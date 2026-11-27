@@ -49,6 +49,7 @@ mod tests {
             label: String::new(),
             unit,
             category: None,
+            tier: hwpulse_core::Tier::Fast,
         }
     }
 

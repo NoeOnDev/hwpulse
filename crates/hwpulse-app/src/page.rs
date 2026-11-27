@@ -58,12 +58,11 @@ const CATEGORIES: [(Category, &str); 13] = [
 ];
 
 /// Metrics charted on the overview page.
-const OVERVIEW: [&str; 16] = [
+const OVERVIEW: [&str; 15] = [
     "cpu.usage",
     "cpu.package.temp",
     "cpu.freq",
     "cpu.power",
-    "power.system",
     "memory.usage",
     "gpu.*.usage",
     "gpu.*.busy",
@@ -189,6 +188,9 @@ fn layout(metric: &Metric, overview: bool) -> Layout {
 
 struct Card {
     metric: Metric,
+    /// The card's place in the grid: hidden until the metric has a value,
+    /// so a sensor that never reports leaves no empty card.
+    slot: gtk::Widget,
     value: gtk::Label,
     chart: Chart,
 }
@@ -255,8 +257,12 @@ impl Page {
             page.ids.push(metric.id.clone());
             match layout(metric, overview) {
                 Layout::Card => {
-                    let (widget, card) = build_card(metric);
+                    let (widget, mut card) = build_card(metric);
                     cards_box.insert(&widget, -1);
+                    if let Some(slot) = widget.parent() {
+                        slot.set_visible(false);
+                        card.slot = slot;
+                    }
                     page.cards.insert(metric.id.clone(), card);
                 }
                 Layout::Tile { group, name } => {
@@ -335,6 +341,13 @@ impl Page {
         &self.self_tests
     }
 
+    /// Whether the page shows changing data (charts or tiles). A page of
+    /// details only (Sistema, Dispositivos…) has no refresh rate to show
+    /// and no history to export.
+    pub(crate) fn is_live(&self) -> bool {
+        !self.cards.is_empty() || !self.tiles.is_empty()
+    }
+
     /// Metrics drawn as charts (they need history).
     pub(crate) fn chart_ids(&self) -> Vec<String> {
         self.cards.keys().cloned().collect()
@@ -343,14 +356,25 @@ impl Page {
     pub(crate) fn set_history(&self, id: &str, samples: &[(u64, f64)]) {
         if let Some(card) = self.cards.get(id) {
             card.chart.set_history(samples);
+            if !samples.is_empty() {
+                card.slot.set_visible(true);
+            }
         }
     }
 
     /// Shows new values; `timestamp_ms` is `None` for a snapshot (values
     /// are shown but not added to the charts).
     pub(crate) fn apply(&self, timestamp_ms: Option<u64>, values: &Values) {
+        if let Some(t) = timestamp_ms {
+            for (id, card) in &self.cards {
+                if !values.contains_key(id) {
+                    card.chart.advance(t);
+                }
+            }
+        }
         for (id, value) in values {
             if let Some(card) = self.cards.get(id) {
+                card.slot.set_visible(true);
                 set_text(&card.value, &value_text(&card.metric, Some(value)));
                 if let (Some(t), Value::Number(n)) = (timestamp_ms, value) {
                     card.chart.push(t, *n);
@@ -468,15 +492,17 @@ fn build_card(metric: &Metric) -> (gtk::Box, Card) {
         .xalign(0.0)
         .css_classes(["title-2", "numeric"])
         .build();
-    let chart = Chart::new(metric.unit);
+    let chart = Chart::new(metric.unit, metric.tier);
     inner.append(&title);
     inner.append(&value);
     inner.append(chart.widget());
     card.append(&inner);
+    let slot = card.clone().upcast();
     (
         card,
         Card {
             metric: metric.clone(),
+            slot,
             value,
             chart,
         },
@@ -545,6 +571,7 @@ mod tests {
             label: id.into(),
             unit,
             category: Some(category),
+            tier: hwpulse_core::Tier::Fast,
         }
     }
 
