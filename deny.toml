@@ -1,0 +1,39 @@
+# Policy for `cargo deny check`: vulnerable, unmaintained or badly licensed
+# dependencies fail the check.
+
+[graph]
+all-features = true
+
+[advisories]
+version = 2
+yanked = "deny"
+
+[licenses]
+version = 2
+confidence-threshold = 0.9
+# Every allowed license must be compatible with GPL-3.0-or-later, the license
+# of HwPulse itself (see docs/adr/0005-license.md). The list covers licenses
+# expected as dependencies grow in later phases.
+unused-allowed-license = "allow"
+allow = [
+    "GPL-3.0-or-later",
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Unicode-3.0",
+    "Zlib",
+    "MPL-2.0",
+]
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+# Internal path dependencies between unpublished crates are fine.
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

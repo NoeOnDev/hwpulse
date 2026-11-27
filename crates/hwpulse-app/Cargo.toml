@@ -1,0 +1,20 @@
+[package]
+name = "hwpulse-app"
+description = "HwPulse desktop app built with GTK4 and libadwaita."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "hwpulse-app"
+path = "src/main.rs"
+
+[dependencies]
+hwpulse-proto.workspace = true
+gtk.workspace = true
+adw.workspace = true
+
+[lints]
+workspace = true

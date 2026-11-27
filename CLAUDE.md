@@ -1,0 +1,19 @@
+# HwPulse
+
+Monitor de hardware en Rust: daemon de usuario + servicio de sistema mínimo + app GTK4/libadwaita + extensión GNOME Shell 46 (GJS). Plan en `docs/PLAN.md`, arquitectura en `docs/ARCHITECTURE.md`, decisiones en `docs/adr/`.
+
+## Comandos
+
+- Verificación completa (obligatoria antes de dar algo por terminado): `scripts/check.sh`
+- Lints: `cargo lint` · Pruebas: `cargo t` · App: `cargo run -p hwpulse-app`
+- Capturar fixtures del equipo: `scripts/capture-fixtures.sh`
+
+## Reglas que no se rompen
+
+- Respetar las dependencias entre crates de `docs/ARCHITECTURE.md`: `hwpulse-core` sin I/O; clientes solo dependen de `core` y `proto`; `hwpulse-privd` no depende de `hwpulse-providers`.
+- Reglas de rendimiento de `docs/adr/0004-performance-rules.md`: nunca lanzar procesos para leer datos, no despertar dispositivos en reposo, leer solo lo suscrito, sin escrituras al SSD.
+- Sin `unwrap`/`expect`/`panic` fuera de pruebas; `unsafe` solo con comentario `// SAFETY:`.
+- Identificadores, comentarios y logs en inglés; documentación y textos de la interfaz en español.
+- API objetivo: GTK 4.14, libadwaita 1.5, GNOME Shell 46 (Ubuntu 24.04 / Zorin OS 18).
+- Para documentación de crates (`zbus`, `gtk4-rs`, `nvml-wrapper`, …) usar Context7 (`ctx7`).
+- Una decisión de arquitectura nueva o un cambio de una existente se documenta como ADR nuevo.

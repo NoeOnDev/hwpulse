@@ -1,0 +1,13 @@
+[package]
+name = "hwpulse-providers"
+description = "Data sources of HwPulse: one module per hardware source (sysfs, procfs, NVML, D-Bus services, HID++)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

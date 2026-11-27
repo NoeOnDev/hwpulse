@@ -1,0 +1,11 @@
+# Registro de decisiones de arquitectura (ADR)
+
+Cada decisión importante se documenta en un archivo numerado con su contexto, la decisión y sus consecuencias. Una decisión no se edita: si cambia, se escribe un ADR nuevo que la reemplaza y se marca el anterior como "Reemplazada".
+
+| # | Decisión | Estado |
+|---|---|---|
+| [0001](0001-rust-gtk4.md) | Rust para los procesos y GTK4 + libadwaita para la app | Aceptada |
+| [0002](0002-dbus-subscriptions.md) | D-Bus con modelo de suscripción entre procesos | Aceptada |
+| [0003](0003-privilege-model.md) | Modelo de privilegios: UDisks2 y un servicio de sistema mínimo | Aceptada |
+| [0004](0004-performance-rules.md) | Reglas de rendimiento para no perjudicar al hardware | Aceptada |
+| [0005](0005-license.md) | Licencia GPL-3.0-or-later | Aceptada |

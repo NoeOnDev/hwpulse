@@ -1,0 +1,5 @@
+[alias]
+# Lint everything; warnings fail the check.
+lint = "clippy --workspace --all-targets --locked -- -D warnings"
+# Run every test in the workspace.
+t = "test --workspace --locked"

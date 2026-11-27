@@ -1,0 +1,6 @@
+/target
+*.deb
+*.zip
+*.log
+# Raw captures before anonymization never get committed
+/fixtures/**/raw/

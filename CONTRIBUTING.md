@@ -1,0 +1,43 @@
+# Cómo trabajar en HwPulse
+
+## Requisitos
+
+```bash
+sudo apt install rustup libgtk-4-dev libadwaita-1-dev libudev-dev libpipewire-0.3-dev libclang-dev
+```
+
+La versión de Rust está fijada en `rust-toolchain.toml`. La primera vez que ejecutes `cargo` dentro del proyecto, `rustup` descarga esa versión con sus componentes automáticamente.
+
+## Antes de cada commit
+
+```bash
+scripts/check.sh
+```
+
+Ejecuta, en orden: formato (`cargo fmt --check`), lints (`cargo lint`, que trata los warnings como errores), pruebas (`cargo t`) y, si está instalado, `cargo deny check`. Para que se ejecute solo en cada commit:
+
+```bash
+scripts/install-hooks.sh
+```
+
+## Commits
+
+Formato [Conventional Commits](https://www.conventionalcommits.org/es/): `tipo(ámbito): descripción`.
+
+- Tipos: `feat`, `fix`, `perf`, `refactor`, `test`, `docs`, `build`, `chore`.
+- Ámbitos: `core`, `proto`, `providers`, `daemon`, `privd`, `cli`, `app`, `extension`, `packaging`.
+- Ejemplo: `feat(providers): read coretemp package and core temperatures`.
+
+## Pruebas con datos reales
+
+Los proveedores se prueban contra copias de `/sys` y `/proc` del equipo real, guardadas en `fixtures/<equipo>/`. Para capturar o actualizar las de este equipo:
+
+```bash
+scripts/capture-fixtures.sh
+```
+
+El script **anonimiza** números de serie, UUID y direcciones MAC antes de guardarlos. Nunca se suben capturas sin anonimizar (`fixtures/**/raw/` está en `.gitignore`).
+
+## Reglas de código
+
+Ver [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (capas, dependencias y convenciones) y [docs/adr/0004-performance-rules.md](docs/adr/0004-performance-rules.md) (rendimiento).

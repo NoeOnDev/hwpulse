@@ -1,0 +1,266 @@
+# HwPulse — Plan de implementación
+
+Monitor de hardware completo para Linux/GNOME: un widget en la barra superior con lo esencial y una app de escritorio con todo el detalle, en tiempo real y sin perjudicar al propio hardware.
+
+## Decisiones tomadas
+
+| Tema | Decisión |
+|---|---|
+| Alcance | Optimizado para el equipo actual (HP Victus 16-d0xxx: Intel i5-11400H + UHD, NVIDIA RTX 3050 Ti, NVMe Kingston), con una capa de **proveedores** para añadir AMD u otros equipos sin rehacer nada |
+| Lenguaje | **Rust** para el daemon, el servicio de sistema y la app. **GJS** (JavaScript) para la extensión, porque GNOME Shell no acepta otro |
+| App | **GTK4 + libadwaita** con gtk-rs |
+| Comunicación | **D-Bus**: bus de sesión para el daemon de usuario y bus de sistema para el servicio con privilegios |
+| Instalación | **Paquete .deb**. La contraseña se pide una sola vez, al instalarlo |
+| Forma de trabajo | Claude escribe el código y explica las decisiones clave; el usuario prueba y aprueba cada fase |
+
+## Entorno objetivo
+
+- Zorin OS 18.1 (Ubuntu 24.04 "noble"), kernel 7.0, **sesión X11**.
+- GNOME Shell **46**, con el panel de Zorin (`zorin-dash`, `zorin-menu`, `zorin-appindicator`).
+- GTK 4.14 y libadwaita 1.5 de los repositorios de Ubuntu 24.04. El código debe limitarse a la API de esas versiones.
+- PRIME en modo `nvidia`: la NVIDIA dibuja todo el escritorio y nunca entra en reposo.
+
+## Arquitectura
+
+```
+                 ┌──────────────────────────────────────────┐
+                 │  hwpulse-privd  (servicio de sistema)    │
+                 │  usuario "hwpulse" + capacidades mínimas │
+                 │  RAPL · PMU i915 · DMI · procesos root   │
+                 └───────────────────┬──────────────────────┘
+                                     │ D-Bus de sistema (solo lectura)
+                                     ▼
+┌────────────────────────────────────────────────────────────────────┐
+│  hwpulsed  (daemon de usuario, systemd --user)                     │
+│  Planificador por niveles · suscripciones · historial en RAM       │
+│  Proveedores: cpu · mem · nvidia · igpu · nvme · hwmon · power ·   │
+│               bluetooth · net · audio · usb · fw · logitech        │
+└───────────────┬───────────────────────────────────┬────────────────┘
+                │ D-Bus de sesión                   │
+                ▼                                   ▼
+   ┌──────────────────────────┐        ┌──────────────────────────────┐
+   │ Extensión GNOME (GJS)    │ clic → │ hwpulse-app (GTK4+libadwaita)│
+   │ Barra + menú resumen     │        │ Detalle, gráficas, historial │
+   └──────────────────────────┘        └──────────────────────────────┘
+                ▲
+   hwpulse-cli (terminal, para depurar y como alternativa a `sensors`)
+```
+
+### Estructura del repositorio
+
+```
+hwpulse/
+├── Cargo.toml                 # workspace
+├── crates/
+│   ├── hwpulse-core/          # modelo de métricas, unidades, ring buffers, trait Provider
+│   ├── hwpulse-proto/         # contrato D-Bus: nombres, interfaces y proxies de cliente
+│   ├── hwpulse-providers/     # un módulo por fuente de datos
+│   ├── hwpulsed/              # daemon de usuario: planificador, suscripciones, API D-Bus
+│   ├── hwpulse-privd/         # servicio de sistema con privilegios mínimos
+│   ├── hwpulse-cli/           # cliente de terminal (binario `hwpulse`)
+│   └── hwpulse-app/           # app GTK4 + libadwaita
+├── extension/hwpulse@hwpulse.dev/   # extensión GNOME Shell 46 (ESM)
+├── packaging/
+│   ├── debian/                # metadatos de cargo-deb, postinst, postrm
+│   ├── systemd/               # hwpulsed.service (usuario), hwpulse-privd.service (sistema)
+│   ├── dbus/                  # políticas y archivos de activación
+│   └── polkit/                # reglas para acciones (autoprueba SMART)
+├── fixtures/                  # copias reales de /sys y /proc para pruebas
+├── scripts/                   # captura de fixtures, instalación de desarrollo, benchmarks
+└── docs/
+```
+
+## Reglas de rendimiento (obligatorias en todo el código)
+
+Estas reglas salen de mediciones reales en este equipo (coste por lectura: `coretemp` 23 µs, ACPI 456 µs, `hp-wmi` 753 µs, temperatura NVMe 793 µs).
+
+1. **Nunca lanzar procesos** (`nvidia-smi`, `smartctl`, `sensors`…). Solo archivos, librerías y D-Bus.
+2. **Abrir cada archivo de `/sys` y `/proc` una sola vez** y releerlo desde el principio en cada ciclo.
+3. **Usar eventos antes que consultar**: UPower, BlueZ, NetworkManager, PipeWire, fwupd, UDisks2 y udev.
+4. **Una sola alarma por nivel**, con `timerfd` y *timer slack* para que el kernel la agrupe con otras.
+5. **Leer solo lo suscrito**: si nadie mira una métrica, no se lee.
+6. **No despertar dispositivos**:
+   - NVIDIA: no llamar a NVML si `power/runtime_status` es `suspended`.
+   - NVMe: leer la temperatura solo si `/proc/diskstats` cambió desde la última lectura, y como mucho cada 10 s.
+   - Bluetooth y Logitech: nunca preguntar al dispositivo en bucle. HID++ solo al conectarse o si se pide desde la app.
+7. **Sin escrituras al SSD**: historial en RAM con tamaño fijo.
+8. **Sin reservas de memoria por ciclo** en el camino caliente; búferes reutilizados.
+9. **Un mensaje D-Bus por ciclo y cliente**, con todos los valores juntos.
+10. **Prioridad baja** en systemd: `Nice=10`, `IOSchedulingClass=idle`, `MemoryMax`.
+11. **Auto-medición**: cada proveedor registra cuánto tarda en leer. Si supera su presupuesto, el planificador lo baja de nivel y la app lo muestra.
+
+**Presupuesto del daemon:** menos del 0,5 % de un núcleo de media con la barra activa, y menos de 10 MB de RAM.
+
+### Niveles de frecuencia
+
+| Nivel | Intervalo | Activo cuando |
+|---|---|---|
+| `fast` | 250–500 ms | La app está visible, y solo para el panel abierto |
+| `bar` | 1 s | La barra está visible |
+| `medium` | 2–5 s | Fuentes lentas (`hp-wmi`, ACPI, procesos de la GPU) |
+| `slow` | 10 s – 10 min | Temperatura NVMe (condicionada), salud de la batería |
+| `event` | — | Señales D-Bus y udev |
+| `once` | — | Inventario al arrancar y al conectar dispositivos |
+
+Modificadores: **con batería** todo sube un nivel; **con la pantalla bloqueada** se pausan los niveles `fast` y `bar`.
+
+## Fuentes de datos
+
+| Proveedor | Fuente | Nivel | Privilegio |
+|---|---|---|---|
+| `cpu` | `/proc/stat`, `cpufreq`, `coretemp`, `intel_pstate`, `platform_profile` | bar | No |
+| `cpu.power` | RAPL `energy_uj` (diferencia; vatios promediados ≥ 1 s) | bar | **privd** |
+| `mem` | `/proc/meminfo`, `/proc/<pid>/status` | bar | No |
+| `mem.modules` | SPD `ee1004` (un módulo visible) y DMI (ambos) | once | DMI: **privd** |
+| `nvidia` | NVML con `nvml-wrapper` (handle abierto una vez) | bar; procesos en medium | No |
+| `igpu` | `gt_act_freq_mhz`, `rc6_residency_ms` (uso ≈ 1 − ΔRC6/Δt), fdinfo de tus procesos | bar | No |
+| `igpu.engines` | PMU i915 (perf events): render, copia, vídeo, vídeo-enhance de todo el sistema | bar | **privd** (`CAP_PERFMON`) |
+| `nvme` | hwmon (temperaturas), condicionado a actividad | slow | No |
+| `nvme.smart` | **UDisks2** `NVMe.Controller` (`SmartGetAttributes`, `SmartSelftestStart`) | event | No (polkit para la autoprueba) |
+| `disk` | `/proc/diskstats`, `/proc/<pid>/io` de tus procesos | bar | No; procesos de root vía **privd** |
+| `hwmon` | `hp-wmi` (ventiladores), `acpitz` | medium | No |
+| `power` | UPower (batería, cargador, historial) | event | No |
+| `bluetooth` | BlueZ (adaptador, dispositivos, batería, perfil y códec) | event | No |
+| `logitech` | HID++ por `hidraw` (regla udev de solaar) | event / bajo demanda | No |
+| `net` | `/proc/net/dev`, NetworkManager | bar + event | No |
+| `audio` | PipeWire (o el protocolo de Pulse como alternativa) | event | No |
+| `display` | DRM `/sys/class/drm`, brillo | event | No |
+| `usb` / `pci` | udev | event | No |
+| `fw` | fwupd | once | No |
+| `system` | DMI público (`/sys/class/dmi/id`), Secure Boot, PRIME, kernel | once | No |
+
+## API D-Bus del daemon (`dev.hwpulse.Daemon`, bus de sesión)
+
+Modelo de **suscripción**: los clientes piden lo que muestran y el daemon solo lee eso.
+
+| Elemento | Firma | Uso |
+|---|---|---|
+| `ListMetrics()` | `→ a(sssss)` | id, nombre, unidad, categoría, nivel |
+| `Subscribe(metrics, interval_ms)` | `as, u → u` | Devuelve un id de suscripción |
+| `Unsubscribe(id)` | `u →` | — |
+| Señal `Sample(id, ts, values)` | `u, t, a{sv}` | Unicast al suscriptor, una por ciclo |
+| `GetSnapshot(metrics)` | `as → a{sv}` | Último valor sin suscribirse |
+| `GetHistory(metric, seconds)` | `s, u → a(td)` | Para las gráficas |
+| `GetInventory()` | `→ s` (JSON) | Datos estáticos: modelos, firmware, ranuras… |
+| `GetSelfStats()` | `→ a{sv}` | CPU, RAM y coste por proveedor del propio daemon |
+
+- Ids de métrica jerárquicos y estables: `cpu.package.temp`, `cpu.core.3.temp`, `gpu.nvidia.0.util`, `disk.nvme0.smart.percent_used`.
+- Si un cliente desaparece del bus, sus suscripciones se cancelan solas.
+
+## Servicio con privilegios (`hwpulse-privd`)
+
+- **Usuario de sistema propio `hwpulse`**, creado por el `postinst` del .deb. No corre como root.
+- **Capacidades:** `CAP_DAC_READ_SEARCH` (RAPL, DMI) y `CAP_PERFMON` (PMU i915). `CAP_SYS_PTRACE` solo si se activa la opción de "procesos de root"; desactivada por defecto.
+- **Aislamiento con systemd:** `NoNewPrivileges`, `ProtectSystem=strict`, `ProtectHome`, `PrivateTmp`, `RestrictAddressFamilies=AF_UNIX`, `SystemCallFilter=@system-service`, `MemoryMax=32M`.
+- **Activación por D-Bus:** arranca cuando el daemon lo pide y **se cierra tras 60 s sin clientes**.
+- **API de solo lectura**, sin acciones ni comandos. Los vatios se entregan **promediados en ventanas de al menos 1 s**, lo que neutraliza el canal lateral PLATYPUS. Límite de frecuencia de consultas por cliente.
+- **DMI:** se lee una vez y se guarda en memoria.
+- **Opcional:** si no está instalado o falla, el daemon sigue funcionando sin esas métricas y la app indica qué falta.
+
+## Extensión GNOME Shell 46
+
+- Formato ESM (GNOME 45+), con `PanelMenu.Button`, etiquetas `St` y `PopupMenu`.
+- **No calcula nada**: muestra lo que envía el daemon y solo actualiza las etiquetas que cambiaron.
+- **Barra configurable** desde sus preferencias (`prefs.js` con libadwaita): elegir qué métricas aparecen, orden, iconos y umbrales de color.
+- **Al hacer clic**: menú resumen (CPU, GPU, RAM, SSD, batería, periféricos) y un botón "Abrir HwPulse".
+- **Al desactivarse o bloquearse la pantalla**, cancela su suscripción.
+- **Riesgo a validar pronto:** cómo y dónde se integra con el panel de Zorin.
+
+## App GTK4 + libadwaita
+
+- `AdwApplication` de instancia única, con `AdwNavigationSplitView`.
+- **Barra lateral:** Resumen · CPU · NVIDIA · iGPU · Memoria · Almacenamiento · Batería · Bluetooth y periféricos · Red · Audio · Pantallas · Firmware y sistema · HwPulse (consumo propio).
+- **Gráficas propias** con un widget que dibuja vía `GtkSnapshot`, sin librerías pesadas. El historial se pide con `GetHistory`.
+- **Suscripción ligada a lo visible**: solo el panel abierto usa el nivel `fast`; al minimizar, la app vuelve al nivel `bar` o se da de baja.
+- **Acciones** (fase posterior): lanzar autoprueba SMART (UDisks + polkit) y ajustes de Logitech.
+
+## Fases
+
+Cada fase termina con una demostración en este equipo y una medición del consumo, antes de pasar a la siguiente.
+
+### Fase 0 — Fundamentos
+- Instalar Rust con `rustup` y las dependencias de compilación de GTK4, libadwaita, udev y PipeWire.
+- `git init`, workspace de Cargo, `rustfmt`, `clippy` y `cargo test` como verificación estándar.
+- Script que **captura fixtures** de `/sys` y `/proc` de este equipo para las pruebas.
+- Fijar las versiones de las crates. Verificadas en crates.io el 2026-11-27; cada una se añade al `Cargo.toml` del workspace en la fase en que se empiece a usar:
+
+  | Crate | Versión | Uso |
+  |---|---|---|
+  | `tokio` | 1.54 | Runtime `current_thread` de los daemons |
+  | `zbus` | 6.5 (feature `tokio`) | D-Bus |
+  | `nvml-wrapper` | 0.13 | GPU NVIDIA |
+  | `udev` | 0.9 | Eventos de dispositivos |
+  | `rustix` | 1.1 | Llamadas al sistema seguras (`timerfd`, `pread`, `perf_event_open`) |
+  | `serde` / `serde_json` | 1.0 | Inventario y configuración |
+  | `thiserror` / `anyhow` | 2.0 / 1.0 | Errores en bibliotecas / binarios |
+  | `tracing` / `tracing-subscriber` | 0.1 / 0.3 | Logs |
+  | `clap` | 4.6 | CLI |
+  | `gtk4` / `libadwaita` | 0.11 (`gnome_46`) / 0.9 (`v1_5`) | App |
+
+**Hecho cuando:** `cargo build` y `cargo test` pasan en el workspace vacío y los fixtures están capturados.
+
+### Fase 1 — Daemon de usuario (MVP)
+- `hwpulse-core`: modelo de métricas, unidades, ring buffers y trait `Provider` (con un directorio raíz configurable para leer los fixtures en las pruebas).
+- Planificador por niveles con suscripciones y auto-medición.
+- Proveedores: `cpu`, `mem`, `nvidia`, `igpu` (sin PMU), `nvme` (temperatura condicionada), `hwmon`, `power`.
+- API D-Bus y `hwpulse-cli` (`list`, `get`, `watch`).
+- Unidad `systemd --user` para el daemon.
+
+**Hecho cuando:** `hwpulse-cli watch` muestra los datos en vivo, las pruebas con fixtures pasan y el daemon cumple el presupuesto (< 0,5 % CPU, < 10 MB).
+
+### Fase 2 — Extensión de la barra
+- Indicador con las métricas elegidas, menú resumen y preferencias.
+- Pausa al bloquear la pantalla y limpieza al desactivarse.
+- Validar la integración con el panel de Zorin.
+
+**Hecho cuando:** el indicador funciona en la barra real sin afectar a la fluidez de GNOME Shell durante una sesión de uso normal.
+
+### Fase 3 — App de escritorio (base)
+- Ventana, navegación, página de resumen y páginas de CPU, NVIDIA, iGPU, Memoria y Almacenamiento con gráficas.
+- Suscripción ligada al panel visible y botón de la extensión que abre la app.
+
+**Hecho cuando:** la app muestra datos en vivo e historial, y el consumo del daemon vuelve al nivel de la barra al cerrarla.
+
+### Fase 4 — Servicio con privilegios y primer .deb
+- `hwpulse-privd`: RAPL, PMU i915 y DMI, con su unidad systemd, política D-Bus y aislamiento.
+- Integración opcional en el daemon.
+- Primer paquete con `cargo-deb`: usuario de sistema, unidades, políticas, extensión, app y `.desktop`.
+
+**Hecho cuando:** tras instalar el .deb, los vatios del CPU, el uso por motor de la iGPU y los dos módulos de RAM aparecen **sin pedir contraseña**, y `systemd-analyze security hwpulse-privd` da una puntuación baja (buena).
+
+### Fase 5 — Resto de fuentes
+- SMART por UDisks2 (con autoprueba vía polkit), BlueZ, red, audio, pantallas, USB y PCI con udev, fwupd, inventario completo.
+- Páginas de la app para cada categoría.
+
+**Hecho cuando:** la app cubre todo lo revisado en la sesión de diagnóstico inicial, sin lanzar ningún proceso externo.
+
+### Fase 6 — Logitech HID++
+- Lectura al conectar y bajo demanda: batería, firmware, DPI, SmartShift, rueda, háptica, botón de presión, retroiluminación, Easy-Switch y equipos emparejados.
+- Protocolo basado en lo que implementa solaar, como referencia.
+- Más adelante: escritura de ajustes (por ejemplo, reasignar el botón háptico).
+
+**Hecho cuando:** los datos coinciden con `solaar show` y consultar un dispositivo dormido no lo despierta en bucle.
+
+### Fase 7 — Pulido y extras
+- Alertas con notificaciones: temperaturas, salud del SSD, batería baja de periféricos, apagados inesperados nuevos.
+- Perfiles automáticos con batería, exportación del historial, preferencias de la app.
+- Segundo proveedor de referencia (por ejemplo AMD) para validar que la capa de proveedores es realmente extensible.
+
+## Pruebas
+
+- **Unitarias** con fixtures reales de este equipo: cada proveedor lee de un directorio raíz configurable.
+- **Integración D-Bus** con `dbus-run-session`.
+- **Rendimiento**: script que deja el daemon corriendo 10 minutos y mide CPU, RAM y despertares (con `/proc/<pid>/stat` y `turbostat`).
+- **Extensión**: pruebas manuales en X11 (recarga con Alt+F2 → `r`) y en un GNOME Shell anidado.
+
+## Riesgos
+
+| Riesgo | Mitigación |
+|---|---|
+| La API de extensiones cambia en cada versión de GNOME | Extensión mínima; toda la lógica en el daemon |
+| El panel de Zorin no es el de GNOME estándar | Validarlo en la fase 2, antes de invertir en la interfaz de la barra |
+| NVML depende de la versión del driver | Cargar NVML de forma dinámica y degradar con elegancia si falla |
+| El driver i915 podría pasar a `xe` en futuros kernels | Proveedor de iGPU detrás del trait; detectar el driver al arrancar |
+| Funciones HID++ del MX Master 4 sin documentar (háptica) | Empezar por lo que solaar ya identifica; el resto como experimental |
+| `pipewire-rs` es complejo | Alternativa: protocolo de Pulse (`libpulse-binding`), que PipeWire también ofrece |
+| Fallos en el servicio con privilegios | Rust, solo lectura, capacidades mínimas, aislamiento de systemd y activación bajo demanda |

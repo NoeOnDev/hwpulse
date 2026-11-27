@@ -1,0 +1,16 @@
+[package]
+name = "hwpulsed"
+description = "HwPulse user daemon: schedules providers, keeps history and serves subscriptions over the session bus."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+hwpulse-proto.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[lints]
+workspace = true
