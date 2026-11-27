@@ -52,6 +52,14 @@ journalctl --user -f -o cat _COMM=gnome-shell
 
 La lógica pura (formato de valores, patrones, avisos) vive en `format.js` y se prueba con `node --test 'extension/tests/*.test.mjs'`, que también ejecuta `scripts/check.sh`.
 
+## Desarrollar la app
+
+```bash
+cargo run -p hwpulse-app
+```
+
+Necesita el daemon instalado (`scripts/dev-install.sh`) o en marcha. `HWPULSE_PAGE=cpu` (o `gpu`, `power`…) abre directamente esa página, útil para revisar o capturar una en concreto.
+
 ## Pruebas con datos reales
 
 Los proveedores se prueban contra copias de `/sys` y `/proc` del equipo real, guardadas en `fixtures/<equipo>/`. Para capturar o actualizar las de este equipo:

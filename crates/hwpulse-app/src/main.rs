@@ -2,37 +2,37 @@
 
 //! HwPulse desktop app.
 
+mod chart;
+mod client;
+mod format;
+mod page;
+mod window;
+
 use adw::prelude::*;
 use gtk::glib;
 
 const APP_ID: &str = "dev.hwpulse.HwPulse";
 
 fn main() -> glib::ExitCode {
-    let app = adw::Application::builder().application_id(APP_ID).build();
-    app.connect_activate(build_window);
-    app.run()
-}
-
-fn build_window(app: &adw::Application) {
-    let status = adw::StatusPage::builder()
-        .icon_name("utilities-system-monitor-symbolic")
-        .title("HwPulse")
-        .description(format!(
-            "Esqueleto de la Fase 0 · daemon: {}",
-            hwpulse_proto::DAEMON_BUS_NAME
-        ))
-        .build();
-
-    let toolbar = adw::ToolbarView::new();
-    toolbar.add_top_bar(&adw::HeaderBar::new());
-    toolbar.set_content(Some(&status));
-
-    adw::ApplicationWindow::builder()
-        .application(app)
-        .title("HwPulse")
-        .default_width(900)
-        .default_height(600)
-        .content(&toolbar)
+    // zbus runs on Tokio, while GTK owns the main thread. One background
+    // Tokio worker does the D-Bus I/O; the UI awaits its futures from the
+    // GLib main loop (their wakers are thread-safe).
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .thread_name("hwpulse-dbus")
+        .enable_all()
         .build()
-        .present();
+    {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            glib::g_critical!("hwpulse", "cannot start the Tokio runtime: {error}");
+            return glib::ExitCode::FAILURE;
+        }
+    };
+    let _context = runtime.enter();
+
+    let app = adw::Application::builder().application_id(APP_ID).build();
+    // A second launch (e.g. from the panel menu) presents the open window.
+    app.connect_activate(window::present);
+    app.run()
 }

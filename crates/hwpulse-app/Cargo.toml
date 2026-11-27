@@ -12,9 +12,13 @@ name = "hwpulse-app"
 path = "src/main.rs"
 
 [dependencies]
+hwpulse-core.workspace = true
 hwpulse-proto.workspace = true
 gtk.workspace = true
 adw.workspace = true
+futures-util.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread"] }
+zbus.workspace = true
 
 [lints]
 workspace = true

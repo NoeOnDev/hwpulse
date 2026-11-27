@@ -17,20 +17,25 @@ dbus_dir="${XDG_DATA_HOME:-$HOME/.local/share}/dbus-1/services"
 uuid="hwpulse@hwpulse.dev"
 extension_src="$repo_root/extension/$uuid"
 extension_dir="${XDG_DATA_HOME:-$HOME/.local/share}/gnome-shell/extensions/$uuid"
+apps_dir="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+desktop_file="$apps_dir/dev.hwpulse.HwPulse.desktop"
 
 if [[ "${1:-}" == "--uninstall" ]]; then
     systemctl --user stop hwpulsed.service 2>/dev/null || true
     gnome-extensions disable "$uuid" 2>/dev/null || true
-    rm -f "$bin_dir/hwpulsed" "$bin_dir/hwpulse" \
+    rm -f "$bin_dir/hwpulsed" "$bin_dir/hwpulse" "$bin_dir/hwpulse-app" "$desktop_file" \
         "$unit_dir/hwpulsed.service" "$dbus_dir/dev.hwpulse.Daemon.service" "$extension_dir"
     systemctl --user daemon-reload
     echo "HwPulse development build removed."
     exit 0
 fi
 
-cargo build --release --locked -p hwpulsed -p hwpulse-cli --manifest-path "$repo_root/Cargo.toml"
-mkdir -p "$bin_dir" "$unit_dir" "$dbus_dir"
-install -m 0755 "$repo_root/target/release/hwpulsed" "$repo_root/target/release/hwpulse" "$bin_dir/"
+cargo build --release --locked -p hwpulsed -p hwpulse-cli -p hwpulse-app \
+    --manifest-path "$repo_root/Cargo.toml"
+mkdir -p "$bin_dir" "$unit_dir" "$dbus_dir" "$apps_dir"
+install -m 0755 "$repo_root/target/release/hwpulsed" "$repo_root/target/release/hwpulse" \
+    "$repo_root/target/release/hwpulse-app" "$bin_dir/"
+sed "s|@BINDIR@|$bin_dir|g" "$repo_root/packaging/desktop/dev.hwpulse.HwPulse.desktop" >"$desktop_file"
 sed "s|@BINDIR@|$bin_dir|g" "$repo_root/packaging/systemd/hwpulsed.service" >"$unit_dir/hwpulsed.service"
 sed "s|@BINDIR@|$bin_dir|g" "$repo_root/packaging/dbus/dev.hwpulse.Daemon.service" \
     >"$dbus_dir/dev.hwpulse.Daemon.service"
@@ -46,7 +51,7 @@ else
     ln -sfn "$extension_src" "$extension_dir"
 fi
 
-echo "Installed. Try: hwpulse watch"
+echo "Installed. Try: hwpulse watch, or open HwPulse from the app menu."
 if gnome-extensions info "$uuid" >/dev/null 2>&1; then
     echo "Extension: reload GNOME Shell (Alt+F2, r, Enter on X11) to apply changes."
 else

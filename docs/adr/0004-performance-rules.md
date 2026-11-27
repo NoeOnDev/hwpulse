@@ -41,4 +41,16 @@ Daemon en release, equipo de referencia, 60 s por escenario:
 
 **NVML queda fuera del presupuesto de memoria.** `nvmlInit` del driver 580 arranca un hilo propio y mapea unos 19 MB, sin depender de qué se consulte después. Por eso el proveedor NVIDIA carga NVML solo mientras alguna métrica NVIDIA tiene suscriptores y la descarga en cuanto deja de tenerlos (`Provider::release`): se recuperan unos 15 MB y volver a cargarla cuesta unos 5 ms. El presupuesto de < 10 MB se aplica al daemon sin NVML.
 
+### App de escritorio (Fase 3)
+
+Con la página Resumen abierta (14 gráficas a 0,5 s), 30 s:
+
+| Proceso | CPU (de 1 núcleo) | Memoria |
+|---|---|---|
+| Daemon con la app abierta | 0,17 % (13 despertares/s) | 23,9 MiB (con NVML) |
+| Daemon tras cerrar la app | 0,00 % (6 despertares/s, solo la barra) | igual |
+| App | ~1 % | 60 MiB propios (PSS 81 MiB, RSS 170 MiB) |
+
+El RSS de la app cuenta librerías compartidas con el resto del escritorio (GTK, libadwaita, el driver de NVIDIA). Con `GSK_RENDERER=cairo` la memoria propia baja a 39 MiB con la misma CPU, y con el renderizador `gl` antiguo sube a 116 MiB. Se mantiene el renderizador por defecto de GTK.
+
 Coste por lectura observado (`hwpulse stats`): CPU 130 µs, memoria 16 µs, disco 27 µs, iGPU 11 µs, NVIDIA 329 µs, sensores `hwmon` 1,9 ms (ACPI y WMI) y temperaturas NVMe 8 ms (el SSD sale de reposo), estas dos últimas en niveles lentos y la NVMe solo con actividad de disco.

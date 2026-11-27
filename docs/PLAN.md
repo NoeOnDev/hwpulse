@@ -225,6 +225,8 @@ Cada fase termina con una demostración en este equipo y una medición del consu
 
 **Hecho cuando:** la app muestra datos en vivo e historial, y el consumo del daemon vuelve al nivel de la barra al cerrarla.
 
+**Estado (2026-11-27):** completada. La app genera sus páginas a partir de las categorías del daemon (Resumen, Procesador, Memoria, Gráficos, Almacenamiento, Sensores, Energía, Periféricos y HwPulse) con tarjetas con gráfica de los últimos 2 minutos, mosaicos por hilo o núcleo y una lista de detalles. Solo la página visible está suscrita, a 0,5 s; al minimizar se cancela la suscripción y al cerrar la app el daemon vuelve al nivel de la barra (mediciones en el ADR 0004). El menú de la barra muestra "Abrir HwPulse" cuando la app está instalada.
+
 ### Fase 4 — Servicio con privilegios y primer .deb
 - `hwpulse-privd`: RAPL, PMU i915 y DMI, con su unidad systemd, política D-Bus y aislamiento.
 - Integración opcional en el daemon.

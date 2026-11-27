@@ -215,10 +215,11 @@ class HwPulseIndicator extends PanelMenu.Button {
         this.menu.addMenuItem(this._statusItem);
 
         this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
-        const app = Gio.DesktopAppInfo.new(APP_ID);
-        if (app) {
-            this.menu.addAction('Abrir HwPulse', () => app.launch([], null));
-        }
+        // Shown only while the app is installed (checked each time the menu opens).
+        this._openAppItem = this.menu.addAction('Abrir HwPulse', () => {
+            Gio.DesktopAppInfo.new(APP_ID)?.launch([], null);
+        });
+        this._openAppItem.visible = false;
         this.menu.addAction('Preferencias', () => this._extension.openPreferences());
     }
 
@@ -227,6 +228,7 @@ class HwPulseIndicator extends PanelMenu.Button {
         this._summarySubscription = null;
         if (!open)
             return;
+        this._openAppItem.visible = Gio.DesktopAppInfo.new(APP_ID) !== null;
 
         this._summarySection.removeAll();
         this._summaryValues.clear();
