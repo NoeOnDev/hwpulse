@@ -3,14 +3,17 @@
 //! One page of the app: the metrics of a category laid out as chart cards,
 //! compact tiles (per thread / per core) and a details list.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use adw::prelude::*;
-use hwpulse_core::{Category, Unit, Value, pattern_matches};
+use hwpulse_core::{Category, Unit, Value};
 
 use crate::chart::Chart;
 use crate::client::{Metric, Values};
 use crate::format::value_text;
+use crate::overview::{self, Component};
 
 /// Pages listed in the sidebar, in order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -28,6 +31,41 @@ impl PageKind {
             "resumen" => Some(PageKind::Overview),
             "procesos" => Some(PageKind::Processes),
             _ => Category::from_wire(name).map(PageKind::Category),
+        }
+    }
+
+    /// Symbolic icon of the page in the sidebar. The `hwpulse-*` icons ship
+    /// with the GNOME Shell extension (see `window::add_icon_paths`).
+    pub(crate) fn icon(self) -> &'static str {
+        match self {
+            PageKind::Overview => "view-grid-symbolic",
+            PageKind::Processes => "view-list-symbolic",
+            PageKind::Category(category) => match category {
+                Category::Cpu => "hwpulse-cpu-symbolic",
+                Category::Memory => "hwpulse-memory-symbolic",
+                Category::Gpu => "hwpulse-gpu-symbolic",
+                Category::Storage => "drive-harddisk-solidstate-symbolic",
+                Category::Sensors => "hwpulse-temperature-symbolic",
+                Category::Power => "battery-full-symbolic",
+                Category::Network => "network-wired-symbolic",
+                Category::Audio => "audio-speakers-symbolic",
+                Category::Displays => "video-display-symbolic",
+                Category::Peripherals => "input-mouse-symbolic",
+                Category::Devices => "media-removable-symbolic",
+                Category::System => "computer-symbolic",
+                Category::HwPulse => "hwpulse-pulse-symbolic",
+            },
+        }
+    }
+
+    /// Sidebar section the page belongs to; `None` for the overview, which
+    /// stands alone at the top.
+    pub(crate) fn section(self) -> Option<&'static str> {
+        match self {
+            PageKind::Overview => None,
+            PageKind::Processes | PageKind::Category(Category::HwPulse) => Some("Herramientas"),
+            PageKind::Category(Category::System) => Some("Sistema"),
+            PageKind::Category(_) => Some("Hardware"),
         }
     }
 
@@ -55,25 +93,6 @@ const CATEGORIES: [(Category, &str); 13] = [
     (Category::Devices, "Dispositivos"),
     (Category::System, "Sistema"),
     (Category::HwPulse, "HwPulse"),
-];
-
-/// Metrics charted on the overview page.
-const OVERVIEW: [&str; 15] = [
-    "cpu.usage",
-    "cpu.package.temp",
-    "cpu.freq",
-    "cpu.power",
-    "memory.usage",
-    "gpu.*.usage",
-    "gpu.*.busy",
-    "gpu.*.temp",
-    "gpu.*.power",
-    "disk.*.temp",
-    "disk.*.read",
-    "disk.*.write",
-    "hwmon.*.fan*",
-    "battery.*.percent",
-    "peripheral.*.battery",
 ];
 
 /// Last id segments of values that rarely change: listed, not charted.
@@ -107,25 +126,14 @@ impl PageKind {
     }
 
     fn select(self, metrics: &[Metric]) -> Vec<&Metric> {
+        // The overview is built from overview::components, and the process
+        // list is not made of metrics.
         match self {
-            PageKind::Overview => {
-                let mut selected: Vec<&Metric> = Vec::new();
-                for pattern in OVERVIEW {
-                    for metric in metrics {
-                        if pattern_matches(pattern, &metric.id)
-                            && !selected.iter().any(|m| m.id == metric.id)
-                        {
-                            selected.push(metric);
-                        }
-                    }
-                }
-                selected
-            }
             PageKind::Category(category) => metrics
                 .iter()
                 .filter(|m| m.category == Some(category))
                 .collect(),
-            PageKind::Processes => Vec::new(),
+            PageKind::Overview | PageKind::Processes => Vec::new(),
         }
     }
 }
@@ -193,6 +201,19 @@ struct Card {
     slot: gtk::Widget,
     value: gtk::Label,
     chart: Chart,
+    /// A second metric drawn in the same chart (upload next to download).
+    second: Option<Metric>,
+    /// Last texts of both metrics, for "↓ 2.0 KiB/s  ↑ 1.0 KiB/s".
+    texts: RefCell<(String, String)>,
+    /// A GPU card shows "En reposo" while its power state says so.
+    asleep: RefCell<bool>,
+}
+
+/// A secondary value on an overview card.
+struct Chip {
+    metric: Metric,
+    prefix: Option<String>,
+    label: gtk::Label,
 }
 
 struct Tile {
@@ -214,13 +235,24 @@ pub(crate) struct Page {
     cards: HashMap<String, Card>,
     tiles: HashMap<String, Tile>,
     details: HashMap<String, Detail>,
+    /// Secondary values of the overview cards.
+    chips: HashMap<String, Chip>,
+    /// Second metric of a paired card → id of the card's first metric.
+    pairs: HashMap<String, String>,
+    /// GPU power state → the card it puts to sleep.
+    sleepers: HashMap<String, String>,
+    /// Device sections (`net.wlo1` → heading and cards), hidden while the
+    /// network interface is disconnected.
+    sections: HashMap<String, (gtk::Label, gtk::FlowBox)>,
+    /// Overview cards and the page each one opens.
+    targets: Rc<Vec<(gtk::FlowBoxChild, PageKind)>>,
+    overview: Option<gtk::FlowBox>,
     /// "Iniciar" buttons of the SMART self-test rows, by drive name.
     self_tests: Vec<(String, gtk::Button)>,
 }
 
 impl Page {
     pub(crate) fn build(kind: PageKind, metrics: &[Metric]) -> Self {
-        let overview = kind == PageKind::Overview;
         let content = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .spacing(24)
@@ -229,9 +261,6 @@ impl Page {
             .margin_start(24)
             .margin_end(24)
             .build();
-
-        let cards_box = flow_box(3, 12);
-        content.append(&cards_box);
         let mut page = Self {
             content: content.clone(),
             root: gtk::ScrolledWindow::builder()
@@ -247,23 +276,194 @@ impl Page {
             cards: HashMap::new(),
             tiles: HashMap::new(),
             details: HashMap::new(),
+            chips: HashMap::new(),
+            pairs: HashMap::new(),
+            sleepers: HashMap::new(),
+            sections: HashMap::new(),
+            targets: Rc::new(Vec::new()),
+            overview: None,
             self_tests: Vec::new(),
         };
+        if kind == PageKind::Overview {
+            page.build_overview(metrics);
+        } else {
+            page.build_category(kind, metrics);
+        }
+        if page.ids.is_empty() {
+            content.append(
+                &adw::StatusPage::builder()
+                    .title("Sin datos")
+                    .description("Este equipo no ofrece métricas de esta categoría.")
+                    .build(),
+            );
+        }
+        page
+    }
 
+    /// One card per component; each opens its page (see `connect_open`).
+    fn build_overview(&mut self, metrics: &[Metric]) {
+        let flow = flow_box(3, 12);
+        flow.set_activate_on_single_click(true);
+        let mut targets = Vec::new();
+        for component in overview::components(metrics) {
+            let widget = self.build_component(&component);
+            flow.insert(&widget, -1);
+            if let Some(child) = widget.parent().and_downcast::<gtk::FlowBoxChild>() {
+                child.set_cursor_from_name(Some("pointer"));
+                child.set_tooltip_text(Some("Abrir su página"));
+                targets.push((child, component.page));
+            }
+        }
+        self.content.append(&flow);
+        self.targets = Rc::new(targets);
+        self.overview = Some(flow);
+    }
+
+    fn build_component(&mut self, component: &Component<'_>) -> gtk::Box {
+        let card = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .css_classes(["card", "hwpulse-card"])
+            .build();
+        let inner = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(6)
+            .margin_top(12)
+            .margin_bottom(12)
+            .margin_start(14)
+            .margin_end(14)
+            .build();
+        let heading = gtk::Box::builder().spacing(8).build();
+        heading.append(&gtk::Image::from_icon_name(component.icon));
+        heading.append(
+            &gtk::Label::builder()
+                .label(component.title.as_str())
+                .xalign(0.0)
+                .hexpand(true)
+                .ellipsize(gtk::pango::EllipsizeMode::End)
+                .css_classes(["heading"])
+                .build(),
+        );
+        inner.append(&heading);
+
+        // The main value, then the secondary ones on a line of their own
+        // (a card of values only lists them, one per row).
+        let main_card = component.main.map(|main| {
+            let value = gtk::Label::builder()
+                .label("—")
+                .xalign(0.0)
+                .css_classes(["title-2", "numeric"])
+                .build();
+            inner.append(&value);
+            let chart = Chart::new(main.unit, main.tier);
+            (main, value, chart)
+        });
+        let listed = component.main.is_none();
+        let chips_box = gtk::Box::builder()
+            .orientation(if listed {
+                gtk::Orientation::Vertical
+            } else {
+                gtk::Orientation::Horizontal
+            })
+            .spacing(if listed { 6 } else { 12 })
+            .build();
+        for extra in &component.extras {
+            let label = gtk::Label::builder()
+                .label("—")
+                .xalign(if listed { 1.0 } else { 0.0 })
+                .css_classes(["numeric", "dim-label"])
+                .build();
+            let prefix = if listed {
+                // "MX Master 4 ............ 45 %"
+                let row = gtk::Box::builder().spacing(12).build();
+                row.append(
+                    &gtk::Label::builder()
+                        .label(extra.prefix.as_deref().unwrap_or_default())
+                        .xalign(0.0)
+                        .hexpand(true)
+                        .ellipsize(gtk::pango::EllipsizeMode::End)
+                        .build(),
+                );
+                row.append(&label);
+                chips_box.append(&row);
+                None
+            } else {
+                chips_box.append(&label);
+                extra.prefix.clone()
+            };
+            self.ids.push(extra.metric.id.clone());
+            self.chips.insert(
+                extra.metric.id.clone(),
+                Chip {
+                    metric: extra.metric.clone(),
+                    prefix,
+                    label,
+                },
+            );
+        }
+        inner.append(&chips_box);
+        if let Some((main, value, chart)) = main_card {
+            inner.append(chart.widget());
+            self.ids.push(main.id.clone());
+            if let Some(state) = component.state {
+                self.ids.push(state.id.clone());
+                self.sleepers.insert(state.id.clone(), main.id.clone());
+            }
+            self.cards.insert(
+                main.id.clone(),
+                Card {
+                    metric: main.clone(),
+                    slot: card.clone().upcast(),
+                    value,
+                    chart,
+                    second: None,
+                    texts: RefCell::default(),
+                    asleep: RefCell::new(false),
+                },
+            );
+        }
+        card.append(&inner);
+        card
+    }
+
+    /// The metrics of one category: chart cards (by device when there are
+    /// several), tiles per thread or core, and lists of details.
+    fn build_category(&mut self, kind: PageKind, metrics: &[Metric]) {
+        let selected = kind.select(metrics);
+        let mut sections: Vec<(String, String, gtk::FlowBox)> = Vec::new();
         let mut tile_groups: Vec<(String, gtk::FlowBox)> = Vec::new();
         // Detail rows grouped by the first id segment (system.*, firmware.*…).
         let mut detail_groups: Vec<(String, adw::PreferencesGroup)> = Vec::new();
-        for metric in kind.select(metrics) {
-            page.ids.push(metric.id.clone());
-            match layout(metric, overview) {
+        for metric in &selected {
+            match layout(metric, false) {
                 Layout::Card => {
-                    let (widget, mut card) = build_card(metric);
-                    cards_box.insert(&widget, -1);
+                    // Upload goes in the same chart as download.
+                    if let Some(rx) = paired_with(&metric.id, &selected) {
+                        self.pairs.insert(metric.id.clone(), rx);
+                        self.ids.push(metric.id.clone());
+                        continue;
+                    }
+                    let second = metric
+                        .id
+                        .strip_suffix(".rx")
+                        .and_then(|base| selected.iter().find(|m| m.id == format!("{base}.tx")))
+                        .map(|m| (*m).clone());
+                    let (key, title) = section_of(metric, &selected);
+                    let flow =
+                        if let Some((_, _, flow)) = sections.iter().find(|(k, _, _)| *k == key) {
+                            flow.clone()
+                        } else {
+                            let flow = flow_box(3, 12);
+                            sections.push((key, title, flow.clone()));
+                            flow
+                        };
+                    let (widget, mut card) = build_card(metric, second);
+                    flow.insert(&widget, -1);
                     if let Some(slot) = widget.parent() {
                         slot.set_visible(false);
                         card.slot = slot;
                     }
-                    page.cards.insert(metric.id.clone(), card);
+                    self.ids.push(metric.id.clone());
+                    self.cards.insert(metric.id.clone(), card);
                 }
                 Layout::Tile { group, name } => {
                     let flow =
@@ -276,7 +476,8 @@ impl Page {
                         };
                     let (widget, tile) = build_tile(metric, &name);
                     flow.insert(&widget, -1);
-                    page.tiles.insert(metric.id.clone(), tile);
+                    self.ids.push(metric.id.clone());
+                    self.tiles.insert(metric.id.clone(), tile);
                 }
                 Layout::Detail => {
                     let (row, detail) = build_detail(metric);
@@ -290,36 +491,43 @@ impl Page {
                             .valign(gtk::Align::Center)
                             .build();
                         row.add_suffix(&button);
-                        page.self_tests.push((disk.to_owned(), button));
+                        self.self_tests.push((disk.to_owned(), button));
                     }
                     detail_group(&mut detail_groups, &metric.id).add(&row);
-                    page.details.insert(metric.id.clone(), detail);
+                    self.ids.push(metric.id.clone());
+                    self.details.insert(metric.id.clone(), detail);
                 }
             }
         }
 
+        // Headings only tell devices apart: one device needs none.
+        let headed = sections.len() > 1;
+        for (key, title, flow) in sections {
+            let heading = gtk::Label::builder()
+                .label(title)
+                .xalign(0.0)
+                .visible(headed)
+                .css_classes(["title-4"])
+                .build();
+            self.content.append(&heading);
+            self.content.append(&flow);
+            if headed {
+                self.sections.insert(key, (heading, flow));
+            }
+        }
         for (group, flow) in tile_groups {
-            content.append(
+            self.content.append(
                 &gtk::Label::builder()
                     .label(group)
                     .xalign(0.0)
                     .css_classes(["heading"])
                     .build(),
             );
-            content.append(&flow);
+            self.content.append(&flow);
         }
         for (_, group) in &detail_groups {
-            content.append(group);
+            self.content.append(group);
         }
-        if page.ids.is_empty() {
-            content.append(
-                &adw::StatusPage::builder()
-                    .title("Sin datos")
-                    .description("Este equipo no ofrece métricas de esta categoría.")
-                    .build(),
-            );
-        }
-        page
     }
 
     pub(crate) fn widget(&self) -> &gtk::ScrolledWindow {
@@ -348,9 +556,24 @@ impl Page {
         !self.cards.is_empty() || !self.tiles.is_empty()
     }
 
+    /// Calls `open` with the page of an overview card when it is clicked.
+    pub(crate) fn connect_open(&self, open: impl Fn(PageKind) + 'static) {
+        let Some(flow) = &self.overview else { return };
+        let targets = Rc::clone(&self.targets);
+        flow.connect_child_activated(move |_, child| {
+            if let Some((_, page)) = targets.iter().find(|(c, _)| c == child) {
+                open(*page);
+            }
+        });
+    }
+
     /// Metrics drawn as charts (they need history).
     pub(crate) fn chart_ids(&self) -> Vec<String> {
-        self.cards.keys().cloned().collect()
+        self.cards
+            .keys()
+            .chain(self.pairs.keys())
+            .cloned()
+            .collect()
     }
 
     pub(crate) fn set_history(&self, id: &str, samples: &[(u64, f64)]) {
@@ -359,6 +582,8 @@ impl Page {
             if !samples.is_empty() {
                 card.slot.set_visible(true);
             }
+        } else if let Some(card) = self.pairs.get(id).and_then(|main| self.cards.get(main)) {
+            card.chart.set_second_history(samples);
         }
     }
 
@@ -375,10 +600,32 @@ impl Page {
         for (id, value) in values {
             if let Some(card) = self.cards.get(id) {
                 card.slot.set_visible(true);
-                set_text(&card.value, &value_text(&card.metric, Some(value)));
+                card.texts.borrow_mut().0 = value_text(&card.metric, Some(value));
+                card.show();
                 if let (Some(t), Value::Number(n)) = (timestamp_ms, value) {
                     card.chart.push(t, *n);
                 }
+            } else if let Some(card) = self.pairs.get(id).and_then(|main| self.cards.get(main)) {
+                card.texts.borrow_mut().1 = value_text(&card.metric, Some(value));
+                card.show();
+                if let (Some(t), Value::Number(n)) = (timestamp_ms, value) {
+                    card.chart.push_second(t, *n);
+                }
+            } else if let Some(chip) = self.chips.get(id) {
+                let hidden = overview::hides_when_zero(&chip.metric)
+                    && matches!(value, Value::Number(n) if *n == 0.0);
+                chip.label.set_visible(!hidden);
+                let text = value_text(&chip.metric, Some(value));
+                set_text(
+                    &chip.label,
+                    &chip
+                        .prefix
+                        .as_ref()
+                        .map_or(text.clone(), |p| format!("{p} {text}")),
+                );
+            } else if let Some(card) = self.sleepers.get(id).and_then(|main| self.cards.get(main)) {
+                *card.asleep.borrow_mut() = matches!(value, Value::Text(t) if &**t == "suspended");
+                card.show();
             } else if let Some(tile) = self.tiles.get(id) {
                 set_text(&tile.value, &value_text(&tile.metric, Some(value)));
                 if let (Some(level), Value::Number(n)) = (&tile.level, value) {
@@ -386,6 +633,15 @@ impl Page {
                 }
             } else if let Some(detail) = self.details.get(id) {
                 set_text(&detail.value, &value_text(&detail.metric, Some(value)));
+                // A disconnected network interface hides its charts.
+                if let Some(base) = id.strip_suffix(".state")
+                    && let Some((heading, flow)) = self.sections.get(base)
+                    && let Value::Text(state) = value
+                {
+                    let connected = &**state != "Desconectado";
+                    heading.set_visible(connected);
+                    flow.set_visible(connected);
+                }
                 // No second test while one runs.
                 if let (Some(disk), Value::Text(text)) = (self_test_disk(id), value)
                     && let Some((_, button)) = self.self_tests.iter().find(|(d, _)| d == disk)
@@ -395,6 +651,55 @@ impl Page {
             }
         }
     }
+}
+
+impl Card {
+    /// Shows the latest text: both values for a pair, "En reposo" for a
+    /// sleeping GPU.
+    fn show(&self) {
+        let (first, second) = &*self.texts.borrow();
+        let text = if *self.asleep.borrow() {
+            "En reposo".to_owned()
+        } else if self.second.is_some() {
+            format!("↓ {first}   ↑ {second}")
+        } else {
+            first.clone()
+        };
+        set_text(&self.value, &text);
+    }
+}
+
+/// For `net.eno1.tx`, the id of the download it is drawn with.
+fn paired_with(id: &str, selected: &[&Metric]) -> Option<String> {
+    let rx = format!("{}.rx", id.strip_suffix(".tx")?);
+    selected
+        .iter()
+        .any(|m| m.id == rx && matches!(layout(m, false), Layout::Card))
+        .then_some(rx)
+}
+
+/// The device a chart belongs to, as `(key, heading)`: `("gpu.nvidia0",
+/// "GPU NVIDIA")`, `("net.wlo1", "Wi-Fi")`. Metrics of no device share
+/// the empty key.
+fn section_of(metric: &Metric, selected: &[&Metric]) -> (String, String) {
+    let mut parts = metric.id.split('.');
+    let (Some(group), Some(device)) = (parts.next(), parts.next()) else {
+        return (String::new(), String::new());
+    };
+    let owned: Vec<Metric> = selected.iter().map(|m| (*m).clone()).collect();
+    let title = match group {
+        "gpu" | "disk" => overview::device_title(group, device, &overview::devices(&owned, group)),
+        // "Descarga (Wi-Fi)" → "Wi-Fi".
+        "net" => metric
+            .label
+            .rsplit_once('(')
+            .and_then(|(_, rest)| rest.strip_suffix(')'))
+            .unwrap_or(device)
+            .to_owned(),
+        "battery" => "Batería".to_owned(),
+        _ => return (String::new(), String::new()),
+    };
+    (format!("{group}.{device}"), title)
 }
 
 /// `nvme0n1` for `disk.nvme0n1.smart.selftest`.
@@ -467,7 +772,7 @@ fn flow_box(max_per_line: u32, spacing: u32) -> gtk::FlowBox {
         .build()
 }
 
-fn build_card(metric: &Metric) -> (gtk::Box, Card) {
+fn build_card(metric: &Metric, second: Option<Metric>) -> (gtk::Box, Card) {
     let card = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .spacing(4)
@@ -481,8 +786,13 @@ fn build_card(metric: &Metric) -> (gtk::Box, Card) {
         .margin_start(14)
         .margin_end(14)
         .build();
+    let title = if second.is_some() {
+        "Descarga y subida".to_owned()
+    } else {
+        metric.label.clone()
+    };
     let title = gtk::Label::builder()
-        .label(metric.label.as_str())
+        .label(title)
         .xalign(0.0)
         .ellipsize(gtk::pango::EllipsizeMode::End)
         .css_classes(["dim-label", "caption-heading"])
@@ -492,7 +802,11 @@ fn build_card(metric: &Metric) -> (gtk::Box, Card) {
         .xalign(0.0)
         .css_classes(["title-2", "numeric"])
         .build();
-    let chart = Chart::new(metric.unit, metric.tier);
+    let chart = if second.is_some() {
+        Chart::pair(metric.unit, metric.tier, ["↓", "↑"])
+    } else {
+        Chart::new(metric.unit, metric.tier)
+    };
     inner.append(&title);
     inner.append(&value);
     inner.append(chart.widget());
@@ -505,6 +819,9 @@ fn build_card(metric: &Metric) -> (gtk::Box, Card) {
             slot,
             value,
             chart,
+            second,
+            texts: RefCell::new(("—".to_owned(), "—".to_owned())),
+            asleep: RefCell::new(false),
         },
     )
 }
@@ -602,19 +919,28 @@ mod tests {
     }
 
     #[test]
-    fn overview_follows_its_pattern_order() {
-        let metrics = vec![
-            metric("memory.usage", Unit::Percent, Category::Memory),
-            metric("cpu.package.temp", Unit::Celsius, Category::Cpu),
-            metric("cpu.usage", Unit::Percent, Category::Cpu),
-            metric("cpu.thread.0.usage", Unit::Percent, Category::Cpu),
-        ];
-        let ids: Vec<&str> = PageKind::Overview
-            .select(&metrics)
-            .iter()
-            .map(|m| m.id.as_str())
-            .collect();
-        assert_eq!(ids, ["cpu.usage", "cpu.package.temp", "memory.usage"]);
+    fn charts_are_grouped_by_device() {
+        let mut rx = metric("net.wlo1.rx", Unit::BytesPerSecond, Category::Network);
+        rx.label = "Descarga (Wi-Fi)".into();
+        let tx = metric("net.wlo1.tx", Unit::BytesPerSecond, Category::Network);
+        let gpu = metric("gpu.nvidia0.temp", Unit::Celsius, Category::Gpu);
+        let igpu = metric("gpu.intel0.busy", Unit::Percent, Category::Gpu);
+        let selected = [&rx, &tx, &gpu, &igpu];
+        assert_eq!(
+            section_of(&rx, &selected),
+            ("net.wlo1".into(), "Wi-Fi".into())
+        );
+        assert_eq!(
+            section_of(&gpu, &selected),
+            ("gpu.nvidia0".into(), "GPU NVIDIA".into())
+        );
+        assert_eq!(section_of(&igpu, &selected).1, "iGPU Intel");
+        // Upload is drawn with its download; download pairs with nothing.
+        assert_eq!(
+            paired_with("net.wlo1.tx", &selected).as_deref(),
+            Some("net.wlo1.rx")
+        );
+        assert_eq!(paired_with("net.wlo1.rx", &selected), None);
     }
 
     #[test]

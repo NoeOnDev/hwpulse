@@ -5,6 +5,7 @@
 mod chart;
 mod client;
 mod format;
+mod overview;
 mod page;
 mod peripherals;
 mod prefs;

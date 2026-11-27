@@ -18,6 +18,8 @@ test('formats values like the Rust core', () => {
     assert.equal(formatValue(metric('disk.nvme0n1.write', 'bytes_per_second'), 1536), '1.5 KiB/s');
     assert.equal(formatValue(metric('battery.bat0.time_to_empty', 'seconds'), 5400), '1 h 30 min');
     assert.equal(formatValue(metric('memory.module.1.speed', 'megatransfers_per_second'), 3200), '3200 MT/s');
+    assert.equal(formatValue(metric('cpu.freq', 'megahertz'), 3494), '3.49 GHz');
+    assert.equal(formatValue(metric('gpu.intel0.freq', 'megahertz'), 350), '350 MHz');
 });
 
 test('compact panel form', () => {

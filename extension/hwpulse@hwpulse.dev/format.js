@@ -61,7 +61,9 @@ export function formatValue(metric, value, compact = false) {
             return `${Math.round(value)}%`;
         return value > 0 && value < 1 ? `${value.toFixed(2)} %` : `${value.toFixed(1)} %`;
     case 'megahertz':
-        return compact && value >= 1000 ? `${(value / 1000).toFixed(1)} GHz` : `${Math.round(value)} MHz`;
+        if (value >= 1000)
+            return `${(value / 1000).toFixed(compact ? 1 : 2)} GHz`;
+        return `${Math.round(value)} MHz`;
     case 'watts':
         return compact ? `${Math.round(value)} W` : `${value.toFixed(1)} W`;
     case 'megatransfers_per_second':
@@ -136,7 +138,7 @@ export function tagIcon(metric) {
     case 'peripheral':
         return themed(/\bkeys?\b|keyboard|teclado/i.test(metric.label) ? 'input-keyboard-symbolic' : 'input-mouse-symbolic');
     default:
-        return themed('utilities-system-monitor-symbolic');
+        return custom('hwpulse-pulse-symbolic');
     }
 }
 

@@ -109,6 +109,8 @@ impl Unit {
             // Small shares (the daemon's own CPU) need two decimals.
             Unit::Percent if value > 0.0 && value < 1.0 => format!("{value:.2} %"),
             Unit::Percent => format!("{value:.1} %"),
+            // "3.49 GHz" reads faster than "3494 MHz".
+            Unit::Megahertz if value >= 1000.0 => format!("{:.2} GHz", value / 1000.0),
             Unit::Megahertz => format!("{value:.0} MHz"),
             Unit::MegatransfersPerSecond => format!("{value:.0} MT/s"),
             Unit::Watts => format!("{value:.1} W"),
@@ -351,6 +353,8 @@ mod tests {
         assert_eq!(Unit::Seconds.format(5400.0), "1 h 30 min");
         assert_eq!(Unit::Count.format(26.0), "26");
         assert_eq!(Unit::Watts.format(19.58), "19.6 W");
+        assert_eq!(Unit::Megahertz.format(800.0), "800 MHz");
+        assert_eq!(Unit::Megahertz.format(3494.0), "3.49 GHz");
         assert_eq!(Unit::MegabitsPerSecond.format(1000.0), "1.0 Gb/s");
         assert_eq!(Unit::MegabitsPerSecond.format(480.0), "480 Mb/s");
         assert_eq!(Unit::Dbm.format(-61.0), "-61 dBm");

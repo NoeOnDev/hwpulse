@@ -59,7 +59,7 @@ class HwPulseIndicator extends PanelMenu.Button {
 
         this._box = new St.BoxLayout({style_class: 'panel-status-menu-box hwpulse-panel'});
         this._idleIcon = new St.Icon({
-            icon_name: 'utilities-system-monitor-symbolic',
+            gicon: this._icon({name: 'hwpulse-pulse-symbolic', custom: true}),
             style_class: 'system-status-icon',
         });
         this._box.add_child(this._idleIcon);

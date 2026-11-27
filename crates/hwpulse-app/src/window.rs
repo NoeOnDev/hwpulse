@@ -70,6 +70,27 @@ thread_local! {
     static WINDOW: RefCell<Weak<MainWindow>> = const { RefCell::new(Weak::new()) };
 }
 
+/// The component icons (`hwpulse-cpu-symbolic`…) are those of the GNOME
+/// Shell extension, installed with it; a development build also finds them
+/// in the repository.
+fn add_icon_paths(display: &gdk::Display) {
+    let theme = gtk::IconTheme::for_display(display);
+    let extension = std::path::Path::new("gnome-shell/extensions/hwpulse@hwpulse.dev/icons");
+    let mut candidates: Vec<std::path::PathBuf> = std::iter::once(glib::user_data_dir())
+        .chain(glib::system_data_dirs())
+        .map(|dir| dir.join(extension))
+        .collect();
+    if cfg!(debug_assertions) {
+        candidates.push(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../extension/hwpulse@hwpulse.dev/icons"),
+        );
+    }
+    for dir in candidates.into_iter().filter(|d| d.is_dir()) {
+        theme.add_search_path(dir);
+    }
+}
+
 /// Shows the existing window or creates it, on `page` if given.
 pub(crate) fn present(app: &adw::Application, page: Option<PageKind>) {
     if let Some(window) = WINDOW.with(|window| window.borrow().upgrade()) {
@@ -98,6 +119,7 @@ fn load_css() {
     let Some(display) = gdk::Display::default() else {
         return;
     };
+    add_icon_paths(&display);
     let provider = gtk::CssProvider::new();
     provider.load_from_string(CSS);
     gtk::style_context_add_provider_for_display(
@@ -170,6 +192,25 @@ impl MainWindow {
         let sidebar = gtk::ListBox::builder()
             .css_classes(["navigation-sidebar"])
             .build();
+        // A small heading where a new group starts (Hardware, Sistema…).
+        sidebar.set_header_func(|row, before| {
+            let section = row.widget_name();
+            let same = before.is_some_and(|b| b.widget_name() == section);
+            if section.is_empty() || same {
+                row.set_header(None::<&gtk::Widget>);
+                return;
+            }
+            row.set_header(Some(
+                &gtk::Label::builder()
+                    .label(section.as_str())
+                    .xalign(0.0)
+                    .margin_top(12)
+                    .margin_bottom(4)
+                    .margin_start(12)
+                    .css_classes(["caption-heading", "dim-label"])
+                    .build(),
+            ));
+        });
         let sidebar_scroll = gtk::ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::Never)
             .child(&sidebar)
@@ -359,15 +400,21 @@ impl MainWindow {
             self.sidebar.remove(&row);
         }
         let pages = PageKind::available(&self.state.borrow().metrics);
-        for (_, title) in &pages {
-            let label = gtk::Label::builder()
-                .label(*title)
-                .xalign(0.0)
+        for (kind, title) in &pages {
+            let entry = gtk::Box::builder()
+                .spacing(12)
                 .margin_top(6)
                 .margin_bottom(6)
                 .margin_start(6)
                 .build();
-            self.sidebar.append(&label);
+            entry.append(&gtk::Image::from_icon_name(kind.icon()));
+            entry.append(&gtk::Label::builder().label(*title).xalign(0.0).build());
+            // The row's name carries its group, for the headings below.
+            let row = gtk::ListBoxRow::builder()
+                .child(&entry)
+                .name(kind.section().unwrap_or_default())
+                .build();
+            self.sidebar.append(&row);
         }
         self.state.borrow_mut().pages = pages;
     }
@@ -480,6 +527,12 @@ async fn show(window: Rc<MainWindow>, kind: PageKind, title: &'static str) {
     }
     let page = Rc::new(Page::build(kind, &metrics));
     window.set_content(title, page.is_live(), page.widget());
+    let weak = Rc::downgrade(&window);
+    page.connect_open(move |kind| {
+        if let Some(window) = weak.upgrade() {
+            window.select(Some(kind));
+        }
+    });
     if kind == PageKind::Category(Category::Peripherals) {
         glib::spawn_future_local(add_peripheral_settings(
             Rc::clone(&window),
