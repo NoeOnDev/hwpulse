@@ -45,8 +45,8 @@ struct State {
     /// Bumped on every page change, so late async results are discarded.
     generation: u64,
     paused: bool,
-    /// The daemon is saving battery (intervals doubled).
-    saving: bool,
+    /// Why the daemon is saving power (intervals doubled), if it is.
+    saving: Option<&'static str>,
     /// Title of the visible page, whose subtitle shows the refresh rate.
     title: Option<adw::WindowTitle>,
     /// The Processes page, while it is the visible one.
@@ -110,14 +110,22 @@ fn toolbar(
     view
 }
 
-fn refresh_text(interval_ms: u32, saving: bool) -> String {
-    if saving {
-        format!(
-            "Con batería: se actualiza cada {}",
+fn refresh_text(interval_ms: u32, saving: Option<&str>) -> String {
+    match saving {
+        Some(reason) => format!(
+            "{reason}: se actualiza cada {}",
             prefs::seconds_text(interval_ms * 2)
-        )
-    } else {
-        format!("Se actualiza cada {}", prefs::seconds_text(interval_ms))
+        ),
+        None => format!("Se actualiza cada {}", prefs::seconds_text(interval_ms)),
+    }
+}
+
+/// Why intervals are doubled, from `GetPowerState`.
+fn saving_reason((on_battery, saver, power_saver): (bool, bool, bool)) -> Option<&'static str> {
+    match (saver, on_battery, power_saver) {
+        (true, true, _) => Some("Con batería"),
+        (true, false, true) => Some("Ahorro de energía"),
+        _ => None,
     }
 }
 
@@ -648,10 +656,7 @@ async fn listen_power(window: Weak<MainWindow>, client: Client) {
         return;
     };
     loop {
-        let saving = client
-            .power_state()
-            .await
-            .is_ok_and(|(on_battery, saver)| on_battery && saver);
+        let saving = client.power_state().await.ok().and_then(saving_reason);
         let Some(window) = window.upgrade() else {
             break;
         };

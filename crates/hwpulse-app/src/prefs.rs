@@ -127,7 +127,7 @@ fn general_page(
     client: &Client,
     settings: &AppSettings,
     on_interval: Rc<dyn Fn()>,
-    power: Option<(bool, bool)>,
+    power: Option<(bool, bool, bool)>,
 ) -> adw::PreferencesPage {
     let page = adw::PreferencesPage::builder()
         .title("General")
@@ -160,16 +160,17 @@ fn general_page(
     page.add(&app);
 
     let energy = adw::PreferencesGroup::builder().title("Energía").build();
-    let (on_battery, saver) = power.unwrap_or((false, true));
-    let source = if on_battery {
-        "Ahora funciona con batería."
-    } else {
-        "Ahora está enchufado."
+    let (on_battery, saver, power_saver) = power.unwrap_or((false, true, false));
+    let source = match (on_battery, power_saver) {
+        (true, _) => "Ahora funciona con batería.",
+        (false, true) => "Ahora está activo el perfil «Ahorro de energía».",
+        (false, false) => "Ahora está enchufado.",
     };
     let saver_row = adw::SwitchRow::builder()
         .title("Modo batería")
         .subtitle(format!(
-            "Con el portátil desenchufado, HwPulse lee y envía los datos la mitad de veces. {source}"
+            "Con el portátil desenchufado o el perfil «Ahorro de energía» de GNOME, HwPulse \
+             lee y envía los datos la mitad de veces. {source}"
         ))
         .active(saver)
         .sensitive(power.is_some())

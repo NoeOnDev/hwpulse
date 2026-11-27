@@ -82,8 +82,8 @@ impl Client {
         }))
     }
 
-    /// `(on battery, battery saver enabled)`.
-    pub(crate) async fn power_state(&self) -> zbus::Result<(bool, bool)> {
+    /// `(on battery, battery saver enabled, "Power Saver" profile active)`.
+    pub(crate) async fn power_state(&self) -> zbus::Result<(bool, bool, bool)> {
         self.proxy.get_power_state().await
     }
 

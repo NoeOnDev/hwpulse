@@ -22,7 +22,7 @@
 //! | `SetAlertRule(id, enabled, threshold)` | `s, b, d →` | change and save a rule |
 //! | `GetActiveAlerts()` | `→ a(sss)` | rule, metric and text of current alerts |
 //! | signal `AlertsChanged()` | | rules or active alerts changed |
-//! | `GetPowerState()` | `→ (bb)` | on battery, battery saver enabled |
+//! | `GetPowerState()` | `→ (bbb)` | on battery, battery saver enabled, "Power Saver" profile active |
 //! | `SetBatterySaver(enabled)` | `b →` | change and save the battery saver |
 //! | signal `PowerChanged()` | | power source or battery saver changed |
 //! | `StartSelfTest(disk)` | `s →` | short SMART self-test (asks for the admin password) |
@@ -136,9 +136,10 @@ pub trait Daemon {
     #[zbus(signal)]
     fn alerts_changed(&self) -> zbus::Result<()>;
 
-    /// `(on battery, battery saver enabled)`. While both are true, every
+    /// `(on battery, battery saver enabled, "Power Saver" profile active)`.
+    /// While the saver is enabled and either of the others is true, every
     /// interval is doubled.
-    fn get_power_state(&self) -> zbus::Result<(bool, bool)>;
+    fn get_power_state(&self) -> zbus::Result<(bool, bool, bool)>;
 
     /// Enables or disables slower reads on battery. The daemon saves it.
     fn set_battery_saver(&self, enabled: bool) -> zbus::Result<()>;

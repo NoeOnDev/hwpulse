@@ -311,6 +311,10 @@ Por partes, cada una con su revisión y su commit:
 - **Coste:** unos 9 ms por escaneo y cerca del 0,5 % de CPU solo con la página abierta.
 - **Probado instalado:** contraseña con polkit al activarlo, permiso conservado o descartado según la opción, y E/S de los procesos de root visible.
 
+**Estado 8d (2026-11-27):** completada ([ADR 0013](adr/0013-power-saver-profile.md)). El modo batería se aplica también con el perfil "Ahorro de energía" de GNOME, que se sigue por su señal de cambio. Probado cambiando de perfil: la barra pasa a 2 s y vuelve a 1 s.
+
+**Fase 8 completada.**
+
 ## Pruebas
 
 - **Unitarias** con fixtures reales de este equipo: cada proveedor lee de un directorio raíz configurable.

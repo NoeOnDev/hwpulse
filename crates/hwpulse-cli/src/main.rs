@@ -285,15 +285,21 @@ async fn power(
             .set_battery_saver(matches!(saver, Toggle::On))
             .await?;
     }
-    let (on_battery, saver) = daemon.get_power_state().await?;
+    let (on_battery, saver, power_saver) = daemon.get_power_state().await?;
     let source = if on_battery { "battery" } else { "mains" };
-    let saver = if saver { "on" } else { "off" };
-    let effect = if on_battery && saver == "on" {
+    let profile = if power_saver {
+        "power saver"
+    } else {
+        "not power saver"
+    };
+    let effect = if saver && (on_battery || power_saver) {
         "intervals doubled"
     } else {
         "normal intervals"
     };
+    let saver = if saver { "on" } else { "off" };
     writeln!(out, "power source:  {source}")?;
+    writeln!(out, "power profile: {profile}")?;
     writeln!(out, "battery saver: {saver} ({effect})")?;
     Ok(())
 }

@@ -235,6 +235,7 @@ async fn send_samples(emitter: &SignalEmitter<'_>, emissions: Vec<state::Emissio
 fn start_power(fixture: bool, paths: Option<&Paths>) -> (Arc<Mutex<PowerState>>, Arc<Notify>) {
     let power = Arc::new(Mutex::new(PowerState {
         on_battery: false,
+        power_saver: false,
         saver_enabled: paths
             .and_then(|p| p.load_daemon().battery_saver)
             .unwrap_or(true),
@@ -242,6 +243,10 @@ fn start_power(fixture: bool, paths: Option<&Paths>) -> (Arc<Mutex<PowerState>>,
     let changed = Arc::new(Notify::new());
     if !fixture {
         tokio::spawn(power::watch(Arc::clone(&power), Arc::clone(&changed)));
+        tokio::spawn(power::watch_profile(
+            Arc::clone(&power),
+            Arc::clone(&changed),
+        ));
     }
     (power, changed)
 }

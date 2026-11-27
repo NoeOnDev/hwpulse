@@ -201,9 +201,9 @@ impl Service {
             .collect()
     }
 
-    fn get_power_state(&self) -> (bool, bool) {
+    fn get_power_state(&self) -> (bool, bool, bool) {
         let power = *lock(&self.power);
-        (power.on_battery, power.saver_enabled)
+        (power.on_battery, power.saver_enabled, power.power_saver)
     }
 
     fn set_battery_saver(&self, enabled: bool) -> fdo::Result<()> {
