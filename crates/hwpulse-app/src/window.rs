@@ -10,6 +10,7 @@
 
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
+use std::time::Duration;
 
 use adw::prelude::*;
 use futures_util::StreamExt;
@@ -23,6 +24,7 @@ use crate::client::{Client, Metric};
 use crate::page::{Page, PageKind};
 use crate::peripherals;
 use crate::prefs::{self, AppSettings};
+use crate::processes::{self, ProcessesView};
 
 /// How far back "Exportar historial" goes (the daemon keeps 600 samples).
 const EXPORT_SECONDS: u32 = 600;
@@ -47,6 +49,8 @@ struct State {
     saving: bool,
     /// Title of the visible page, whose subtitle shows the refresh rate.
     title: Option<adw::WindowTitle>,
+    /// The Processes page, while it is the visible one.
+    processes: Option<Rc<ProcessesView>>,
 }
 
 struct MainWindow {
@@ -301,6 +305,21 @@ impl MainWindow {
         self.state.borrow_mut().title = live.then_some(heading);
     }
 
+    /// Shows the Processes page (polled, not subscribed: no export).
+    fn set_processes_content(&self, title: &str, child: &impl IsA<gtk::Widget>) {
+        let heading = adw::WindowTitle::new(
+            title,
+            &format!(
+                "Se actualiza cada {}",
+                prefs::seconds_text(u32::try_from(processes::INTERVAL.as_millis()).unwrap_or(2000))
+            ),
+        );
+        self.content.set_title(title);
+        self.content
+            .set_child(Some(&toolbar(&heading, None, child)));
+        self.state.borrow_mut().title = None;
+    }
+
     fn update_subtitle(&self) {
         let (title, saving) = {
             let state = self.state.borrow();
@@ -420,6 +439,21 @@ async fn show(window: Rc<MainWindow>, kind: PageKind, title: &'static str) {
     if let Some(id) = previous {
         client.unsubscribe(id).await.ok();
     }
+    window.state.borrow_mut().processes = None;
+    if kind == PageKind::Processes {
+        let view = ProcessesView::new(client, window.toasts.clone());
+        window.set_processes_content(title, view.widget());
+        let paused = {
+            let mut state = window.state.borrow_mut();
+            state.page = None;
+            state.processes = Some(Rc::clone(&view));
+            state.paused
+        };
+        if !paused {
+            glib::spawn_future_local(poll_processes(Rc::downgrade(&window), view, generation));
+        }
+        return;
+    }
     let page = Rc::new(Page::build(kind, &metrics));
     window.set_content(title, true, page.widget());
     if kind == PageKind::Category(Category::Peripherals) {
@@ -536,8 +570,30 @@ async fn start_self_test(window: Rc<MainWindow>, disk: String, button: gtk::Butt
     }
 }
 
+/// Refreshes the Processes page every [`processes::INTERVAL`] until the
+/// page changes or the window is minimized (both bump the generation).
+async fn poll_processes(window: Weak<MainWindow>, view: Rc<ProcessesView>, generation: u64) {
+    let current = |window: &Weak<MainWindow>| {
+        window
+            .upgrade()
+            .is_some_and(|w| w.state.borrow().generation == generation)
+    };
+    view.load_system_state().await;
+    view.refresh().await;
+    // Rates need two scans: the second one comes sooner.
+    let mut wait = Duration::from_secs(1);
+    loop {
+        glib::timeout_future(wait).await;
+        wait = processes::INTERVAL;
+        if !current(&window) {
+            break;
+        }
+        view.refresh().await;
+    }
+}
+
 async fn set_paused(window: Rc<MainWindow>, paused: bool) {
-    let (client, subscription, page, generation) = {
+    let (client, subscription, page, generation, processes) = {
         let mut state = window.state.borrow_mut();
         if state.paused == paused {
             return;
@@ -549,8 +605,13 @@ async fn set_paused(window: Rc<MainWindow>, paused: bool) {
             state.subscription.take(),
             state.page.clone(),
             state.generation,
+            state.processes.clone(),
         )
     };
+    if !paused && let Some(view) = processes {
+        glib::spawn_future_local(poll_processes(Rc::downgrade(&window), view, generation));
+        return;
+    }
     let Some(client) = client else { return };
     if let Some(id) = subscription {
         client.unsubscribe(id).await.ok();

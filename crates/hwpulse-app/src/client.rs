@@ -6,7 +6,9 @@ use std::collections::HashMap;
 
 use futures_util::{Stream, StreamExt};
 use hwpulse_core::{Category, Unit, Value};
-use hwpulse_proto::{AlertRuleInfo, DaemonProxy, PeripheralSettingInfo, value_from_variant};
+use hwpulse_proto::{
+    AlertRuleInfo, DaemonProxy, PeripheralSettingInfo, ProcessInfo, value_from_variant,
+};
 
 /// A metric as listed by the daemon, with parsed unit and category.
 #[derive(Debug, Clone)]
@@ -100,6 +102,22 @@ impl Client {
         threshold: f64,
     ) -> zbus::Result<()> {
         self.proxy.set_alert_rule(id, enabled, threshold).await
+    }
+
+    /// Every process; rates since the previous call.
+    pub(crate) async fn processes(&self) -> zbus::Result<Vec<ProcessInfo>> {
+        self.proxy.get_processes().await
+    }
+
+    /// `(privileged service installed, system processes' I/O enabled)`.
+    pub(crate) async fn root_processes(&self) -> zbus::Result<(bool, bool)> {
+        self.proxy.get_root_processes().await
+    }
+
+    /// Turns the system processes' disk I/O on (administrator password) or
+    /// off.
+    pub(crate) async fn set_root_processes(&self, enabled: bool) -> zbus::Result<()> {
+        self.proxy.set_root_processes(enabled).await
     }
 
     pub(crate) async fn peripheral_settings(&self) -> zbus::Result<Vec<PeripheralSettingInfo>> {

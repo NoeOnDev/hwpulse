@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
 use hwpulse_proto::{
-    ActiveAlertInfo, AlertRuleInfo, MetricInfo, PeripheralSettingInfo, ProviderStats,
+    ActiveAlertInfo, AlertRuleInfo, MetricInfo, PeripheralSettingInfo, ProcessInfo, ProviderStats,
     value_to_variant,
 };
 use hwpulse_providers::{LogitechControl, SettingError, SettingKind};
@@ -23,6 +23,7 @@ use zbus::{OwnedVariant, fdo, interface};
 use crate::alerts::{AlertError, Alerts, RULES};
 use crate::config::{DaemonSettings, Paths};
 use crate::power::PowerState;
+use crate::processes::Processes;
 use crate::state::{RequestError, State};
 
 pub(crate) struct Service {
@@ -38,6 +39,7 @@ pub(crate) struct Service {
     pub(crate) power_changed: Arc<Notify>,
     /// Changes Logitech settings; `None` when HID++ devices are not watched.
     pub(crate) logitech: Option<LogitechControl>,
+    pub(crate) processes: Arc<Processes>,
 }
 
 /// Locks shared state. When both are needed, `State` is locked first.
@@ -237,6 +239,25 @@ impl Service {
                     fdo::Error::Failed(error.to_string())
                 }
             })
+    }
+
+    async fn get_processes(&self) -> Vec<ProcessInfo> {
+        self.processes.list().await
+    }
+
+    async fn get_root_processes(&self) -> (bool, bool) {
+        self.processes.root_state().await
+    }
+
+    async fn set_root_processes(&self, enabled: bool) -> fdo::Result<()> {
+        self.processes.set_root(enabled).await.map_err(|error| {
+            let text = error.to_string();
+            if text.contains("AccessDenied") || text.contains("not authorized") {
+                fdo::Error::AccessDenied(text)
+            } else {
+                fdo::Error::Failed(text)
+            }
+        })
     }
 
     fn list_peripheral_settings(&self) -> Vec<PeripheralSettingInfo> {

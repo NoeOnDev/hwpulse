@@ -48,6 +48,8 @@ La app aparece en el menú de aplicaciones como **HwPulse**, y también se abre 
 
 **Exportar el historial.** El botón "Exportar historial" de cada página de la app guarda los últimos 10 minutos de sus métricas en CSV, o en JSON si el nombre termina en `.json`. Desde la terminal: `hwpulse export 'cpu.*' -o cpu.csv`. Solo hay historial de las métricas que algún cliente ha leído recientemente.
 
+**Procesos.** La página Procesos muestra los procesos que más consumen CPU, memoria, disco o GPU (con su VRAM), actualizada cada 2 s solo mientras la miras. El uso de GPU se ve también en los procesos de root; la actividad de disco de estos se activa con el interruptor de la página, que pide la contraseña de administrador una vez. Desde la terminal: `hwpulse top` (`-s memory`, `-s disk`, `-s gpu`).
+
 **Ajustes de los periféricos Logitech.** En la página Periféricos, "Configurar…" abre los ajustes de cada ratón o teclado: sensibilidad (DPI), tasa de sondeo, perfiles internos, SmartShift, sentido del desplazamiento y teclas Fn, según lo que tenga cada uno. Desde la terminal: `hwpulse peripherals` y `hwpulse peripherals set <dispositivo> <ajuste> <valor>`. Si usas solaar a la vez, puede volver a aplicar sus propios ajustes al reconectarse el dispositivo.
 
 **Preferencias.** En la app, menú ☰ → Preferencias (Ctrl+,): frecuencia de actualización, modo batería y alertas con sus umbrales.

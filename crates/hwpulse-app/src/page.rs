@@ -17,6 +17,8 @@ use crate::format::value_text;
 pub(crate) enum PageKind {
     Overview,
     Category(Category),
+    /// The process list (not built from metrics).
+    Processes,
 }
 
 impl PageKind {
@@ -25,6 +27,7 @@ impl PageKind {
         match self {
             PageKind::Overview => "resumen",
             PageKind::Category(category) => category.as_str(),
+            PageKind::Processes => "procesos",
         }
     }
 }
@@ -84,6 +87,10 @@ impl PageKind {
     pub(crate) fn available(metrics: &[Metric]) -> Vec<(PageKind, &'static str)> {
         let mut pages = vec![(PageKind::Overview, "Resumen")];
         for (category, title) in CATEGORIES {
+            if category == Category::HwPulse {
+                // Processes go before HwPulse's own page, always present.
+                pages.push((PageKind::Processes, "Procesos"));
+            }
             if metrics.iter().any(|m| m.category == Some(category)) {
                 pages.push((PageKind::Category(category), title));
             }
@@ -110,6 +117,7 @@ impl PageKind {
                 .iter()
                 .filter(|m| m.category == Some(category))
                 .collect(),
+            PageKind::Processes => Vec::new(),
         }
     }
 }
@@ -581,7 +589,9 @@ mod tests {
             pages,
             [
                 (PageKind::Overview, "Resumen"),
-                (PageKind::Category(Category::Cpu), "Procesador")
+                (PageKind::Category(Category::Cpu), "Procesador"),
+                // The process list does not depend on metrics.
+                (PageKind::Processes, "Procesos")
             ]
         );
     }

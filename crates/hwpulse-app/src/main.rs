@@ -8,6 +8,7 @@ mod format;
 mod page;
 mod peripherals;
 mod prefs;
+mod processes;
 mod window;
 
 use adw::prelude::*;

@@ -304,6 +304,13 @@ Por partes, cada una con su revisión y su commit:
 - **Resolución de la rueda:** no se ofrece cambiarla, porque la gestiona el kernel.
 - **Probado** en el G304, el MX Master 4 y el MX Keys Mini, dejando cada ajuste como estaba.
 
+**Estado 8c (2026-11-27):** completada ([ADR 0012](adr/0012-processes.md)).
+- **Página Procesos** de la app y `hwpulse top`: CPU, memoria, lectura y escritura de disco, uso de GPU y VRAM por proceso, ordenables.
+- **GPU:** uso y VRAM de todos los procesos, root incluido, sin permisos (NVML).
+- **Disco de los procesos del sistema:** con el interruptor de la página. polkit pide la contraseña de administrador una vez y el servicio con privilegios conserva entonces `CAP_SYS_PTRACE`; si no, lo descarta al arrancar.
+- **Coste:** unos 9 ms por escaneo y cerca del 0,5 % de CPU solo con la página abierta.
+- **Probado instalado:** contraseña con polkit al activarlo, permiso conservado o descartado según la opción, y E/S de los procesos de root visible.
+
 ## Pruebas
 
 - **Unitarias** con fixtures reales de este equipo: cada proveedor lee de un directorio raíz configurable.

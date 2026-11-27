@@ -1,0 +1,117 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Disk I/O of every process, for the process list (ADR 0012).
+//!
+//! `/proc/<pid>/io` of another user's process needs `CAP_SYS_PTRACE`. The
+//! unit grants it, but the service gives it up at start-up (`capset`, which
+//! can only drop) unless the administrator enabled "system processes" with
+//! [`STATE_FILE`]. Enabling asks polkit for the administrator password;
+//! after the change the service exits so the next start applies it.
+
+use std::path::Path;
+
+use rustix::thread::{CapabilitySet, CapabilitySets};
+
+/// Present (and containing `enabled`) when the option is on. In the
+/// service's `StateDirectory`, writable only by the `hwpulse` user.
+pub(crate) const STATE_FILE: &str = "/var/lib/hwpulse/root-processes";
+
+/// polkit action that guards enabling the option.
+pub(crate) const POLKIT_ACTION: &str = "dev.hwpulse.root-processes";
+
+/// Whether the administrator enabled reading other users' processes.
+pub(crate) fn enabled_on_disk(state: &Path) -> bool {
+    std::fs::read_to_string(state).is_ok_and(|text| text.trim() == "enabled")
+}
+
+/// Records the choice. Disabling removes the file.
+pub(crate) fn store(state: &Path, enabled: bool) -> std::io::Result<()> {
+    if enabled {
+        std::fs::write(state, "enabled\n")
+    } else {
+        match std::fs::remove_file(state) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+            _ => Ok(()),
+        }
+    }
+}
+
+/// Keeps `CAP_SYS_PTRACE` only when enabled; returns whether the service
+/// can read every process.
+pub(crate) fn apply_choice(enabled: bool) -> bool {
+    let Ok(current) = rustix::thread::capabilities(None) else {
+        return false;
+    };
+    let has = current.permitted.contains(CapabilitySet::SYS_PTRACE);
+    if enabled || !has {
+        return enabled && has;
+    }
+    let without = |set: CapabilitySet| set.difference(CapabilitySet::SYS_PTRACE);
+    let dropped = CapabilitySets {
+        effective: without(current.effective),
+        permitted: without(current.permitted),
+        inheritable: without(current.inheritable),
+    };
+    if let Err(error) = rustix::thread::set_capabilities(None, dropped) {
+        // Without capset the capability stays, but it is never used: the
+        // process list is only served when enabled.
+        tracing::warn!(%error, "cannot drop CAP_SYS_PTRACE");
+    }
+    false
+}
+
+/// `(pid, read_bytes, write_bytes)` of every process whose counters can be
+/// read.
+pub(crate) fn io_all(proc_root: &Path) -> Vec<(u32, u64, u64)> {
+    let Ok(entries) = std::fs::read_dir(proc_root) else {
+        return Vec::new();
+    };
+    entries
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let pid: u32 = entry.file_name().to_str()?.parse().ok()?;
+            let text = std::fs::read_to_string(entry.path().join("io")).ok()?;
+            let (read, write) = parse_io(&text)?;
+            Some((pid, read, write))
+        })
+        .collect()
+}
+
+fn parse_io(text: &str) -> Option<(u64, u64)> {
+    let value = |key: &str| {
+        text.lines()
+            .find_map(|line| line.strip_prefix(key))
+            .and_then(|v| v.trim().parse().ok())
+    };
+    Some((value("read_bytes:")?, value("write_bytes:")?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stores_the_choice() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join("root-processes");
+        assert!(!enabled_on_disk(&state));
+        store(&state, true).unwrap();
+        assert!(enabled_on_disk(&state));
+        store(&state, false).unwrap();
+        assert!(!enabled_on_disk(&state));
+        store(&state, false).unwrap(); // already off
+    }
+
+    #[test]
+    fn reads_io_counters() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("7")).unwrap();
+        std::fs::create_dir_all(dir.path().join("self")).unwrap();
+        std::fs::write(
+            dir.path().join("7/io"),
+            "rchar: 1\nread_bytes: 4096\nwrite_bytes: 512\n",
+        )
+        .unwrap();
+        assert_eq!(io_all(dir.path()), [(7, 4096, 512)]);
+    }
+}

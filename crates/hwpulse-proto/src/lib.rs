@@ -28,6 +28,9 @@
 //! | `StartSelfTest(disk)` | `s →` | short SMART self-test (asks for the admin password) |
 //! | `ListPeripheralSettings()` | `→ a(ssssssdddasss)` | changeable Logitech settings |
 //! | `SetPeripheralSetting(device, key, value)` | `s, s, s →` | change one, confirmed by the device |
+//! | `GetProcesses()` | `→ a(ussdtdddt)` | process list; rates since the previous call |
+//! | `GetRootProcesses()` | `→ (bb)` | privileged service installed, system processes' I/O enabled |
+//! | `SetRootProcesses(enabled)` | `b →` | change that option (administrator password) |
 //!
 //! Values are `d` (double) for numbers and `s` for textual states.
 
@@ -83,6 +86,12 @@ pub type PeripheralSettingInfo = (
     String,
     String,
 );
+
+/// `(pid, name, user, cpu %, rss bytes, read B/s, write B/s, GPU %, VRAM
+/// bytes)` as returned by `GetProcesses`. Rates are `-1` when unknown
+/// (another user's process without the system processes option), GPU is
+/// `-1` when the process does not use it.
+pub type ProcessInfo = (u32, String, String, f64, u64, f64, f64, f64, u64);
 
 /// `(rule, metric, text)` as returned by `GetActiveAlerts`.
 pub type ActiveAlertInfo = (String, String, String);
@@ -142,6 +151,17 @@ pub trait Daemon {
     /// once it started; polkit asks for the administrator password first.
     /// Progress shows in the `disk.<name>.smart.selftest` metric.
     fn start_self_test(&self, disk: &str) -> zbus::Result<()>;
+
+    /// Every process (kernel threads excluded). CPU, disk and GPU rates are
+    /// measured since the previous call, so the first one returns zeros.
+    fn get_processes(&self) -> zbus::Result<Vec<ProcessInfo>>;
+
+    /// `(privileged service installed, system processes' I/O enabled)`.
+    fn get_root_processes(&self) -> zbus::Result<(bool, bool)>;
+
+    /// Turns the system processes' disk I/O on (polkit asks for the
+    /// administrator password) or off.
+    fn set_root_processes(&self, enabled: bool) -> zbus::Result<()>;
 
     /// Settings of the connected Logitech devices that can be changed.
     fn list_peripheral_settings(&self) -> zbus::Result<Vec<PeripheralSettingInfo>>;
@@ -208,6 +228,19 @@ pub trait Privileged {
 
     /// Memory array and installed modules from the DMI table.
     fn get_memory(&self) -> zbus::Result<(MemoryArrayInfo, Vec<MemoryModuleInfo>)>;
+
+    /// Whether the disk I/O of every process (system ones included) is
+    /// available.
+    fn get_root_processes(&self) -> zbus::Result<bool>;
+
+    /// `(pid, read_bytes, write_bytes)` of every process; empty when the
+    /// option is off.
+    fn get_process_io(&self) -> zbus::Result<Vec<(u32, u64, u64)>>;
+
+    /// Turns the option on (polkit asks for the administrator password) or
+    /// off; the service restarts to apply it.
+    #[zbus(allow_interactive_auth)]
+    fn set_root_processes(&self, enabled: bool) -> zbus::Result<()>;
 }
 
 /// Encodes a metric value for the wire.

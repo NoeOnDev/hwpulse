@@ -9,6 +9,7 @@ mod alerts;
 mod config;
 mod notify;
 mod power;
+mod processes;
 mod service;
 mod state;
 
@@ -105,6 +106,7 @@ async fn run(args: Args) -> anyhow::Result<()> {
         privileged: !fixture,
         changes: Arc::clone(&changes),
     };
+    let process_root = options.root.clone();
     let discovered = hwpulse_providers::discover(&options);
     let logitech = discovered.logitech;
     let state = Arc::new(Mutex::new(State::new(discovered.providers)));
@@ -124,6 +126,7 @@ async fn run(args: Args) -> anyhow::Result<()> {
         power: Arc::clone(&power),
         power_changed: Arc::clone(&power_changed),
         logitech,
+        processes: Arc::new(processes::Processes::new(process_root)),
     };
     let connection = zbus::connection::Builder::session()
         .serve_at(DAEMON_OBJECT_PATH, service)

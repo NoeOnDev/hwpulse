@@ -11,6 +11,7 @@ license.workspace = true
 hwpulse-proto.workspace = true
 anyhow.workspace = true
 libc.workspace = true
+rustix = { workspace = true, features = ["thread"] }
 tokio = { workspace = true, features = ["rt", "time", "macros", "signal"] }
 zbus = { workspace = true, features = ["service"] }
 tracing.workspace = true

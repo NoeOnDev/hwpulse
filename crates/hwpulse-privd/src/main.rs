@@ -4,11 +4,14 @@
 //!
 //! Runs as the dedicated `hwpulse` system user with only `CAP_DAC_READ_SEARCH`
 //! (RAPL energy, DMI table) and `CAP_PERFMON` (i915 PMU), and only ever
-//! exposes read-only, averaged data on the system bus. It is started on
-//! demand by D-Bus activation and exits after a minute without calls.
+//! exposes read-only, averaged data on the system bus. `CAP_SYS_PTRACE`
+//! (disk I/O of every process) is dropped at start-up unless the
+//! administrator enabled it (ADR 0012). It is started on demand by D-Bus
+//! activation and exits after a minute without calls.
 
 mod dmi;
 mod pmu;
+mod processes;
 mod rapl;
 mod service;
 
@@ -105,9 +108,15 @@ fn print_dump(mut sources: Sources) -> anyhow::Result<()> {
 
 async fn serve(sources: Sources) -> anyhow::Result<()> {
     let last_call = Arc::new(Mutex::new(Instant::now()));
+    let root_processes =
+        processes::apply_choice(processes::enabled_on_disk(Path::new(processes::STATE_FILE)));
+    tracing::info!(root_processes, "system processes option");
+    let restart = Arc::new(tokio::sync::Notify::new());
     let service = Service {
         sources: Arc::new(Mutex::new(sources)),
         last_call: Arc::clone(&last_call),
+        root_processes,
+        restart: Arc::clone(&restart),
     };
     let _connection = zbus::connection::Builder::system()
         .serve_at(PRIVILEGED_OBJECT_PATH, service)
@@ -129,6 +138,12 @@ async fn serve(sources: Sources) -> anyhow::Result<()> {
             () = tokio::time::sleep(IDLE_EXIT.saturating_sub(idle_for)) => {}
             _ = terminate.recv() => break,
             _ = interrupt.recv() => break,
+            () = restart.notified() => {
+                // Let the reply go out; the next call starts a fresh process.
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                tracing::info!("exiting to apply the system processes option");
+                break;
+            }
         }
     }
     Ok(())

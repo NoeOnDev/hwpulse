@@ -1,0 +1,388 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The process list (ADR 0012): CPU, memory and disk I/O from `/proc`, and
+//! GPU use and VRAM per process from NVML.
+//!
+//! Not a [`crate::Provider`]: processes come and go every second, so they
+//! are not metrics. The daemon calls [`ProcessScanner::scan`] only while a
+//! client shows the list (every 2 s), and rates are deltas between two
+//! consecutive scans. `/proc/<pid>/io` of other users' processes needs
+//! `CAP_SYS_PTRACE`: those values come from the privileged service when the
+//! user enabled it, and are unknown otherwise.
+
+use std::collections::HashMap;
+use std::io::Read;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+use nvml_wrapper::Nvml;
+use nvml_wrapper::enums::device::UsedGpuMemory;
+
+use crate::SysRoot;
+use crate::sysfs::{list_dir, read_trimmed};
+
+const NVIDIA_VENDOR: &str = "0x10de";
+/// `PF_KTHREAD` in the `flags` field of `/proc/<pid>/stat`.
+const KERNEL_THREAD: u64 = 0x0020_0000;
+
+/// One process, as shown in the list.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProcessRow {
+    pub pid: u32,
+    pub name: String,
+    pub user: String,
+    /// Share of one core, like `top` (can exceed 100 on several cores).
+    pub cpu: f64,
+    /// Resident memory in bytes.
+    pub rss: u64,
+    /// Disk reads and writes in bytes per second; `None` when not readable.
+    pub read_rate: Option<f64>,
+    pub write_rate: Option<f64>,
+    /// NVIDIA SM use in percent; `None` when the process does not use it.
+    pub gpu: Option<f64>,
+    /// VRAM in bytes; `None` when the process holds none.
+    pub vram: Option<u64>,
+}
+
+/// Counters remembered between scans.
+#[derive(Debug, Clone, Copy)]
+struct Previous {
+    /// `starttime` from `stat`: a reused pid gets a new one.
+    start: u64,
+    cpu_ticks: u64,
+    io: Option<(u64, u64)>,
+}
+
+/// Parsed `/proc/<pid>/stat`.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Stat {
+    pub(crate) name: String,
+    pub(crate) flags: u64,
+    pub(crate) cpu_ticks: u64,
+    pub(crate) start: u64,
+    pub(crate) rss_pages: u64,
+}
+
+/// `pid (comm) state ppid …`: the name may contain spaces and parentheses,
+/// so fields are counted after the last `)`.
+pub(crate) fn parse_stat(text: &str) -> Option<Stat> {
+    let open = text.find('(')?;
+    let close = text.rfind(')')?;
+    let name = text.get(open + 1..close)?.to_owned();
+    // Field 3 (state) is the first one after ") ".
+    let fields: Vec<&str> = text.get(close + 2..)?.split_ascii_whitespace().collect();
+    let field = |n: usize| fields.get(n - 3).and_then(|f| f.parse::<u64>().ok());
+    Some(Stat {
+        name,
+        flags: field(9)?,
+        cpu_ticks: field(14)? + field(15)?,
+        start: field(22)?,
+        rss_pages: field(24)?,
+    })
+}
+
+/// `read_bytes` and `write_bytes` of `/proc/<pid>/io` (storage level).
+pub(crate) fn parse_io(text: &str) -> Option<(u64, u64)> {
+    let value = |key: &str| {
+        text.lines()
+            .find_map(|line| line.strip_prefix(key))
+            .and_then(|v| v.trim().parse().ok())
+    };
+    Some((value("read_bytes:")?, value("write_bytes:")?))
+}
+
+/// Reads a small file into `buffer`, reusing its allocation.
+fn read_into<'a>(path: &Path, buffer: &'a mut String) -> Option<&'a str> {
+    buffer.clear();
+    std::fs::File::open(path)
+        .ok()?
+        .read_to_string(buffer)
+        .ok()?;
+    Some(buffer.as_str())
+}
+
+/// User names by uid, from `/etc/passwd`.
+fn read_users(root: &SysRoot) -> HashMap<u32, String> {
+    std::fs::read_to_string(root.path("/etc/passwd"))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| {
+            let mut parts = line.split(':');
+            let name = parts.next()?;
+            let uid = parts.nth(1)?.parse().ok()?;
+            Some((uid, name.to_owned()))
+        })
+        .collect()
+}
+
+/// Scans processes on request; see the module documentation.
+pub struct ProcessScanner {
+    root: SysRoot,
+    page_size: u64,
+    ticks_per_second: f64,
+    users: HashMap<u32, String>,
+    /// Our own uid: `/proc/<pid>/io` of other users is never readable.
+    own_uid: u32,
+    previous: HashMap<u32, Previous>,
+    previous_at: Option<Instant>,
+    /// `power/runtime_status` and PCI bus id of each NVIDIA GPU.
+    nvidia: Vec<(PathBuf, String)>,
+    nvml: Option<Nvml>,
+    /// Last NVML utilization sample seen (µs), so each scan gets new ones.
+    gpu_timestamp: u64,
+}
+
+impl std::fmt::Debug for ProcessScanner {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ProcessScanner")
+            .field("processes", &self.previous.len())
+            .field("nvml", &self.nvml.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+impl ProcessScanner {
+    pub fn new(root: SysRoot) -> Self {
+        let nvidia = list_dir(&root.path("/sys/bus/pci/devices"), |_| true)
+            .into_iter()
+            .filter(|(_, dir)| {
+                read_trimmed(&dir.join("vendor")).as_deref() == Some(NVIDIA_VENDOR)
+                    && read_trimmed(&dir.join("class")).is_some_and(|c| c.starts_with("0x03"))
+            })
+            .map(|(bus, dir)| (dir.join("power/runtime_status"), bus))
+            .collect();
+        Self {
+            users: read_users(&root),
+            own_uid: std::fs::metadata("/proc/self").map_or(u32::MAX, |m| m.uid()),
+            page_size: u64::try_from(rustix::param::page_size()).unwrap_or(4096),
+            ticks_per_second: rustix::param::clock_ticks_per_second() as f64,
+            root,
+            previous: HashMap::new(),
+            previous_at: None,
+            nvidia,
+            nvml: None,
+            gpu_timestamp: 0,
+        }
+    }
+
+    /// Frees NVML (~19 MB) once nobody looks at the list.
+    pub fn release(&mut self) {
+        if self.nvml.take().is_some() {
+            tracing::debug!("NVML unloaded: the process list is closed");
+        }
+        self.previous.clear();
+        self.previous_at = None;
+    }
+
+    /// Every process except kernel threads. `extra_io` holds the
+    /// `(read_bytes, write_bytes)` of processes the user cannot read
+    /// (from the privileged service).
+    pub fn scan(&mut self, extra_io: &HashMap<u32, (u64, u64)>) -> Vec<ProcessRow> {
+        let now = Instant::now();
+        let elapsed = self
+            .previous_at
+            .map(|at| now.duration_since(at).as_secs_f64())
+            .filter(|s| *s > 0.0);
+        let (gpu, vram) = self.gpu_use();
+        let mut current = HashMap::with_capacity(self.previous.len());
+        let mut rows = Vec::with_capacity(self.previous.len());
+        let mut buffer = String::with_capacity(1024);
+        for (name, dir) in list_dir(&self.root.path("/proc"), |n| {
+            n.bytes().all(|b| b.is_ascii_digit())
+        }) {
+            let Ok(pid) = name.parse::<u32>() else {
+                continue;
+            };
+            let Some(stat) = read_into(&dir.join("stat"), &mut buffer).and_then(parse_stat) else {
+                continue; // exited meanwhile
+            };
+            if stat.flags & KERNEL_THREAD != 0 {
+                continue;
+            }
+            let uid = std::fs::metadata(&dir).map_or(u32::MAX, |m| m.uid());
+            // Other users' counters only come from the privileged service.
+            let io = if uid == self.own_uid {
+                read_into(&dir.join("io"), &mut buffer).and_then(parse_io)
+            } else {
+                None
+            }
+            .or_else(|| extra_io.get(&pid).copied());
+            let before = self.previous.get(&pid).filter(|p| p.start == stat.start);
+            let rate = |now: u64, then: u64| elapsed.map(|s| now.saturating_sub(then) as f64 / s);
+            let cpu = match (before, elapsed) {
+                (Some(p), Some(s)) => {
+                    100.0 * stat.cpu_ticks.saturating_sub(p.cpu_ticks) as f64
+                        / self.ticks_per_second
+                        / s
+                }
+                _ => 0.0,
+            };
+            let (read_rate, write_rate) = match (io, before.and_then(|p| p.io)) {
+                (Some((r, w)), Some((r0, w0))) => (rate(r, r0), rate(w, w0)),
+                (Some(_), None) => (Some(0.0), Some(0.0)),
+                _ => (None, None),
+            };
+            current.insert(
+                pid,
+                Previous {
+                    start: stat.start,
+                    cpu_ticks: stat.cpu_ticks,
+                    io,
+                },
+            );
+            rows.push(ProcessRow {
+                pid,
+                name: stat.name,
+                user: self
+                    .users
+                    .get(&uid)
+                    .cloned()
+                    .unwrap_or_else(|| uid.to_string()),
+                cpu,
+                rss: stat.rss_pages * self.page_size,
+                read_rate,
+                write_rate,
+                gpu: gpu.get(&pid).copied(),
+                vram: vram.get(&pid).copied(),
+            });
+        }
+        self.previous = current;
+        self.previous_at = Some(now);
+        rows
+    }
+
+    /// SM use (percent) and VRAM (bytes) per pid on awake NVIDIA GPUs.
+    fn gpu_use(&mut self) -> (HashMap<u32, f64>, HashMap<u32, u64>) {
+        let mut gpu = HashMap::new();
+        let mut vram = HashMap::new();
+        let awake: Vec<String> = self
+            .nvidia
+            .iter()
+            // Never wake a sleeping GPU (ADR 0004).
+            .filter(|(status, _)| read_trimmed(status).as_deref() != Some("suspended"))
+            .map(|(_, bus)| bus.clone())
+            .collect();
+        if awake.is_empty() {
+            return (gpu, vram);
+        }
+        if self.nvml.is_none() {
+            match Nvml::init() {
+                Ok(nvml) => self.nvml = Some(nvml),
+                Err(error) => {
+                    tracing::debug!(%error, "NVML unavailable for the process list");
+                    self.nvidia.clear();
+                    return (gpu, vram);
+                }
+            }
+        }
+        let Some(nvml) = &self.nvml else {
+            return (gpu, vram);
+        };
+        let mut newest = self.gpu_timestamp;
+        for bus in awake {
+            let Ok(device) = nvml.device_by_pci_bus_id(bus.as_str()) else {
+                continue;
+            };
+            // No new sample since the last scan is an error: nothing to add.
+            for sample in device
+                .process_utilization_stats(self.gpu_timestamp)
+                .unwrap_or_default()
+            {
+                newest = newest.max(sample.timestamp);
+                let entry = gpu.entry(sample.pid).or_insert(0.0_f64);
+                *entry = entry.max(f64::from(sample.sm_util));
+            }
+            let processes = device
+                .running_graphics_processes()
+                .unwrap_or_default()
+                .into_iter()
+                .chain(device.running_compute_processes().unwrap_or_default());
+            for process in processes {
+                if let UsedGpuMemory::Used(bytes) = process.used_gpu_memory {
+                    *vram.entry(process.pid).or_insert(0) += bytes;
+                }
+                gpu.entry(process.pid).or_insert(0.0);
+            }
+        }
+        self.gpu_timestamp = newest;
+        (gpu, vram)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_stat_with_odd_names() {
+        let line = "1234 (Web Content (x)) S 1 1234 1234 0 -1 4194560 100 0 0 0 \
+                    250 50 0 0 20 0 30 0 987654 123456789 5120 18446744073709551615";
+        let stat = parse_stat(line).unwrap();
+        assert_eq!(stat.name, "Web Content (x)");
+        assert_eq!(stat.cpu_ticks, 300);
+        assert_eq!(stat.start, 987_654);
+        assert_eq!(stat.rss_pages, 5120);
+        assert_eq!(stat.flags & KERNEL_THREAD, 0);
+    }
+
+    #[test]
+    fn parses_io() {
+        let text = "rchar: 10\nwchar: 20\nsyscr: 1\nsyscw: 2\nread_bytes: 4096\n\
+                    write_bytes: 8192\ncancelled_write_bytes: 0\n";
+        assert_eq!(parse_io(text), Some((4096, 8192)));
+        assert_eq!(parse_io("rchar: 1\n"), None);
+    }
+
+    #[test]
+    fn rates_come_from_two_scans() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = SysRoot::new(dir.path());
+        let proc_dir = root.path("/proc/42");
+        std::fs::create_dir_all(&proc_dir).unwrap();
+        std::fs::create_dir_all(root.path("/etc")).unwrap();
+        std::fs::write(root.path("/etc/passwd"), "").unwrap();
+        let stat = |ticks: u64| {
+            format!("42 (app) S 1 42 42 0 -1 0 0 0 0 0 {ticks} 0 0 0 20 0 1 0 500 0 10 0")
+        };
+        std::fs::write(proc_dir.join("stat"), stat(100)).unwrap();
+        std::fs::write(proc_dir.join("io"), "read_bytes: 0\nwrite_bytes: 0\n").unwrap();
+        let mut scanner = ProcessScanner::new(root.clone());
+        let first = scanner.scan(&HashMap::new());
+        assert_eq!(first[0].cpu, 0.0);
+        assert_eq!(first[0].read_rate, Some(0.0));
+
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        std::fs::write(proc_dir.join("stat"), stat(110)).unwrap();
+        std::fs::write(proc_dir.join("io"), "read_bytes: 1000\nwrite_bytes: 0\n").unwrap();
+        let second = scanner.scan(&HashMap::new());
+        assert_eq!(second[0].name, "app");
+        assert!(second[0].cpu > 0.0, "{}", second[0].cpu);
+        assert!(second[0].read_rate.unwrap() > 1000.0);
+        assert_eq!(second[0].gpu, None);
+    }
+}
+
+#[cfg(test)]
+mod bench {
+    use super::*;
+
+    /// `cargo test -p hwpulse-providers --release bench_real -- --ignored --nocapture`
+    #[test]
+    #[ignore = "reads the real /proc; for measuring"]
+    fn bench_real() {
+        let mut scanner = ProcessScanner::new(SysRoot::host());
+        scanner.scan(&HashMap::new());
+        let started = Instant::now();
+        for _ in 0..10 {
+            scanner.scan(&HashMap::new());
+        }
+        let full = started.elapsed() / 10;
+        let started = Instant::now();
+        for _ in 0..10 {
+            scanner.gpu_use();
+        }
+        let gpu = started.elapsed() / 10;
+        println!("scan: {full:?} per call, of which NVML: {gpu:?}");
+    }
+}

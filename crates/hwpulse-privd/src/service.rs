@@ -1,13 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The read-only `dev.hwpulse.Privileged1` interface on the system bus.
+//! The `dev.hwpulse.Privileged1` interface on the system bus: read-only
+//! data, plus the administrator's switch for the system processes' disk
+//! I/O (guarded by polkit).
 
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
 use hwpulse_proto::{MemoryArrayInfo, MemoryModuleInfo};
-use zbus::interface;
+use tokio::sync::Notify;
+use zbus::message::Header;
+use zbus::{Variant, fdo, interface};
+
+use crate::processes;
 
 use crate::dmi::Memory;
 use crate::pmu::GpuEngines;
@@ -25,6 +32,36 @@ pub(crate) struct Service {
     pub(crate) sources: Arc<Mutex<Sources>>,
     /// Time of the last call, to exit when nobody uses the service.
     pub(crate) last_call: Arc<Mutex<Instant>>,
+    /// The service kept `CAP_SYS_PTRACE` and reads every process.
+    pub(crate) root_processes: bool,
+    /// Fired after the option changed: exit, so the next start applies it.
+    pub(crate) restart: Arc<Notify>,
+}
+
+/// Asks polkit whether `sender` may perform `action`; polkit shows the
+/// password dialog in the caller's session if needed.
+async fn authorized(
+    connection: &zbus::Connection,
+    sender: &str,
+    action: &str,
+) -> fdo::Result<bool> {
+    let authority = zbus::Proxy::new(
+        connection,
+        "org.freedesktop.PolicyKit1",
+        "/org/freedesktop/PolicyKit1/Authority",
+        "org.freedesktop.PolicyKit1.Authority",
+    )
+    .await?;
+    let subject = (
+        "system-bus-name",
+        HashMap::from([("name", Variant::from(sender))]),
+    );
+    let details: HashMap<&str, &str> = HashMap::new();
+    // Flag 1: allow user interaction (the password dialog).
+    let (is_authorized, _challenge, _details): (bool, bool, HashMap<String, String>) = authority
+        .call("CheckAuthorization", &(subject, action, details, 1_u32, ""))
+        .await?;
+    Ok(is_authorized)
 }
 
 pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -78,6 +115,48 @@ impl Service {
             .into_iter()
             .map(|(k, v)| (k.to_owned(), v))
             .collect()
+    }
+
+    /// Whether the disk I/O of every process is available.
+    fn get_root_processes(&self) -> bool {
+        *lock(&self.last_call) = Instant::now();
+        self.root_processes
+    }
+
+    /// `(pid, read_bytes, write_bytes)` of every process; empty unless the
+    /// administrator enabled it.
+    fn get_process_io(&self) -> Vec<(u32, u64, u64)> {
+        *lock(&self.last_call) = Instant::now();
+        if !self.root_processes {
+            return Vec::new();
+        }
+        processes::io_all(Path::new("/proc"))
+    }
+
+    /// Enables (administrator password, through polkit) or disables reading
+    /// every process. The service then restarts to apply it.
+    async fn set_root_processes(
+        &self,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] connection: &zbus::Connection,
+        enabled: bool,
+    ) -> fdo::Result<()> {
+        *lock(&self.last_call) = Instant::now();
+        let sender = header
+            .sender()
+            .map(ToString::to_string)
+            .ok_or_else(|| fdo::Error::Failed("message has no sender".into()))?;
+        // Turning it off only removes a permission: no password needed.
+        if enabled && !authorized(connection, &sender, processes::POLKIT_ACTION).await? {
+            return Err(fdo::Error::AccessDenied("not authorized".into()));
+        }
+        processes::store(Path::new(processes::STATE_FILE), enabled)
+            .map_err(|error| fdo::Error::IOError(error.to_string()))?;
+        tracing::info!(enabled, caller = sender, "system processes option changed");
+        if enabled != self.root_processes {
+            self.restart.notify_one();
+        }
+        Ok(())
     }
 
     fn get_memory(&self) -> (MemoryArrayInfo, Vec<MemoryModuleInfo>) {
