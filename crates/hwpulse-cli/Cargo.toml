@@ -12,7 +12,13 @@ name = "hwpulse"
 path = "src/main.rs"
 
 [dependencies]
+hwpulse-core.workspace = true
+hwpulse-proto.workspace = true
+anyhow.workspace = true
 clap.workspace = true
+futures-util.workspace = true
+tokio = { workspace = true, features = ["rt", "time", "macros", "signal"] }
+zbus.workspace = true
 
 [lints]
 workspace = true

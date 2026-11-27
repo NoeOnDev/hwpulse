@@ -8,6 +8,17 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
+hwpulse-core.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+nvml-wrapper.workspace = true
+zbus.workspace = true
+tokio = { workspace = true, features = ["rt", "sync", "time", "macros"] }
+futures-util.workspace = true
+rustix.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [lints]
 workspace = true

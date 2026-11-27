@@ -208,6 +208,8 @@ Cada fase termina con una demostración en este equipo y una medición del consu
 
 **Hecho cuando:** `hwpulse-cli watch` muestra los datos en vivo, las pruebas con fixtures pasan y el daemon cumple el presupuesto (< 0,5 % CPU, < 10 MB).
 
+**Estado (2026-11-27):** completada. 84 métricas en el equipo de referencia, 0,1 % de CPU con la barra activa y 5,2 MiB sin NVML (mediciones en el ADR 0004). Quedan para fases posteriores: la pausa con la pantalla bloqueada (la extensión cancelará su suscripción, Fase 2) y subir de nivel con batería (Fase 7).
+
 ### Fase 2 — Extensión de la barra
 - Indicador con las métricas elegidas, menú resumen y preferencias.
 - Pausa al bloquear la pantalla y limpieza al desactivarse.

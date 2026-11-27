@@ -1,0 +1,229 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! NVMe temperatures from hwmon, read without keeping the SSD awake.
+//!
+//! Reading an NVMe hwmon temperature sends a command to the drive, which
+//! pulls it out of its APST low-power state (measured: ~790 µs per read on
+//! the reference machine). So temperatures are only re-read when
+//! `/proc/diskstats` shows the drive did I/O since the last read (it is
+//! awake anyway), or when the cached value is older than [`MAX_STALE`].
+//! Otherwise the cached value is reported.
+
+use std::time::{Duration, Instant};
+
+use hwpulse_core::{Category, MetricDescriptor, Tier, Unit, sanitize_segment};
+
+use crate::disk::parse_diskstats;
+use crate::sysfs::{CachedFile, list_dir, parse_sensor_file, read_trimmed};
+use crate::{ProviderError, Readings, SysRoot, any_wanted, descriptor, is_wanted};
+
+/// Longest time a cached temperature is reported without re-reading it.
+const MAX_STALE: Duration = Duration::from_secs(300);
+
+/// NVMe drive temperatures.
+#[derive(Debug)]
+pub struct NvmeTempProvider {
+    metrics: Vec<MetricDescriptor>,
+    diskstats: CachedFile,
+    drives: Vec<Drive>,
+}
+
+#[derive(Debug)]
+struct Drive {
+    block: String,
+    sensors: Vec<Sensor>,
+    last_io: Option<u64>,
+    last_read: Option<Instant>,
+}
+
+#[derive(Debug)]
+struct Sensor {
+    index: usize,
+    file: CachedFile,
+    cached: Option<f64>,
+}
+
+impl NvmeTempProvider {
+    /// Returns `None` when no NVMe drive exposes hwmon temperatures.
+    pub fn discover(root: &SysRoot) -> Result<Option<Self>, ProviderError> {
+        let Some(diskstats) = CachedFile::open_optional(root.path("/proc/diskstats")) else {
+            return Ok(None);
+        };
+        let mut metrics = Vec::new();
+        let mut drives = Vec::new();
+        let chips = list_dir(&root.path("/sys/class/hwmon"), |n| n.starts_with("hwmon"))
+            .into_iter()
+            .filter(|(_, dir)| read_trimmed(&dir.join("name")).as_deref() == Some("nvme"));
+        for (position, (_, dir)) in chips.enumerate() {
+            let controller = controller_name(&dir).unwrap_or_else(|| format!("nvme{position}"));
+            let block = namespace_name(root, &controller);
+            let mut sensors = Vec::new();
+            let inputs = list_dir(&dir, |n| {
+                matches!(parse_sensor_file(n), Some(("temp", _, "input")))
+            });
+            for (file_name, path) in inputs {
+                let Some((_, number, _)) = parse_sensor_file(&file_name) else {
+                    continue;
+                };
+                let label = read_trimmed(&dir.join(format!("temp{number}_label")))
+                    .unwrap_or_else(|| format!("Sensor {number}"));
+                let field = if label == "Composite" {
+                    "temp".to_owned()
+                } else {
+                    format!("temp_{}", sanitize_segment(&label))
+                };
+                let human = if label == "Composite" {
+                    format!("Temperatura de {block}")
+                } else {
+                    format!("Temperatura de {block} ({label})")
+                };
+                let Some(file) = CachedFile::open_optional(&path) else {
+                    continue;
+                };
+                if let Some(m) = descriptor(
+                    &["disk", &block, &field],
+                    human,
+                    Unit::Celsius,
+                    Category::Storage,
+                    Tier::Slow,
+                ) {
+                    metrics.push(m);
+                    sensors.push(Sensor {
+                        index: metrics.len() - 1,
+                        file,
+                        cached: None,
+                    });
+                }
+            }
+            if !sensors.is_empty() {
+                drives.push(Drive {
+                    block,
+                    sensors,
+                    last_io: None,
+                    last_read: None,
+                });
+            }
+        }
+        if drives.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(Self {
+            metrics,
+            diskstats,
+            drives,
+        }))
+    }
+}
+
+impl crate::Provider for NvmeTempProvider {
+    fn name(&self) -> &'static str {
+        "nvme"
+    }
+
+    fn tier(&self) -> Tier {
+        Tier::Slow
+    }
+
+    fn metrics(&self) -> &[MetricDescriptor] {
+        &self.metrics
+    }
+
+    fn read(&mut self, wanted: &[bool], out: &mut Readings) -> Result<(), ProviderError> {
+        let text = self.diskstats.read_str()?;
+        let now = Instant::now();
+        for drive in &mut self.drives {
+            if !any_wanted(wanted, drive.sensors.iter().map(|s| s.index)) {
+                continue;
+            }
+            let io = parse_diskstats(text)
+                .find(|(name, _)| *name == drive.block)
+                .map(|(_, c)| c.reads + c.writes);
+            let stale = drive
+                .last_read
+                .is_none_or(|t| now.duration_since(t) >= MAX_STALE);
+            let active = io.is_none() || io != drive.last_io;
+            if stale || active {
+                for sensor in &mut drive.sensors {
+                    sensor.cached = sensor.file.read_f64().ok().map(|m| m / 1000.0);
+                }
+                drive.last_io = io;
+                drive.last_read = Some(now);
+            }
+            for sensor in &drive.sensors {
+                if is_wanted(wanted, Some(sensor.index))
+                    && let Some(celsius) = sensor.cached
+                {
+                    out.number(sensor.index, celsius);
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// `nvme0` from the hwmon `device` link (`.../nvme/nvme0`).
+fn controller_name(hwmon_dir: &std::path::Path) -> Option<String> {
+    let target = std::fs::canonicalize(hwmon_dir.join("device")).ok()?;
+    let name = target.file_name()?.to_str()?;
+    name.starts_with("nvme").then(|| name.to_owned())
+}
+
+/// First namespace block device of a controller (`nvme0` → `nvme0n1`).
+fn namespace_name(root: &SysRoot, controller: &str) -> String {
+    let prefix = format!("{controller}n");
+    list_dir(&root.path(&format!("/sys/class/nvme/{controller}")), |n| {
+        n.starts_with(&prefix)
+    })
+    .into_iter()
+    .next()
+    .map_or_else(|| format!("{controller}n1"), |(name, _)| name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::{ids, read_all, value_of, victus};
+
+    #[test]
+    fn discovers_reference_ssd() {
+        let provider = NvmeTempProvider::discover(&victus()).unwrap().unwrap();
+        assert_eq!(
+            ids(&provider),
+            ["disk.nvme0n1.temp", "disk.nvme0n1.temp_sensor_2"]
+        );
+    }
+
+    #[test]
+    fn reads_temperature_once_then_uses_cache_while_idle() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = SysRoot::new(dir.path());
+        let hwmon = root.path("/sys/class/hwmon/hwmon3");
+        std::fs::create_dir_all(&hwmon).unwrap();
+        std::fs::create_dir_all(root.path("/proc")).unwrap();
+        std::fs::write(hwmon.join("name"), "nvme\n").unwrap();
+        std::fs::write(hwmon.join("temp1_label"), "Composite\n").unwrap();
+        std::fs::write(hwmon.join("temp1_input"), "40000\n").unwrap();
+        let stats = root.path("/proc/diskstats");
+        std::fs::write(&stats, " 259 0 nvme0n1 10 0 100 0 10 0 100 0 0 0 0\n").unwrap();
+
+        let mut provider = NvmeTempProvider::discover(&root).unwrap().unwrap();
+        assert_eq!(
+            value_of(&read_all(&mut provider), "disk.nvme0n1.temp"),
+            Some(40.0)
+        );
+
+        // No I/O since: the new temperature must not be read (drive asleep).
+        std::fs::write(hwmon.join("temp1_input"), "45000\n").unwrap();
+        assert_eq!(
+            value_of(&read_all(&mut provider), "disk.nvme0n1.temp"),
+            Some(40.0)
+        );
+
+        // I/O happened: the drive is awake, so the temperature is refreshed.
+        std::fs::write(&stats, " 259 0 nvme0n1 11 0 108 0 10 0 100 0 0 1 0\n").unwrap();
+        assert_eq!(
+            value_of(&read_all(&mut provider), "disk.nvme0n1.temp"),
+            Some(45.0)
+        );
+    }
+}

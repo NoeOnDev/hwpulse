@@ -21,11 +21,27 @@ license = "GPL-3.0-or-later"
 # about the rest. Versions planned for later phases are listed in docs/PLAN.md.
 [workspace.dependencies]
 # Internal crates
+hwpulse-core = { path = "crates/hwpulse-core" }
 hwpulse-proto = { path = "crates/hwpulse-proto" }
+hwpulse-providers = { path = "crates/hwpulse-providers" }
 
-# Logging
+# Async runtime and IPC
+tokio = { version = "1.54", default-features = false }
+zbus = { version = "6.5", default-features = false, features = ["tokio", "proxy"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+
+# Hardware access
+nvml-wrapper = "0.13"
+rustix = { version = "1.1", default-features = false, features = ["std", "param", "time"] }
+
+# Errors and logging
+thiserror = "2.0"
+anyhow = "1.0"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter"] }
+
+# Testing
+tempfile = "3"
 
 # CLI and UI
 clap = { version = "4.6", features = ["derive"] }
@@ -41,6 +57,9 @@ unused_qualifications = "warn"
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
 pedantic = { level = "warn", priority = -1 }
+# Hardware counters are converted to f64 metric values on purpose; the
+# precision lost above 2^53 is irrelevant for monitoring.
+cast_precision_loss = "allow"
 # Pedantic lints that add noise without improving this codebase
 module_name_repetitions = "allow"
 must_use_candidate = "allow"

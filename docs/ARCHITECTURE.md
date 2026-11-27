@@ -38,12 +38,17 @@ Este documento describe **cómo está organizado el código y qué reglas lo man
 
 ## Modelo de proveedores
 
-Cada fuente de datos implementa un trait común (se define en la Fase 1) con, como mínimo:
+Cada fuente de datos implementa el trait `Provider` de `hwpulse-providers`:
 
-- **Descubrimiento**: qué métricas ofrece en este equipo (por ejemplo, cuántos núcleos o qué `hwmon` existen).
-- **Lectura**: leer las métricas pedidas reutilizando descriptores y búferes abiertos.
-- **Nivel y coste**: su nivel de frecuencia por defecto y su presupuesto de tiempo por lectura.
-- **Raíz configurable**: todas las rutas son relativas a una raíz (`/` en producción, `fixtures/<equipo>/` en las pruebas).
+| Método | Para qué |
+|---|---|
+| `metrics()` | Qué métricas ofrece en este equipo (descubiertas al crearlo, por ejemplo cuántos núcleos o qué `hwmon` existen) |
+| `tier()` | Su nivel de frecuencia; ningún suscriptor puede leerlo más rápido que el mínimo del nivel |
+| `read(wanted, out)` | Lee solo las métricas marcadas en `wanted`, reutilizando archivos abiertos y búferes |
+| `refresh()` | Recoge dispositivos conectados en caliente; devuelve `true` si cambió la lista de métricas |
+| `release()` | Libera recursos caros cuando nadie lo mira (NVML) |
+
+Todas las rutas se resuelven contra un `SysRoot`: `/` en producción, `fixtures/<equipo>/` en las pruebas o con `hwpulsed --sysroot`.
 
 Para añadir hardware nuevo (por ejemplo AMD) se crea un proveedor nuevo; el resto del sistema no cambia.
 

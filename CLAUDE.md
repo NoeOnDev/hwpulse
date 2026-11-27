@@ -7,6 +7,8 @@ Monitor de hardware en Rust: daemon de usuario + servicio de sistema mínimo + a
 - Verificación completa (obligatoria antes de dar algo por terminado): `scripts/check.sh`
 - Lints: `cargo lint` · Pruebas: `cargo t` · App: `cargo run -p hwpulse-app`
 - Capturar fixtures del equipo: `scripts/capture-fixtures.sh`
+- Instalar para el usuario (sin sudo): `scripts/dev-install.sh` · Medir consumo: `scripts/measure.sh 60 'cpu.*'`
+- Probar el daemon contra fixtures: `cargo run -p hwpulsed -- --sysroot fixtures/<equipo>`
 
 ## Reglas que no se rompen
 

@@ -25,5 +25,20 @@ Las 11 reglas de la sección "Reglas de rendimiento" de [PLAN.md](../PLAN.md) so
 
 ## Consecuencias
 
-- Cada proveedor declara su nivel y su presupuesto, y el daemon mide su coste real.
-- Cada fase se cierra con una medición de consumo; si se supera el presupuesto, la fase no está terminada.
+- Cada proveedor declara su nivel y su presupuesto, y el daemon mide su coste real (`hwpulse stats`).
+- Cada fase se cierra con una medición de consumo (`scripts/measure.sh`); si se supera el presupuesto, la fase no está terminada.
+
+## Mediciones de la Fase 1 (2026-11-27)
+
+Daemon en release, equipo de referencia, 60 s por escenario:
+
+| Escenario | CPU (de 1 núcleo) | Despertares/s | RSS |
+|---|---|---|---|
+| Sin clientes | 0,000 % | 0,3 | 5,1 MiB |
+| Barra sin métricas NVIDIA | 0,100 % | 5,1 | 5,2 MiB |
+| Barra con métricas NVIDIA | 0,083 % | 4,8 | 24,0 MiB |
+| Las 84 métricas cada segundo | 0,117 % | 10,5 | 24,1 MiB |
+
+**NVML queda fuera del presupuesto de memoria.** `nvmlInit` del driver 580 arranca un hilo propio y mapea unos 19 MB, sin depender de qué se consulte después. Por eso el proveedor NVIDIA carga NVML solo mientras alguna métrica NVIDIA tiene suscriptores y la descarga en cuanto deja de tenerlos (`Provider::release`): se recuperan unos 15 MB y volver a cargarla cuesta unos 5 ms. El presupuesto de < 10 MB se aplica al daemon sin NVML.
+
+Coste por lectura observado (`hwpulse stats`): CPU 130 µs, memoria 16 µs, disco 27 µs, iGPU 11 µs, NVIDIA 329 µs, sensores `hwmon` 1,9 ms (ACPI y WMI) y temperaturas NVMe 8 ms (el SSD sale de reposo), estas dos últimas en niveles lentos y la NVMe solo con actividad de disco.

@@ -28,6 +28,20 @@ Formato [Conventional Commits](https://www.conventionalcommits.org/es/): `tipo(�
 - Ámbitos: `core`, `proto`, `providers`, `daemon`, `privd`, `cli`, `app`, `extension`, `packaging`.
 - Ejemplo: `feat(providers): read coretemp package and core temperatures`.
 
+## Probar y medir el daemon
+
+```bash
+scripts/dev-install.sh
+```
+
+Instala los binarios en `~/.local/bin` y registra el daemon en systemd y D-Bus para tu usuario, sin sudo. Para quitarlo: `scripts/dev-install.sh --uninstall`.
+
+```bash
+scripts/measure.sh 60 'cpu.*' 'gpu.*'
+```
+
+Mide durante 60 s la CPU, los despertares y la memoria del daemon mientras hay una suscripción a esas métricas. Sin patrones mide el daemon en reposo. Cada fase debe cumplir el presupuesto del [ADR 0004](docs/adr/0004-performance-rules.md).
+
 ## Pruebas con datos reales
 
 Los proveedores se prueban contra copias de `/sys` y `/proc` del equipo real, guardadas en `fixtures/<equipo>/`. Para capturar o actualizar las de este equipo:

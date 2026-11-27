@@ -2,7 +2,19 @@
 
 Monitor de hardware para Linux/GNOME: lo esencial en la barra superior y todo el detalle en una app de escritorio, en tiempo real y sin perjudicar al propio hardware.
 
-> **Estado:** Fase 0 (fundamentos). Todavía no lee hardware.
+> **Estado:** Fase 1 completada. El daemon y la CLI ya leen CPU, RAM, disco, NVMe, sensores, iGPU, NVIDIA, batería y periféricos. La extensión y la app llegan en las fases 2 y 3.
+
+## Probarlo
+
+```bash
+scripts/dev-install.sh
+```
+
+```bash
+hwpulse watch
+```
+
+`hwpulse list` muestra todas las métricas, `hwpulse get 'gpu.*'` lee las que coincidan y `hwpulse stats` enseña cuánto cuesta leer cada fuente. El daemon arranca solo la primera vez que un cliente lo necesita.
 
 ## Componentes
 

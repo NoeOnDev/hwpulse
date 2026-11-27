@@ -1,0 +1,4 @@
+[D-BUS Service]
+Name=dev.hwpulse.Daemon
+Exec=@BINDIR@/hwpulsed
+SystemdService=hwpulsed.service

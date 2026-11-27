@@ -3,4 +3,4 @@ allow-expect-in-tests = true
 allow-panic-in-tests = true
 allow-print-in-tests = true
 # Proper nouns that are not code identifiers; ".." keeps Clippy's defaults.
-doc-valid-idents = ["HwPulse", "GNOME", "NVIDIA", "UPower", "UDisks", "BlueZ", "NetworkManager", "PipeWire", ".."]
+doc-valid-idents = ["HwPulse", "NVMe", "NVML", "APST", "GNOME", "NVIDIA", "UPower", "UDisks", "BlueZ", "NetworkManager", "PipeWire", ".."]

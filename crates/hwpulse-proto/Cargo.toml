@@ -8,6 +8,8 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
+hwpulse-core.workspace = true
+zbus.workspace = true
 
 [lints]
 workspace = true

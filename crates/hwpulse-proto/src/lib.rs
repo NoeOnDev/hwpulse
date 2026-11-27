@@ -5,6 +5,26 @@
 //! The daemon, the CLI and the app depend on this crate instead of on each
 //! other, so the wire format is defined in exactly one place. The GNOME Shell
 //! extension mirrors these names in JavaScript.
+//!
+//! # Interface `dev.hwpulse.Daemon1`
+//!
+//! | Member | Signature | Purpose |
+//! |---|---|---|
+//! | `ListMetrics()` | `→ a(sssss)` | id, label, unit, category, tier |
+//! | `Subscribe(metrics, interval_ms)` | `as, u → u` | start receiving `Sample` |
+//! | `Unsubscribe(id)` | `u →` | stop a subscription |
+//! | `GetSnapshot(metrics)` | `as → a{sv}` | latest values, read now if stale |
+//! | `GetHistory(metric, seconds)` | `s, u → a(td)` | samples for charts |
+//! | `GetProviderStats()` | `→ a(ssuttt)` | cost of each provider |
+//! | signal `Sample(id, timestamp_ms, values)` | `u, t, a{sv}` | unicast to the subscriber |
+//! | signal `MetricsChanged()` | | hot-plug: call `ListMetrics` again |
+//!
+//! Values are `d` (double) for numbers and `s` for textual states.
+
+use std::collections::HashMap;
+
+use hwpulse_core::Value;
+use zbus::{OwnedVariant, Str};
 
 /// Well-known name of the user daemon on the session bus.
 pub const DAEMON_BUS_NAME: &str = "dev.hwpulse.Daemon";
@@ -12,8 +32,88 @@ pub const DAEMON_BUS_NAME: &str = "dev.hwpulse.Daemon";
 /// Object path where the user daemon exports its interface.
 pub const DAEMON_OBJECT_PATH: &str = "/dev/hwpulse/Daemon";
 
+/// Interface implemented by the user daemon.
+pub const DAEMON_INTERFACE: &str = "dev.hwpulse.Daemon1";
+
 /// Well-known name of the privileged service on the system bus.
 pub const PRIVILEGED_BUS_NAME: &str = "dev.hwpulse.Privileged";
 
 /// Object path where the privileged service exports its interface.
 pub const PRIVILEGED_OBJECT_PATH: &str = "/dev/hwpulse/Privileged";
+
+/// `(id, label, unit, category, tier)` as returned by `ListMetrics`.
+pub type MetricInfo = (String, String, String, String, String);
+
+/// `(provider, tier, metrics, reads, average µs, maximum µs)` as returned by
+/// `GetProviderStats`.
+pub type ProviderStats = (String, String, u32, u64, u64, u64);
+
+/// Client proxy for the user daemon.
+#[zbus::proxy(
+    interface = "dev.hwpulse.Daemon1",
+    default_service = "dev.hwpulse.Daemon",
+    default_path = "/dev/hwpulse/Daemon"
+)]
+pub trait Daemon {
+    /// Every metric the daemon currently offers.
+    fn list_metrics(&self) -> zbus::Result<Vec<MetricInfo>>;
+
+    /// Subscribes to `metrics` every `interval_ms`; returns the id carried
+    /// by the `Sample` signals.
+    fn subscribe(&self, metrics: &[&str], interval_ms: u32) -> zbus::Result<u32>;
+
+    /// Cancels a subscription made by this connection.
+    fn unsubscribe(&self, id: u32) -> zbus::Result<()>;
+
+    /// Latest value of each metric, reading it now if it is stale.
+    fn get_snapshot(&self, metrics: &[&str]) -> zbus::Result<HashMap<String, OwnedVariant>>;
+
+    /// `(timestamp_ms, value)` samples of the last `seconds`.
+    fn get_history(&self, metric: &str, seconds: u32) -> zbus::Result<Vec<(u64, f64)>>;
+
+    /// Read cost of each provider.
+    fn get_provider_stats(&self) -> zbus::Result<Vec<ProviderStats>>;
+
+    /// Values of a subscription, sent only to its owner.
+    #[zbus(signal)]
+    fn sample(
+        &self,
+        id: u32,
+        timestamp_ms: u64,
+        values: HashMap<String, OwnedVariant>,
+    ) -> zbus::Result<()>;
+
+    /// The set of metrics changed (device plugged or removed).
+    #[zbus(signal)]
+    fn metrics_changed(&self) -> zbus::Result<()>;
+}
+
+/// Encodes a metric value for the wire.
+pub fn value_to_variant(value: &Value) -> OwnedVariant {
+    match value {
+        Value::Number(n) => OwnedVariant::from(*n),
+        Value::Text(t) => OwnedVariant::from(Str::from(t.to_string())),
+    }
+}
+
+/// Decodes a metric value from the wire.
+pub fn value_from_variant(variant: &OwnedVariant) -> Option<Value> {
+    if let Ok(n) = f64::try_from(variant) {
+        return Some(Value::Number(n));
+    }
+    <&str>::try_from(variant)
+        .ok()
+        .map(|t| Value::Text(t.into()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn values_round_trip() {
+        for value in [Value::Number(61.5), Value::Text("charging".into())] {
+            assert_eq!(value_from_variant(&value_to_variant(&value)), Some(value));
+        }
+    }
+}

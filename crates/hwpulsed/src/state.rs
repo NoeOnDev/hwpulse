@@ -1,0 +1,637 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Metric registry, subscriptions and the scheduling decisions.
+//!
+//! Everything here is synchronous and free of D-Bus, so the scheduling rules
+//! (who is read when) are unit-tested with fake providers.
+
+use std::collections::{BTreeMap, HashMap};
+use std::time::{Duration, Instant};
+
+use hwpulse_core::{History, MetricDescriptor, MetricId, Sample, Tier, Value};
+use hwpulse_providers::{Provider, Readings};
+
+/// Samples kept per numeric metric (10 minutes at one per second).
+pub(crate) const HISTORY_CAPACITY: usize = 600;
+
+/// Reads and emissions due within this window are done in the same wake-up,
+/// so the daemon wakes once per cycle instead of once per source.
+const COALESCE: Duration = Duration::from_millis(50);
+
+/// Fastest and slowest interval a client may ask for.
+const MIN_INTERVAL: Duration = Duration::from_millis(250);
+const MAX_INTERVAL: Duration = Duration::from_secs(60);
+
+/// Cost statistics of one provider.
+#[derive(Debug, Default, Clone, Copy)]
+pub(crate) struct ReadStats {
+    pub(crate) reads: u64,
+    pub(crate) total: Duration,
+    pub(crate) max: Duration,
+    pub(crate) errors: u64,
+}
+
+struct Slot {
+    provider: Box<dyn Provider>,
+    /// Global index of the provider's first metric.
+    base: usize,
+    wanted: Vec<bool>,
+    /// Effective read interval; `None` when nothing is subscribed.
+    interval: Option<Duration>,
+    next_due: Option<Instant>,
+    last_read: Option<Instant>,
+    readings: Readings,
+    stats: ReadStats,
+}
+
+struct Entry {
+    descriptor: MetricDescriptor,
+    slot: usize,
+    local: usize,
+    last: Option<(u64, Value)>,
+    history: History,
+}
+
+/// One client subscription.
+#[derive(Debug, Clone)]
+pub(crate) struct Subscription {
+    pub(crate) owner: String,
+    pub(crate) metrics: Vec<MetricId>,
+    pub(crate) interval: Duration,
+    next_due: Instant,
+}
+
+/// Values to send to one subscriber.
+#[derive(Debug)]
+pub(crate) struct Emission {
+    pub(crate) owner: String,
+    pub(crate) subscription: u32,
+    pub(crate) timestamp_ms: u64,
+    pub(crate) values: Vec<(MetricId, Value)>,
+}
+
+/// Errors returned to D-Bus clients.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum RequestError {
+    #[error("no valid metric id in the request")]
+    NoMetrics,
+    #[error("unknown subscription {0}")]
+    UnknownSubscription(u32),
+    #[error("unknown metric {0}")]
+    UnknownMetric(String),
+}
+
+/// The daemon's whole mutable state.
+pub(crate) struct State {
+    slots: Vec<Slot>,
+    entries: Vec<Entry>,
+    by_id: HashMap<MetricId, usize>,
+    subscriptions: BTreeMap<u32, Subscription>,
+    next_subscription: u32,
+    /// Subscriptions or the registry changed: recompute what to read.
+    dirty: bool,
+}
+
+impl State {
+    pub(crate) fn new(providers: Vec<Box<dyn Provider>>) -> Self {
+        let slots = providers
+            .into_iter()
+            .map(|provider| Slot {
+                provider,
+                base: 0,
+                wanted: Vec::new(),
+                interval: None,
+                next_due: None,
+                last_read: None,
+                readings: Readings::default(),
+                stats: ReadStats::default(),
+            })
+            .collect();
+        let mut state = Self {
+            slots,
+            entries: Vec::new(),
+            by_id: HashMap::new(),
+            subscriptions: BTreeMap::new(),
+            next_subscription: 1,
+            dirty: true,
+        };
+        state.refresh();
+        state.rebuild();
+        state
+    }
+
+    /// Lets providers pick up hot-plugged devices. Returns `true` when the
+    /// set of metrics changed.
+    pub(crate) fn refresh(&mut self) -> bool {
+        let mut changed = false;
+        for slot in &mut self.slots {
+            changed |= slot.provider.refresh();
+        }
+        if changed {
+            self.rebuild();
+        }
+        changed
+    }
+
+    /// Rebuilds the metric index, keeping last values and history by id.
+    fn rebuild(&mut self) {
+        let mut old: HashMap<MetricId, Entry> = self
+            .entries
+            .drain(..)
+            .map(|e| (e.descriptor.id.clone(), e))
+            .collect();
+        self.by_id.clear();
+        for (slot_index, slot) in self.slots.iter_mut().enumerate() {
+            slot.base = self.entries.len();
+            let metrics = slot.provider.metrics();
+            slot.wanted = vec![false; metrics.len()];
+            for (local, descriptor) in metrics.iter().enumerate() {
+                if self.by_id.contains_key(&descriptor.id) {
+                    tracing::warn!(id = %descriptor.id, "duplicate metric id; keeping the first");
+                    continue;
+                }
+                let (last, history) = match old.remove(&descriptor.id) {
+                    Some(entry) => (entry.last, entry.history),
+                    None => (None, History::new(HISTORY_CAPACITY)),
+                };
+                self.by_id.insert(descriptor.id.clone(), self.entries.len());
+                self.entries.push(Entry {
+                    descriptor: descriptor.clone(),
+                    slot: slot_index,
+                    local,
+                    last,
+                    history,
+                });
+            }
+        }
+        self.dirty = true;
+    }
+
+    /// Whether every provider finished its initial discovery.
+    pub(crate) fn ready(&self) -> bool {
+        self.slots.iter().all(|s| s.provider.is_ready())
+    }
+
+    pub(crate) fn descriptors(&self) -> impl Iterator<Item = &MetricDescriptor> {
+        self.entries.iter().map(|e| &e.descriptor)
+    }
+
+    pub(crate) fn provider_stats(
+        &self,
+    ) -> impl Iterator<Item = (&'static str, Tier, usize, ReadStats)> {
+        self.slots.iter().map(|s| {
+            (
+                s.provider.name(),
+                s.provider.tier(),
+                s.provider.metrics().len(),
+                s.stats,
+            )
+        })
+    }
+
+    pub(crate) fn subscribe(
+        &mut self,
+        owner: &str,
+        ids: &[String],
+        interval_ms: u32,
+        now: Instant,
+    ) -> Result<u32, RequestError> {
+        // Unknown but valid ids are accepted: a peripheral may come back.
+        let metrics: Vec<MetricId> = ids.iter().filter_map(|id| MetricId::new(id).ok()).collect();
+        if metrics.is_empty() {
+            return Err(RequestError::NoMetrics);
+        }
+        let interval =
+            Duration::from_millis(u64::from(interval_ms)).clamp(MIN_INTERVAL, MAX_INTERVAL);
+        let id = self.next_subscription;
+        self.next_subscription = self.next_subscription.wrapping_add(1).max(1);
+        self.subscriptions.insert(
+            id,
+            Subscription {
+                owner: owner.to_owned(),
+                metrics,
+                interval,
+                next_due: now,
+            },
+        );
+        self.dirty = true;
+        Ok(id)
+    }
+
+    pub(crate) fn unsubscribe(&mut self, owner: &str, id: u32) -> Result<(), RequestError> {
+        match self.subscriptions.get(&id) {
+            Some(s) if s.owner == owner => {
+                self.subscriptions.remove(&id);
+                self.dirty = true;
+                Ok(())
+            }
+            _ => Err(RequestError::UnknownSubscription(id)),
+        }
+    }
+
+    /// Drops every subscription of a client that left the bus.
+    pub(crate) fn remove_owner(&mut self, owner: &str) -> usize {
+        let before = self.subscriptions.len();
+        self.subscriptions.retain(|_, s| s.owner != owner);
+        let removed = before - self.subscriptions.len();
+        if removed > 0 {
+            self.dirty = true;
+        }
+        removed
+    }
+
+    /// Recomputes what each provider must read, and how often.
+    fn plan(&mut self, now: Instant) {
+        for slot in &mut self.slots {
+            slot.wanted.fill(false);
+            slot.interval = None;
+        }
+        for subscription in self.subscriptions.values() {
+            for id in &subscription.metrics {
+                let Some(&index) = self.by_id.get(id) else {
+                    continue;
+                };
+                let entry = &self.entries[index];
+                let slot = &mut self.slots[entry.slot];
+                slot.wanted[entry.local] = true;
+                slot.interval = Some(
+                    slot.interval
+                        .map_or(subscription.interval, |i| i.min(subscription.interval)),
+                );
+            }
+        }
+        for slot in &mut self.slots {
+            match slot.interval {
+                Some(interval) => {
+                    // Subscribers cannot go below the tier's minimum.
+                    let interval = interval.max(slot.provider.tier().min_interval());
+                    slot.interval = Some(interval);
+                    if slot.next_due.is_none() {
+                        slot.next_due = Some(now);
+                    }
+                }
+                None => {
+                    if slot.next_due.take().is_some() {
+                        slot.provider.release();
+                    }
+                }
+            }
+        }
+        self.dirty = false;
+    }
+
+    /// Performs every read and emission due at `now` and returns them with
+    /// the next instant something will be due (`None`: nothing to do until
+    /// a client subscribes).
+    pub(crate) fn tick(&mut self, now: Instant, wall_ms: u64) -> (Vec<Emission>, Option<Instant>) {
+        if self.dirty {
+            self.plan(now);
+        }
+        let horizon = now + COALESCE;
+        for slot_index in 0..self.slots.len() {
+            let slot = &self.slots[slot_index];
+            if let (Some(due), Some(interval)) = (slot.next_due, slot.interval)
+                && due <= horizon
+            {
+                self.read_slot(slot_index, now, wall_ms);
+                self.slots[slot_index].next_due = Some(now + interval);
+            }
+        }
+
+        let mut emissions = Vec::new();
+        for (&id, subscription) in &mut self.subscriptions {
+            if subscription.next_due > horizon {
+                continue;
+            }
+            let values = subscription
+                .metrics
+                .iter()
+                .filter_map(|metric| {
+                    let entry = &self.entries[*self.by_id.get(metric)?];
+                    entry
+                        .last
+                        .as_ref()
+                        .map(|(_, v)| (metric.clone(), v.clone()))
+                })
+                .collect();
+            emissions.push(Emission {
+                owner: subscription.owner.clone(),
+                subscription: id,
+                timestamp_ms: wall_ms,
+                values,
+            });
+            subscription.next_due += subscription.interval;
+            if subscription.next_due <= now {
+                subscription.next_due = now + subscription.interval;
+            }
+        }
+
+        let next = self
+            .slots
+            .iter()
+            .filter_map(|s| s.next_due)
+            .chain(self.subscriptions.values().map(|s| s.next_due))
+            .min();
+        (emissions, next)
+    }
+
+    fn read_slot(&mut self, slot_index: usize, now: Instant, wall_ms: u64) {
+        let slot = &mut self.slots[slot_index];
+        slot.readings.clear();
+        let started = Instant::now();
+        let result = slot.provider.read(&slot.wanted, &mut slot.readings);
+        let cost = started.elapsed();
+        slot.stats.reads += 1;
+        slot.stats.total += cost;
+        slot.stats.max = slot.stats.max.max(cost);
+        slot.last_read = Some(now);
+        if let Err(error) = result {
+            slot.stats.errors += 1;
+            if slot.stats.errors == 1 {
+                tracing::warn!(provider = slot.provider.name(), %error, "read failed");
+            } else {
+                tracing::debug!(provider = slot.provider.name(), %error, "read failed");
+            }
+        }
+        let base = slot.base;
+        for (local, value) in slot.readings.iter() {
+            let Some(entry) = self.entries.get_mut(base + local) else {
+                continue;
+            };
+            if entry.slot != slot_index {
+                continue;
+            }
+            if let Some(number) = value.as_number() {
+                entry.history.push(Sample {
+                    timestamp_ms: wall_ms,
+                    value: number,
+                });
+            }
+            entry.last = Some((wall_ms, value.clone()));
+        }
+    }
+
+    /// Latest values of `ids`, reading their providers now if they were not
+    /// read within their tier's minimum interval.
+    pub(crate) fn snapshot(
+        &mut self,
+        ids: &[String],
+        now: Instant,
+        wall_ms: u64,
+    ) -> Vec<(MetricId, Value)> {
+        let requested: Vec<usize> = ids
+            .iter()
+            .filter_map(|id| MetricId::new(id).ok())
+            .filter_map(|id| self.by_id.get(&id).copied())
+            .collect();
+        let mut stale_slots: Vec<usize> = requested
+            .iter()
+            .map(|&i| self.entries[i].slot)
+            .filter(|&s| {
+                let slot = &self.slots[s];
+                slot.last_read
+                    .is_none_or(|t| now.duration_since(t) >= slot.provider.tier().min_interval())
+            })
+            .collect();
+        stale_slots.sort_unstable();
+        stale_slots.dedup();
+        for slot_index in stale_slots {
+            // Read the subscribed metrics plus the requested ones.
+            let saved = self.slots[slot_index].wanted.clone();
+            for &i in &requested {
+                if self.entries[i].slot == slot_index {
+                    let local = self.entries[i].local;
+                    self.slots[slot_index].wanted[local] = true;
+                }
+            }
+            self.read_slot(slot_index, now, wall_ms);
+            self.slots[slot_index].wanted = saved;
+            // A one-off read must not keep expensive resources (NVML) loaded.
+            if self.slots[slot_index].interval.is_none() {
+                self.slots[slot_index].provider.release();
+            }
+        }
+        requested
+            .into_iter()
+            .filter_map(|i| {
+                let entry = &self.entries[i];
+                entry
+                    .last
+                    .as_ref()
+                    .map(|(_, v)| (entry.descriptor.id.clone(), v.clone()))
+            })
+            .collect()
+    }
+
+    pub(crate) fn history(
+        &self,
+        id: &str,
+        seconds: u32,
+        wall_ms: u64,
+    ) -> Result<Vec<(u64, f64)>, RequestError> {
+        let entry = MetricId::new(id)
+            .ok()
+            .and_then(|id| self.by_id.get(&id))
+            .map(|&i| &self.entries[i])
+            .ok_or_else(|| RequestError::UnknownMetric(id.to_owned()))?;
+        let since = wall_ms.saturating_sub(u64::from(seconds) * 1000);
+        Ok(entry
+            .history
+            .since(since)
+            .map(|s| (s.timestamp_ms, s.value))
+            .collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use hwpulse_core::{Category, Unit};
+    use hwpulse_providers::ProviderError;
+
+    use super::*;
+
+    /// A provider that counts reads and returns a fixed value.
+    struct Fake {
+        tier: Tier,
+        metrics: Vec<MetricDescriptor>,
+        reads: Arc<Mutex<Vec<Vec<bool>>>>,
+        releases: Arc<Mutex<u32>>,
+    }
+
+    impl Fake {
+        fn new(prefix: &str, tier: Tier, count: usize) -> (Self, Arc<Mutex<Vec<Vec<bool>>>>) {
+            let reads = Arc::new(Mutex::new(Vec::new()));
+            let metrics = (0..count)
+                .map(|i| MetricDescriptor {
+                    id: MetricId::new(&format!("{prefix}.m{i}")).unwrap(),
+                    label: String::new(),
+                    unit: Unit::Count,
+                    category: Category::Cpu,
+                    tier,
+                })
+                .collect();
+            (
+                Self {
+                    tier,
+                    metrics,
+                    reads: Arc::clone(&reads),
+                    releases: Arc::new(Mutex::new(0)),
+                },
+                reads,
+            )
+        }
+    }
+
+    impl Provider for Fake {
+        fn name(&self) -> &'static str {
+            "fake"
+        }
+        fn tier(&self) -> Tier {
+            self.tier
+        }
+        fn metrics(&self) -> &[MetricDescriptor] {
+            &self.metrics
+        }
+        fn release(&mut self) {
+            *self.releases.lock().unwrap() += 1;
+        }
+        fn read(&mut self, wanted: &[bool], out: &mut Readings) -> Result<(), ProviderError> {
+            self.reads.lock().unwrap().push(wanted.to_vec());
+            for (i, w) in wanted.iter().enumerate() {
+                if *w {
+                    out.number(i, 42.0);
+                }
+            }
+            Ok(())
+        }
+    }
+
+    fn ids(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    #[test]
+    fn nothing_is_read_without_subscribers() {
+        let (fake, reads) = Fake::new("a", Tier::Bar, 2);
+        let mut state = State::new(vec![Box::new(fake)]);
+        let (emissions, next) = state.tick(Instant::now(), 0);
+        assert!(emissions.is_empty());
+        assert!(next.is_none(), "an idle daemon must not schedule wake-ups");
+        assert!(reads.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn reads_only_subscribed_metrics_and_emits_to_owner() {
+        let (fake, reads) = Fake::new("a", Tier::Bar, 3);
+        let mut state = State::new(vec![Box::new(fake)]);
+        let now = Instant::now();
+        let id = state.subscribe(":1.5", &ids(&["a.m1"]), 1000, now).unwrap();
+        let (emissions, next) = state.tick(now, 1);
+        assert_eq!(reads.lock().unwrap().as_slice(), [vec![false, true, false]]);
+        assert_eq!(emissions.len(), 1);
+        assert_eq!(emissions[0].owner, ":1.5");
+        assert_eq!(emissions[0].subscription, id);
+        assert_eq!(
+            emissions[0].values,
+            [(MetricId::new("a.m1").unwrap(), Value::Number(42.0))]
+        );
+        assert_eq!(next, Some(now + Duration::from_secs(1)));
+    }
+
+    #[test]
+    fn tier_minimum_wins_over_faster_subscriptions() {
+        let (fake, reads) = Fake::new("slow", Tier::Slow, 1);
+        let mut state = State::new(vec![Box::new(fake)]);
+        let start = Instant::now();
+        state
+            .subscribe(":1.5", &ids(&["slow.m0"]), 250, start)
+            .unwrap();
+        let mut now = start;
+        for _ in 0..40 {
+            // 10 s of 250 ms ticks.
+            state.tick(now, 0);
+            now += Duration::from_millis(250);
+        }
+        assert_eq!(
+            reads.lock().unwrap().len(),
+            1,
+            "slow tier is read at most every 10 s"
+        );
+    }
+
+    #[test]
+    fn leaving_the_bus_stops_reads() {
+        let (fake, reads) = Fake::new("a", Tier::Bar, 1);
+        let mut state = State::new(vec![Box::new(fake)]);
+        let now = Instant::now();
+        state.subscribe(":1.9", &ids(&["a.m0"]), 1000, now).unwrap();
+        state.tick(now, 0);
+        assert_eq!(state.remove_owner(":1.9"), 1);
+        let (_, next) = state.tick(now + Duration::from_secs(1), 0);
+        assert!(next.is_none());
+        assert_eq!(reads.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn provider_is_released_when_its_last_subscriber_leaves() {
+        let (fake, _) = Fake::new("a", Tier::Bar, 1);
+        let releases = Arc::clone(&fake.releases);
+        let mut state = State::new(vec![Box::new(fake)]);
+        let now = Instant::now();
+        let id = state.subscribe(":1.1", &ids(&["a.m0"]), 1000, now).unwrap();
+        state.tick(now, 0);
+        assert_eq!(*releases.lock().unwrap(), 0);
+        state.unsubscribe(":1.1", id).unwrap();
+        state.tick(now, 0);
+        assert_eq!(*releases.lock().unwrap(), 1);
+    }
+
+    #[test]
+    fn one_off_snapshot_releases_unsubscribed_provider() {
+        let (fake, _) = Fake::new("a", Tier::Bar, 1);
+        let releases = Arc::clone(&fake.releases);
+        let mut state = State::new(vec![Box::new(fake)]);
+        state.snapshot(&ids(&["a.m0"]), Instant::now(), 0);
+        assert_eq!(*releases.lock().unwrap(), 1);
+    }
+
+    #[test]
+    fn only_the_owner_can_unsubscribe() {
+        let (fake, _) = Fake::new("a", Tier::Bar, 1);
+        let mut state = State::new(vec![Box::new(fake)]);
+        let id = state
+            .subscribe(":1.1", &ids(&["a.m0"]), 1000, Instant::now())
+            .unwrap();
+        assert!(state.unsubscribe(":1.2", id).is_err());
+        assert!(state.unsubscribe(":1.1", id).is_ok());
+    }
+
+    #[test]
+    fn snapshot_reads_stale_metrics_once() {
+        let (fake, reads) = Fake::new("a", Tier::Bar, 2);
+        let mut state = State::new(vec![Box::new(fake)]);
+        let now = Instant::now();
+        let values = state.snapshot(&ids(&["a.m0", "a.unknown"]), now, 5);
+        assert_eq!(
+            values,
+            [(MetricId::new("a.m0").unwrap(), Value::Number(42.0))]
+        );
+        state.snapshot(&ids(&["a.m0"]), now, 5);
+        assert_eq!(reads.lock().unwrap().len(), 1, "a fresh value is reused");
+        assert_eq!(state.history("a.m0", 60, 5).unwrap(), [(5, 42.0)]);
+    }
+
+    #[test]
+    fn invalid_requests_are_rejected() {
+        let (fake, _) = Fake::new("a", Tier::Bar, 1);
+        let mut state = State::new(vec![Box::new(fake)]);
+        assert!(
+            state
+                .subscribe(":1.1", &ids(&["Not Valid"]), 1000, Instant::now())
+                .is_err()
+        );
+        assert!(state.history("a.nope", 10, 0).is_err());
+    }
+}

@@ -1,0 +1,158 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Generic hwmon sensors: fans, board temperatures, voltages, currents.
+//!
+//! Chips with a dedicated provider (CPU, NVMe) and power-supply chips
+//! (covered by UPower) are skipped. Many of these sensors go through ACPI or
+//! WMI and cost hundreds of microseconds per read, hence the medium tier.
+
+use hwpulse_core::{Category, MetricDescriptor, Tier, Unit, sanitize_segment};
+
+use crate::sysfs::{CachedFile, list_dir, parse_sensor_file, read_trimmed};
+use crate::{ProviderError, Readings, SysRoot, descriptor, is_wanted};
+
+/// Chips handled by another provider.
+const DEDICATED: [&str; 3] = ["coretemp", "k10temp", "nvme"];
+
+/// Generic hwmon sensors.
+#[derive(Debug)]
+pub struct HwmonProvider {
+    metrics: Vec<MetricDescriptor>,
+    sensors: Vec<(usize, CachedFile, f64)>,
+}
+
+impl HwmonProvider {
+    /// Returns `None` when no generic sensor exists.
+    pub fn discover(root: &SysRoot) -> Result<Option<Self>, ProviderError> {
+        let mut metrics = Vec::new();
+        let mut sensors = Vec::new();
+        let mut seen_chips: Vec<String> = Vec::new();
+        for (_, dir) in list_dir(&root.path("/sys/class/hwmon"), |n| n.starts_with("hwmon")) {
+            let Some(chip) = read_trimmed(&dir.join("name")) else {
+                continue;
+            };
+            if DEDICATED.contains(&chip.as_str()) || is_power_supply(&chip) {
+                continue;
+            }
+            let mut chip_id = sanitize_segment(&chip);
+            let duplicates = seen_chips.iter().filter(|c| **c == chip_id).count();
+            seen_chips.push(chip_id.clone());
+            if duplicates > 0 {
+                chip_id = format!("{chip_id}{duplicates}");
+            }
+
+            let inputs = list_dir(
+                &dir,
+                |n| matches!(parse_sensor_file(n), Some((kind, _, "input")) if kind_info(kind).is_some()),
+            );
+            for (file_name, path) in inputs {
+                let Some((kind, number, _)) = parse_sensor_file(&file_name) else {
+                    continue;
+                };
+                let Some((word, unit, scale, category)) = kind_info(kind) else {
+                    continue;
+                };
+                let name = read_trimmed(&dir.join(format!("{kind}{number}_label")))
+                    .unwrap_or_else(|| number.to_string());
+                let label = format!("{word} {name} ({chip})");
+                let sensor = format!("{kind}{number}");
+                let Some(file) = CachedFile::open_optional(&path) else {
+                    continue;
+                };
+                if let Some(m) = descriptor(
+                    &["hwmon", &chip_id, &sensor],
+                    label,
+                    unit,
+                    category,
+                    Tier::Medium,
+                ) {
+                    metrics.push(m);
+                    sensors.push((metrics.len() - 1, file, scale));
+                }
+            }
+        }
+        if sensors.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(Self { metrics, sensors }))
+    }
+}
+
+impl crate::Provider for HwmonProvider {
+    fn name(&self) -> &'static str {
+        "hwmon"
+    }
+
+    fn tier(&self) -> Tier {
+        Tier::Medium
+    }
+
+    fn metrics(&self) -> &[MetricDescriptor] {
+        &self.metrics
+    }
+
+    fn read(&mut self, wanted: &[bool], out: &mut Readings) -> Result<(), ProviderError> {
+        for (index, file, scale) in &mut self.sensors {
+            if is_wanted(wanted, Some(*index))
+                && let Ok(raw) = file.read_f64()
+            {
+                out.number(*index, raw * *scale);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Spanish word, unit, scale to the unit, and category of a sensor kind.
+fn kind_info(kind: &str) -> Option<(&'static str, Unit, f64, Category)> {
+    Some(match kind {
+        "temp" => ("Temperatura", Unit::Celsius, 1e-3, Category::Sensors),
+        "fan" => ("Ventilador", Unit::Rpm, 1.0, Category::Sensors),
+        "in" => ("Voltaje", Unit::Volts, 1e-3, Category::Sensors),
+        "curr" => ("Corriente", Unit::Amperes, 1e-3, Category::Sensors),
+        "power" => ("Potencia", Unit::Watts, 1e-6, Category::Sensors),
+        _ => return None,
+    })
+}
+
+/// Power-supply chips (batteries, adapters, USB-C, peripherals) are
+/// reported by UPower, which reads them without extra ACPI calls.
+fn is_power_supply(chip: &str) -> bool {
+    let lower = chip.to_ascii_lowercase();
+    lower.starts_with("bat")
+        || lower.starts_with("adp")
+        || lower == "ac"
+        || lower.starts_with("ucsi")
+        || lower.starts_with("hidpp")
+        || lower.contains("battery")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::{ids, read_all, value_of, victus};
+
+    #[test]
+    fn discovers_fans_and_board_temperature() {
+        let provider = HwmonProvider::discover(&victus()).unwrap().unwrap();
+        let ids = ids(&provider);
+        assert!(ids.contains(&"hwmon.hp.fan1".to_owned()), "{ids:?}");
+        assert!(ids.contains(&"hwmon.hp.fan2".to_owned()), "{ids:?}");
+        assert!(ids.contains(&"hwmon.acpitz.temp1".to_owned()), "{ids:?}");
+        // CPU, NVMe and power-supply chips belong to other providers.
+        assert!(
+            !ids.iter()
+                .any(|i| i.contains("coretemp") || i.contains("nvme") || i.contains("bat0"))
+        );
+    }
+
+    #[test]
+    fn scales_values() {
+        let mut provider = HwmonProvider::discover(&victus()).unwrap().unwrap();
+        let values = read_all(&mut provider);
+        let board = value_of(&values, "hwmon.acpitz.temp1").unwrap();
+        assert!((10.0..110.0).contains(&board), "{board}");
+        let fan = value_of(&values, "hwmon.hp.fan1").unwrap();
+        assert!((0.0..10_000.0).contains(&fan), "{fan}");
+    }
+}

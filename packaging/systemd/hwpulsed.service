@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# HwPulse user daemon. Started on demand by D-Bus activation (see
+# packaging/dbus/dev.hwpulse.Daemon.service) or with the graphical session.
+
+[Unit]
+Description=HwPulse hardware monitor
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=dbus
+BusName=dev.hwpulse.Daemon
+ExecStart=@BINDIR@/hwpulsed
+Restart=on-failure
+RestartSec=5
+
+# Never compete with what the user is doing (docs/adr/0004-performance-rules.md).
+Nice=10
+IOSchedulingClass=idle
+MemoryMax=64M
+
+# Hardening that works in user units without user namespaces.
+NoNewPrivileges=yes
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictAddressFamilies=AF_UNIX
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=graphical-session.target
