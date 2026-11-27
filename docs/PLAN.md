@@ -270,6 +270,12 @@ Se hace por partes, cada una con su revisión y su commit:
 - **Prueba real:** con el portátil desenchufado, los despertares bajaron de 6,3 a 3,8 por segundo y al enchufarlo se volvió a 1 s.
 - **Exportación:** `hwpulse export` (CSV o JSON) y el botón "Exportar historial" de cada página de la app, con el formato compartido en `hwpulse-core::export`.
 
+**Estado 7c (2026-11-27):** completada ([ADR 0008](adr/0008-preferences-and-self-test.md)).
+- **Preferencias de la app** (menú ☰ o Ctrl+,): frecuencia de actualización (0,5, 1 o 2 s, guardada en GSettings), modo batería y cada regla de alerta con su umbral, estas dos últimas guardadas por el daemon.
+- **Autoprueba SMART:** botón "Iniciar" en la fila "Última autoprueba" de Almacenamiento, y `hwpulse selftest nvme0n1` desde la terminal. polkit pide la contraseña de administrador y HwPulse nunca la ve.
+- **Probado en el equipo de referencia:** el diálogo de polkit apareció, la prueba empezó y su progreso se vio en la app; los cambios de frecuencia y de umbrales se aplicaron y guardaron.
+- **Fallo corregido:** un segundo `hwpulsed` ya no puede quitarle el nombre del bus al primero, lo que habría duplicado las alertas.
+
 ## Pruebas
 
 - **Unitarias** con fixtures reales de este equipo: cada proveedor lee de un directorio raíz configurable.

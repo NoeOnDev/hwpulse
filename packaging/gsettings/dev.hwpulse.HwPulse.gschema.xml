@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<schemalist gettext-domain="hwpulse">
+  <schema id="dev.hwpulse.HwPulse" path="/dev/hwpulse/HwPulse/">
+    <key name="refresh-interval" type="u">
+      <range min="500" max="2000"/>
+      <default>500</default>
+      <summary>Intervalo de actualización de la app, en milisegundos</summary>
+      <description>Cada cuánto se actualiza la página visible: 500, 1000 o 2000 ms. Con el modo batería del daemon, el intervalo real es el doble.</description>
+    </key>
+  </schema>
+</schemalist>

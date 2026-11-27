@@ -19,13 +19,17 @@ extension_src="$repo_root/extension/$uuid"
 extension_dir="${XDG_DATA_HOME:-$HOME/.local/share}/gnome-shell/extensions/$uuid"
 apps_dir="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 desktop_file="$apps_dir/dev.hwpulse.HwPulse.desktop"
+schemas_dir="${XDG_DATA_HOME:-$HOME/.local/share}/glib-2.0/schemas"
+app_schema="dev.hwpulse.HwPulse.gschema.xml"
 
 if [[ "${1:-}" == "--uninstall" ]]; then
     # The extension stays enabled: a packaged copy with the same uuid (from
     # the .deb) takes over after GNOME Shell reloads.
     systemctl --user stop hwpulsed.service 2>/dev/null || true
     rm -f "$bin_dir/hwpulsed" "$bin_dir/hwpulse" "$bin_dir/hwpulse-app" "$desktop_file" \
-        "$unit_dir/hwpulsed.service" "$dbus_dir/dev.hwpulse.Daemon.service" "$extension_dir"
+        "$unit_dir/hwpulsed.service" "$dbus_dir/dev.hwpulse.Daemon.service" "$extension_dir" \
+        "$schemas_dir/$app_schema"
+    [[ -d "$schemas_dir" ]] && glib-compile-schemas "$schemas_dir"
     systemctl --user daemon-reload
     echo "HwPulse development build removed."
     exit 0
@@ -45,6 +49,10 @@ systemctl --user daemon-reload
 systemctl --user try-restart hwpulsed.service
 
 glib-compile-schemas "$extension_src/schemas"
+# App settings, found by GLib in the user's data directory.
+mkdir -p "$schemas_dir"
+install -m 0644 "$repo_root/packaging/gsettings/$app_schema" "$schemas_dir/"
+glib-compile-schemas "$schemas_dir"
 mkdir -p "$(dirname "$extension_dir")"
 if [[ -e "$extension_dir" && ! -L "$extension_dir" ]]; then
     echo "$extension_dir exists and is not a link to this repository; leaving it alone." >&2

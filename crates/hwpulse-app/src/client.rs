@@ -6,7 +6,7 @@ use std::collections::HashMap;
 
 use futures_util::{Stream, StreamExt};
 use hwpulse_core::{Category, Unit, Value};
-use hwpulse_proto::{DaemonProxy, value_from_variant};
+use hwpulse_proto::{AlertRuleInfo, DaemonProxy, value_from_variant};
 
 /// A metric as listed by the daemon, with parsed unit and category.
 #[derive(Debug, Clone)]
@@ -83,6 +83,28 @@ impl Client {
     /// `(on battery, battery saver enabled)`.
     pub(crate) async fn power_state(&self) -> zbus::Result<(bool, bool)> {
         self.proxy.get_power_state().await
+    }
+
+    pub(crate) async fn set_battery_saver(&self, enabled: bool) -> zbus::Result<()> {
+        self.proxy.set_battery_saver(enabled).await
+    }
+
+    pub(crate) async fn alert_rules(&self) -> zbus::Result<Vec<AlertRuleInfo>> {
+        self.proxy.list_alert_rules().await
+    }
+
+    pub(crate) async fn set_alert_rule(
+        &self,
+        id: &str,
+        enabled: bool,
+        threshold: f64,
+    ) -> zbus::Result<()> {
+        self.proxy.set_alert_rule(id, enabled, threshold).await
+    }
+
+    /// Starts a short SMART self-test; returns after the password dialog.
+    pub(crate) async fn start_self_test(&self, disk: &str) -> zbus::Result<()> {
+        self.proxy.start_self_test(disk).await
     }
 
     /// Fires whenever the power source or the battery saver changes.

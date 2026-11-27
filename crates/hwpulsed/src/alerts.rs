@@ -48,7 +48,7 @@ pub(crate) struct Rule {
     /// `None` for rules without an adjustable threshold.
     pub(crate) default_threshold: Option<f64>,
     /// Accepted threshold range.
-    range: (f64, f64),
+    pub(crate) range: (f64, f64),
     /// How far back past the threshold the value must go to re-arm.
     hysteresis: f64,
     /// How long the condition must hold before notifying.

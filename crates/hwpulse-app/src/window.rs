@@ -3,7 +3,8 @@
 //! Main window: sidebar of pages, the visible page, and the subscription
 //! that follows it.
 //!
-//! Only the page on screen is subscribed, at [`PAGE_INTERVAL_MS`]. Switching
+//! Only the page on screen is subscribed, at the interval chosen in the
+//! preferences (0.5 s by default). Switching
 //! pages moves the subscription; minimizing the window cancels it; closing
 //! the app disconnects from the bus, which makes the daemon drop it.
 
@@ -20,9 +21,7 @@ use hwpulse_core::{Category, Unit};
 use crate::chart::WINDOW_SECONDS;
 use crate::client::{Client, Metric};
 use crate::page::{Page, PageKind};
-
-/// Refresh interval of the visible page.
-const PAGE_INTERVAL_MS: u32 = 500;
+use crate::prefs::{self, AppSettings};
 
 /// How far back "Exportar historial" goes (the daemon keeps 600 samples).
 const EXPORT_SECONDS: u32 = 600;
@@ -51,6 +50,7 @@ struct State {
 
 struct MainWindow {
     root: adw::ApplicationWindow,
+    settings: AppSettings,
     toasts: adw::ToastOverlay,
     split: adw::NavigationSplitView,
     sidebar: gtk::ListBox,
@@ -105,12 +105,39 @@ fn toolbar(
     view
 }
 
-fn refresh_text(saving: bool) -> &'static str {
+fn refresh_text(interval_ms: u32, saving: bool) -> String {
     if saving {
-        "Con batería: se actualiza cada 1 s"
+        format!(
+            "Con batería: se actualiza cada {}",
+            prefs::seconds_text(interval_ms * 2)
+        )
     } else {
-        "Se actualiza cada 0,5 s"
+        format!("Se actualiza cada {}", prefs::seconds_text(interval_ms))
     }
+}
+
+fn main_menu() -> gtk::MenuButton {
+    let menu = gio::Menu::new();
+    menu.append(Some("Preferencias"), Some("win.preferences"));
+    menu.append(Some("Acerca de HwPulse"), Some("win.about"));
+    gtk::MenuButton::builder()
+        .icon_name("open-menu-symbolic")
+        .tooltip_text("Menú principal")
+        .menu_model(&menu)
+        .primary(true)
+        .build()
+}
+
+fn show_about(parent: &adw::ApplicationWindow) {
+    adw::AboutDialog::builder()
+        .application_name("HwPulse")
+        .application_icon("utilities-system-monitor")
+        .version(env!("CARGO_PKG_VERSION"))
+        .comments("Temperaturas, uso, consumo y baterías de tu hardware en tiempo real, sin perjudicarlo.")
+        .license_type(gtk::License::Gpl30)
+        .developer_name("HwPulse")
+        .build()
+        .present(Some(parent));
 }
 
 impl MainWindow {
@@ -126,7 +153,7 @@ impl MainWindow {
             .title("HwPulse")
             .child(&toolbar(
                 &adw::WindowTitle::new("HwPulse", ""),
-                None,
+                Some(main_menu().upcast_ref()),
                 &sidebar_scroll,
             ))
             .build();
@@ -177,6 +204,7 @@ impl MainWindow {
 
         Self {
             root: window,
+            settings: AppSettings::load(),
             toasts,
             split,
             sidebar,
@@ -186,6 +214,35 @@ impl MainWindow {
     }
 
     fn connect_signals(self: &Rc<Self>) {
+        let preferences = gio::SimpleAction::new("preferences", None);
+        let weak = Rc::downgrade(self);
+        preferences.connect_activate(move |_, _| {
+            let Some(window) = weak.upgrade() else { return };
+            let Some(client) = window.state.borrow().client.clone() else {
+                return;
+            };
+            let weak = Rc::downgrade(&window);
+            let on_interval: Rc<dyn Fn()> = Rc::new(move || {
+                if let Some(window) = weak.upgrade() {
+                    window.update_subtitle();
+                    glib::spawn_future_local(resubscribe(window));
+                }
+            });
+            prefs::present(&window.root, client, window.settings.clone(), on_interval);
+        });
+        self.root.add_action(&preferences);
+        let about = gio::SimpleAction::new("about", None);
+        let weak = Rc::downgrade(self);
+        about.connect_activate(move |_, _| {
+            if let Some(window) = weak.upgrade() {
+                show_about(&window.root);
+            }
+        });
+        self.root.add_action(&about);
+        if let Some(app) = self.root.application() {
+            app.set_accels_for_action("win.preferences", &["<Control>comma"]);
+        }
+
         let weak = Rc::downgrade(self);
         self.sidebar.connect_row_selected(move |_, row| {
             let (Some(window), Some(row)) = (weak.upgrade(), row) else {
@@ -219,11 +276,11 @@ impl MainWindow {
     /// subtitle and an export button.
     fn set_content(self: &Rc<Self>, title: &str, live: bool, child: &impl IsA<gtk::Widget>) {
         let subtitle = if live {
-            refresh_text(self.state.borrow().saving)
+            refresh_text(self.settings.interval_ms(), self.state.borrow().saving)
         } else {
-            ""
+            String::new()
         };
-        let heading = adw::WindowTitle::new(title, subtitle);
+        let heading = adw::WindowTitle::new(title, &subtitle);
         let export = live.then(|| {
             let button = gtk::Button::builder()
                 .icon_name("document-save-symbolic")
@@ -241,6 +298,16 @@ impl MainWindow {
         self.content
             .set_child(Some(&toolbar(&heading, export.as_ref(), child)));
         self.state.borrow_mut().title = live.then_some(heading);
+    }
+
+    fn update_subtitle(&self) {
+        let (title, saving) = {
+            let state = self.state.borrow();
+            (state.title.clone(), state.saving)
+        };
+        if let Some(title) = title {
+            title.set_subtitle(&refresh_text(self.settings.interval_ms(), saving));
+        }
     }
 
     fn toast(&self, text: &str) {
@@ -354,6 +421,15 @@ async fn show(window: Rc<MainWindow>, kind: PageKind, title: &'static str) {
     }
     let page = Rc::new(Page::build(kind, &metrics));
     window.set_content(title, true, page.widget());
+    for (disk, button) in page.self_test_buttons() {
+        let weak = Rc::downgrade(&window);
+        let disk = disk.clone();
+        button.connect_clicked(move |button| {
+            if let Some(window) = weak.upgrade() {
+                glib::spawn_future_local(start_self_test(window, disk.clone(), button.clone()));
+            }
+        });
+    }
     window.state.borrow_mut().page = Some(Rc::clone(&page));
     if !window.state.borrow().paused {
         activate(&window, &page, &client, generation).await;
@@ -374,12 +450,61 @@ async fn activate(window: &MainWindow, page: &Page, client: &Client, generation:
     if let Ok(values) = client.snapshot(page.ids()).await {
         page.apply(None, &values);
     }
-    match client.subscribe(page.ids(), PAGE_INTERVAL_MS).await {
+    match client
+        .subscribe(page.ids(), window.settings.interval_ms())
+        .await
+    {
         Ok(id) if stale() => {
             client.unsubscribe(id).await.ok();
         }
         Ok(id) => window.state.borrow_mut().subscription = Some(id),
         Err(error) => glib::g_warning!("hwpulse", "cannot subscribe: {error}"),
+    }
+}
+
+/// Moves the visible page's subscription to the new refresh interval.
+async fn resubscribe(window: Rc<MainWindow>) {
+    let (client, subscription, page, generation, paused) = {
+        let mut state = window.state.borrow_mut();
+        state.generation += 1;
+        (
+            state.client.clone(),
+            state.subscription.take(),
+            state.page.clone(),
+            state.generation,
+            state.paused,
+        )
+    };
+    let Some(client) = client else { return };
+    if let Some(id) = subscription {
+        client.unsubscribe(id).await.ok();
+    }
+    if !paused && let Some(page) = page {
+        activate(&window, &page, &client, generation).await;
+    }
+}
+
+/// Asks the daemon for a short SMART self-test (polkit shows the password
+/// dialog meanwhile).
+async fn start_self_test(window: Rc<MainWindow>, disk: String, button: gtk::Button) {
+    let Some(client) = window.state.borrow().client.clone() else {
+        return;
+    };
+    button.set_sensitive(false);
+    match client.start_self_test(&disk).await {
+        Ok(()) => window.toast("Autoprueba iniciada: tarda unos minutos"),
+        Err(error) => {
+            button.set_sensitive(true);
+            let text = error.to_string();
+            glib::g_warning!("hwpulse", "self-test not started: {text}");
+            window.toast(if text.contains("AccessDenied") {
+                "Autoprueba cancelada: no se dio la contraseña"
+            } else if text.contains("already running") {
+                "Ya hay una autoprueba en curso"
+            } else {
+                "No se pudo iniciar la autoprueba"
+            });
+        }
     }
 }
 
@@ -441,14 +566,8 @@ async fn listen_power(window: Weak<MainWindow>, client: Client) {
         let Some(window) = window.upgrade() else {
             break;
         };
-        let title = {
-            let mut state = window.state.borrow_mut();
-            state.saving = saving;
-            state.title.clone()
-        };
-        if let Some(title) = title {
-            title.set_subtitle(refresh_text(saving));
-        }
+        window.state.borrow_mut().saving = saving;
+        window.update_subtitle();
         drop(window);
         if changes.next().await.is_none() {
             break;

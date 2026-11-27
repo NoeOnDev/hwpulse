@@ -126,6 +126,11 @@ async fn run(args: Args) -> anyhow::Result<()> {
     let connection = zbus::connection::Builder::session()
         .serve_at(DAEMON_OBJECT_PATH, service)
         .name(DAEMON_BUS_NAME)
+        // One daemon per session: a second one must fail instead of taking
+        // the name and leaving the first running unseen (both would send
+        // the same alerts).
+        .allow_name_replacements(false)
+        .replace_existing_names(false)
         .build()
         .await
         .with_context(|| {

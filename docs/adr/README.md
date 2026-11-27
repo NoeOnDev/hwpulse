@@ -11,3 +11,4 @@ Cada decisión importante se documenta en un archivo numerado con su contexto, l
 | [0005](0005-license.md) | Licencia GPL-3.0-or-later | Aceptada |
 | [0006](0006-alerts.md) | Alertas en el daemon y archivos que se conservan entre sesiones | Aceptada |
 | [0007](0007-battery-saver-and-export.md) | Modo batería y exportación del historial | Aceptada |
+| [0008](0008-preferences-and-self-test.md) | Preferencias de la app y autoprueba SMART | Aceptada |

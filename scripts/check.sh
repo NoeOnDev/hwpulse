@@ -19,6 +19,7 @@ cargo t
 
 step "extension: settings schema"
 glib-compile-schemas --strict --dry-run extension/hwpulse@hwpulse.dev/schemas
+glib-compile-schemas --strict --dry-run packaging/gsettings
 
 if command -v node >/dev/null 2>&1; then
     step "extension: JavaScript syntax and tests"

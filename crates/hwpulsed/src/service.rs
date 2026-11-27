@@ -159,6 +159,8 @@ impl Service {
                     rule.unit.as_str().to_owned(),
                     alerts.threshold(rule).unwrap_or(0.0),
                     rule.default_threshold.unwrap_or(0.0),
+                    rule.range.0,
+                    rule.range.1,
                 )
             })
             .collect()
@@ -212,6 +214,23 @@ impl Service {
             })?;
         }
         Ok(())
+    }
+
+    async fn start_self_test(&self, disk: String) -> fdo::Result<()> {
+        use hwpulse_providers::SelfTestError;
+        if self.paths.is_none() {
+            return Err(fdo::Error::NotSupported("no self-tests on fixtures".into()));
+        }
+        tracing::info!(disk, "SMART self-test requested");
+        hwpulse_providers::start_self_test(&disk)
+            .await
+            .map_err(|error| match error {
+                SelfTestError::UnknownDrive(_) => fdo::Error::InvalidArgs(error.to_string()),
+                SelfTestError::NotAuthorized => fdo::Error::AccessDenied(error.to_string()),
+                SelfTestError::AlreadyRunning | SelfTestError::Bus(_) => {
+                    fdo::Error::Failed(error.to_string())
+                }
+            })
     }
 
     /// The power source or the battery saver setting changed.

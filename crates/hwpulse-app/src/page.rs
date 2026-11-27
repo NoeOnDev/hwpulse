@@ -194,6 +194,8 @@ pub(crate) struct Page {
     cards: HashMap<String, Card>,
     tiles: HashMap<String, Tile>,
     details: HashMap<String, Detail>,
+    /// "Iniciar" buttons of the SMART self-test rows, by drive name.
+    self_tests: Vec<(String, gtk::Button)>,
 }
 
 impl Page {
@@ -224,6 +226,7 @@ impl Page {
             cards: HashMap::new(),
             tiles: HashMap::new(),
             details: HashMap::new(),
+            self_tests: Vec::new(),
         };
 
         let mut tile_groups: Vec<(String, gtk::FlowBox)> = Vec::new();
@@ -252,6 +255,18 @@ impl Page {
                 }
                 Layout::Detail => {
                     let (row, detail) = build_detail(metric);
+                    if let Some(disk) = self_test_disk(&metric.id) {
+                        let button = gtk::Button::builder()
+                            .label("Iniciar")
+                            .tooltip_text(
+                                "Autoprueba corta: unos minutos, sin afectar a los datos. \
+                                 Pide la contraseña de administrador.",
+                            )
+                            .valign(gtk::Align::Center)
+                            .build();
+                        row.add_suffix(&button);
+                        page.self_tests.push((disk.to_owned(), button));
+                    }
                     detail_group(&mut detail_groups, &metric.id).add(&row);
                     page.details.insert(metric.id.clone(), detail);
                 }
@@ -291,6 +306,11 @@ impl Page {
         &self.ids
     }
 
+    /// The self-test buttons, by drive name (`nvme0n1`).
+    pub(crate) fn self_test_buttons(&self) -> &[(String, gtk::Button)] {
+        &self.self_tests
+    }
+
     /// Metrics drawn as charts (they need history).
     pub(crate) fn chart_ids(&self) -> Vec<String> {
         self.cards.keys().cloned().collect()
@@ -318,9 +338,20 @@ impl Page {
                 }
             } else if let Some(detail) = self.details.get(id) {
                 set_text(&detail.value, &value_text(&detail.metric, Some(value)));
+                // No second test while one runs.
+                if let (Some(disk), Value::Text(text)) = (self_test_disk(id), value)
+                    && let Some((_, button)) = self.self_tests.iter().find(|(d, _)| d == disk)
+                {
+                    button.set_sensitive(!text.starts_with("En curso"));
+                }
             }
         }
     }
+}
+
+/// `nvme0n1` for `disk.nvme0n1.smart.selftest`.
+fn self_test_disk(id: &str) -> Option<&str> {
+    id.strip_prefix("disk.")?.strip_suffix(".smart.selftest")
 }
 
 fn build_detail(metric: &Metric) -> (adw::ActionRow, Detail) {

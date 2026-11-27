@@ -67,6 +67,13 @@ enum Command {
         #[arg(long)]
         saver: Option<Toggle>,
     },
+    /// Start a short SMART self-test on an NVMe drive (e.g. `nvme0n1`).
+    /// Asks for the administrator password; progress shows in
+    /// `hwpulse get 'disk.*.smart.selftest'`.
+    Selftest {
+        /// Drive name, as in `disk.<name>.smart.*`.
+        disk: String,
+    },
     /// Show the alert rules and the alerts currently active.
     Alerts {
         #[command(subcommand)]
@@ -195,6 +202,10 @@ async fn run(command: Command) -> anyhow::Result<()> {
             }
         }
         Command::Power { saver } => power(&mut out, &daemon, saver).await?,
+        Command::Selftest { disk } => {
+            daemon.start_self_test(&disk).await?;
+            writeln!(out, "Self-test started on {disk}; it takes a few minutes.")?;
+        }
         Command::Alerts { action: None } => print_alerts(&mut out, &daemon).await?,
         Command::Alerts {
             action:
@@ -283,7 +294,8 @@ async fn print_alerts(out: &mut impl Write, daemon: &DaemonProxy<'_>) -> anyhow:
         "{:<20} {:<4} {:>10} {:>10}  RULE",
         "ID", "ON", "THRESHOLD", "DEFAULT"
     )?;
-    for (id, label, enabled, passive, unit, threshold, default) in daemon.list_alert_rules().await?
+    for (id, label, enabled, passive, unit, threshold, default, ..) in
+        daemon.list_alert_rules().await?
     {
         let unit = Unit::from_wire(&unit).unwrap_or(Unit::None);
         let (threshold, default) = if matches!(unit, Unit::None | Unit::Count) {

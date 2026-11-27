@@ -6,6 +6,7 @@ mod chart;
 mod client;
 mod format;
 mod page;
+mod prefs;
 mod window;
 
 use adw::prelude::*;

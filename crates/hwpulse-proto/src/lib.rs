@@ -18,13 +18,14 @@
 //! | `GetProviderStats()` | `→ a(ssuttt)` | cost of each provider |
 //! | signal `Sample(id, timestamp_ms, values)` | `u, t, a{sv}` | unicast to the subscriber |
 //! | signal `MetricsChanged()` | | hot-plug: call `ListMetrics` again |
-//! | `ListAlertRules()` | `→ a(ssbbsdd)` | alert rules and their settings |
+//! | `ListAlertRules()` | `→ a(ssbbsdddd)` | alert rules and their settings |
 //! | `SetAlertRule(id, enabled, threshold)` | `s, b, d →` | change and save a rule |
 //! | `GetActiveAlerts()` | `→ a(sss)` | rule, metric and text of current alerts |
 //! | signal `AlertsChanged()` | | rules or active alerts changed |
 //! | `GetPowerState()` | `→ (bb)` | on battery, battery saver enabled |
 //! | `SetBatterySaver(enabled)` | `b →` | change and save the battery saver |
 //! | signal `PowerChanged()` | | power source or battery saver changed |
+//! | `StartSelfTest(disk)` | `s →` | short SMART self-test (asks for the admin password) |
 //!
 //! Values are `d` (double) for numbers and `s` for textual states.
 
@@ -55,11 +56,11 @@ pub type MetricInfo = (String, String, String, String, String);
 /// `GetProviderStats`.
 pub type ProviderStats = (String, String, u32, u64, u64, u64);
 
-/// `(id, label, enabled, passive, unit, threshold, default threshold)` as
-/// returned by `ListAlertRules`. Rules with unit `none` (or `count`) have no
-/// adjustable threshold and send 0. Passive rules only watch metrics that
-/// something else already reads.
-pub type AlertRuleInfo = (String, String, bool, bool, String, f64, f64);
+/// `(id, label, enabled, passive, unit, threshold, default threshold,
+/// minimum, maximum)` as returned by `ListAlertRules`. Rules with unit
+/// `none` (or `count`) have no adjustable threshold and send zeros. Passive
+/// rules only watch metrics that something else already reads.
+pub type AlertRuleInfo = (String, String, bool, bool, String, f64, f64, f64, f64);
 
 /// `(rule, metric, text)` as returned by `GetActiveAlerts`.
 pub type ActiveAlertInfo = (String, String, String);
@@ -114,6 +115,11 @@ pub trait Daemon {
     /// The power source or the battery saver setting changed.
     #[zbus(signal)]
     fn power_changed(&self) -> zbus::Result<()>;
+
+    /// Starts a short SMART self-test on an NVMe drive (`nvme0n1`). Returns
+    /// once it started; polkit asks for the administrator password first.
+    /// Progress shows in the `disk.<name>.smart.selftest` metric.
+    fn start_self_test(&self, disk: &str) -> zbus::Result<()>;
 
     /// Values of a subscription, sent only to its owner.
     #[zbus(signal)]

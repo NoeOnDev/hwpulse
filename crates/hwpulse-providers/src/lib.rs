@@ -51,7 +51,7 @@ pub use nvidia::NvidiaProvider;
 pub use nvme::NvmeTempProvider;
 pub use privileged::PrivilegedProvider;
 pub use process::SelfProvider;
-pub use smart::SmartProvider;
+pub use smart::{SelfTestError, SmartProvider, start_self_test};
 pub use sysfs::SysRoot;
 pub use system::SystemProvider;
 pub use upower::UpowerProvider;

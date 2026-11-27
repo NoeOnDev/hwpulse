@@ -2,7 +2,7 @@
 
 Monitor de hardware para Linux/GNOME: lo esencial en la barra superior y todo el detalle en una app de escritorio, en tiempo real y sin perjudicar al propio hardware.
 
-> **Estado:** Fase 7b completada (alertas, modo batería y exportación del historial). El daemon lee CPU, RAM, disco y salud del SSD, sensores, iGPU, NVIDIA, batería, periféricos y Bluetooth (incluidos los ajustes de ratones y teclados Logitech por HID++), red, audio, pantallas, dispositivos USB y PCI, sistema y firmware; la extensión muestra lo esencial en la barra superior y la app de escritorio, todo con gráficas e historial. Un servicio de sistema opcional añade los vatios del CPU, el uso de la iGPU por motor y los módulos de RAM, sin pedir contraseña.
+> **Estado:** Fase 7c completada (alertas, modo batería, exportación del historial, preferencias y autoprueba SMART). El daemon lee CPU, RAM, disco y salud del SSD, sensores, iGPU, NVIDIA, batería, periféricos y Bluetooth (incluidos los ajustes de ratones y teclados Logitech por HID++), red, audio, pantallas, dispositivos USB y PCI, sistema y firmware; la extensión muestra lo esencial en la barra superior y la app de escritorio, todo con gráficas e historial. Un servicio de sistema opcional añade los vatios del CPU, el uso de la iGPU por motor y los módulos de RAM, sin pedir contraseña.
 
 ## Instalar
 
@@ -47,6 +47,10 @@ La app aparece en el menú de aplicaciones como **HwPulse**, y también se abre 
 **Modo batería.** Con el portátil desenchufado, HwPulse lee y envía los datos la mitad de veces: la barra se actualiza cada 2 s y la app cada 1 s. `hwpulse power` muestra el estado y `hwpulse power --saver off` lo desactiva.
 
 **Exportar el historial.** El botón "Exportar historial" de cada página de la app guarda los últimos 10 minutos de sus métricas en CSV, o en JSON si el nombre termina en `.json`. Desde la terminal: `hwpulse export 'cpu.*' -o cpu.csv`. Solo hay historial de las métricas que algún cliente ha leído recientemente.
+
+**Preferencias.** En la app, menú ☰ → Preferencias (Ctrl+,): frecuencia de actualización, modo batería y alertas con sus umbrales.
+
+**Autoprueba del SSD.** En la página Almacenamiento, el botón "Iniciar" de la fila "Última autoprueba" lanza la autoprueba corta del NVMe (unos minutos, sin tocar los datos). GNOME pide la contraseña de administrador; HwPulse no la ve. Desde la terminal: `hwpulse selftest nvme0n1`.
 
 ## Componentes
 
