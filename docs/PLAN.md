@@ -83,13 +83,13 @@ Estas reglas salen de mediciones reales en este equipo (coste por lectura: `core
    - NVIDIA: no llamar a NVML si `power/runtime_status` es `suspended`.
    - NVMe: leer la temperatura solo si `/proc/diskstats` cambió desde la última lectura, y como mucho cada 10 s.
    - Bluetooth y Logitech: nunca preguntar al dispositivo en bucle. HID++ solo al conectarse o si se pide desde la app.
-7. **Sin escrituras al SSD**: historial en RAM con tamaño fijo.
+7. **Sin escrituras al SSD**: historial en RAM con tamaño fijo. Solo se guardan los ajustes de las alertas y el recuento de apagados, y únicamente cuando cambian ([ADR 0006](adr/0006-alerts.md)).
 8. **Sin reservas de memoria por ciclo** en el camino caliente; búferes reutilizados.
 9. **Un mensaje D-Bus por ciclo y cliente**, con todos los valores juntos.
 10. **Prioridad baja** en systemd: `Nice=10`, `IOSchedulingClass=idle`, `MemoryMax`.
 11. **Auto-medición**: cada proveedor registra cuánto tarda en leer. Si supera su presupuesto, el planificador lo baja de nivel y la app lo muestra.
 
-**Presupuesto del daemon:** menos del 0,5 % de un núcleo de media con la barra activa, y menos de 10 MB de RAM.
+**Presupuesto del daemon:** menos del 0,5 % de un núcleo de media con la barra activa, y menos de 12 MB de RAM sin NVML (eran 10 MB hasta el [ADR 0006](adr/0006-alerts.md)).
 
 ### Niveles de frecuencia
 
@@ -256,9 +256,14 @@ Pendiente: la autoprueba SMART necesita la contraseña de administrador (polkit 
 **Estado (2026-11-27):** completada (solo lectura). Cliente HID++ 2.0 propio (`hidpp.rs`) para dispositivos Logitech conectados directamente por Bluetooth: firmware, DPI, SmartShift y fuerza de la rueda, desplazamiento, háptica, retroiluminación, teclas Fn, canal Easy-Switch y equipos emparejados; mismos datos que `solaar show` en el MX Master 4 y el MX Keys Mini. Cada dispositivo se lee una sola vez al conectarse (evento `hidraw` de udev); si no responde (dormido) se reintenta a los 1, 5 y 15 minutos y luego se espera a la próxima conexión. HwPulse nunca escribe en el dispositivo (solaar, en cambio, reescribe el nombre del equipo emparejado si no coincide). El paquete instala una regla udev que da acceso a esos nodos al usuario de la sesión activa, igual que solaar pero limitada a Bluetooth. Pendiente: receptores Unifying/Bolt (USB) y cambiar ajustes desde la app.
 
 ### Fase 7 — Pulido y extras
-- Alertas con notificaciones: temperaturas, salud del SSD, batería baja de periféricos, apagados inesperados nuevos.
-- Perfiles automáticos con batería, exportación del historial, preferencias de la app.
-- Segundo proveedor de referencia (por ejemplo AMD) para validar que la capa de proveedores es realmente extensible.
+Se hace por partes, cada una con su revisión y su commit:
+
+- **7a — Alertas con notificaciones:** temperaturas, salud y desgaste del SSD, batería baja de periféricos y apagados inesperados nuevos.
+- **7b — Perfil con batería y exportación:** intervalos más largos al funcionar con batería; exportar el historial.
+- **7c — Preferencias de la app:** ajustes de la app y de las alertas, y botón de autoprueba SMART (con el diálogo de contraseña de polkit).
+- **7d — Segundo proveedor de referencia** (AMD) para validar que la capa de proveedores es realmente extensible.
+
+**Estado 7a (2026-11-27):** completada. Las alertas viven en el daemon ([ADR 0006](adr/0006-alerts.md)): siete reglas activas por defecto, con espera, histéresis y 10 minutos de silencio entre avisos, y notificaciones del escritorio. Se configuran con `hwpulse alerts` (la app lo hará en la 7c) y se guardan en `~/.config/hwpulse/alerts.toml`. Probadas en el equipo de referencia: la de temperatura del CPU (con el umbral bajado a 40 °C) avisó a los 60 s, y la de batería de los periféricos (umbral al 50 %) avisó del ratón y del teclado al momento. Sin clientes, el daemon mide 0,000 % de CPU, 0,9 despertares/s y 11,3 MiB.
 
 ## Pruebas
 

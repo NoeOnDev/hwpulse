@@ -7,7 +7,7 @@
 # Without patterns the daemon is measured idle (no subscriber). With
 # patterns, `hwpulse watch` subscribes to them at 1 s for the whole run,
 # like the panel would. Budget (docs/adr/0004-performance-rules.md):
-# < 0.5 % of one core and < 10 MB RSS without NVIDIA metrics.
+# < 0.5 % of one core and < 12 MB RSS without NVIDIA metrics (ADR 0006).
 
 set -euo pipefail
 seconds="${1:-60}"

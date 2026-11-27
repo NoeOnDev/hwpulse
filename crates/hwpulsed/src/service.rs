@@ -10,22 +10,30 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
-use hwpulse_proto::{MetricInfo, ProviderStats, value_to_variant};
+use hwpulse_proto::{ActiveAlertInfo, AlertRuleInfo, MetricInfo, ProviderStats, value_to_variant};
 use tokio::sync::Notify;
 use zbus::message::Header;
 use zbus::object_server::SignalEmitter;
 use zbus::{OwnedVariant, fdo, interface};
 
+use crate::alerts::{AlertError, Alerts, RULES};
+use crate::config::Paths;
 use crate::state::{RequestError, State};
 
 pub(crate) struct Service {
     pub(crate) state: Arc<Mutex<State>>,
     pub(crate) wake: Arc<Notify>,
+    pub(crate) alerts: Arc<Mutex<Alerts>>,
+    /// Where alert settings are saved; `None` without a home directory.
+    pub(crate) paths: Option<Paths>,
+    /// Alert rules changed: the scheduler loop re-resolves them.
+    pub(crate) rules_changed: Arc<Notify>,
 }
 
-pub(crate) fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
-    // Handlers never leave `State` half-updated across a panic point.
-    state.lock().unwrap_or_else(PoisonError::into_inner)
+/// Locks shared state. When both are needed, `State` is locked first.
+pub(crate) fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
+    // Handlers never leave the state half-updated across a panic point.
+    shared.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 pub(crate) fn wall_ms() -> u64 {
@@ -43,6 +51,12 @@ fn sender(header: &Header<'_>) -> fdo::Result<String> {
 
 impl From<RequestError> for fdo::Error {
     fn from(error: RequestError) -> Self {
+        fdo::Error::InvalidArgs(error.to_string())
+    }
+}
+
+impl From<AlertError> for fdo::Error {
+    fn from(error: AlertError) -> Self {
         fdo::Error::InvalidArgs(error.to_string())
     }
 }
@@ -127,6 +141,55 @@ impl Service {
             })
             .collect()
     }
+
+    fn list_alert_rules(&self) -> Vec<AlertRuleInfo> {
+        let alerts = lock(&self.alerts);
+        RULES
+            .iter()
+            .map(|rule| {
+                (
+                    rule.id.to_owned(),
+                    rule.label.to_owned(),
+                    alerts.enabled(rule),
+                    rule.passive,
+                    rule.unit.as_str().to_owned(),
+                    alerts.threshold(rule).unwrap_or(0.0),
+                    rule.default_threshold.unwrap_or(0.0),
+                )
+            })
+            .collect()
+    }
+
+    fn set_alert_rule(&self, id: String, enabled: bool, threshold: f64) -> fdo::Result<()> {
+        let settings = {
+            let mut alerts = lock(&self.alerts);
+            alerts.set(&id, enabled, threshold)?;
+            alerts.settings().clone()
+        };
+        if let Some(paths) = &self.paths
+            && let Err(error) = paths.save_settings(&settings)
+        {
+            tracing::warn!(%error, "cannot save alert settings");
+            return Err(fdo::Error::IOError(format!(
+                "the change applies until the daemon restarts but could not be saved: {error}"
+            )));
+        }
+        tracing::info!(rule = id, enabled, threshold, "alert rule changed");
+        self.rules_changed.notify_one();
+        Ok(())
+    }
+
+    fn get_active_alerts(&self) -> Vec<ActiveAlertInfo> {
+        lock(&self.alerts)
+            .active()
+            .into_iter()
+            .map(|a| (a.rule.to_owned(), a.metric, a.body))
+            .collect()
+    }
+
+    /// Rules or active alerts changed.
+    #[zbus(signal)]
+    pub(crate) async fn alerts_changed(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
 
     /// Values of a subscription, sent only to its owner.
     #[zbus(signal)]

@@ -1,6 +1,6 @@
 # 0004 — Reglas de rendimiento para no perjudicar al hardware
 
-**Estado:** Aceptada · 2026-11-27
+**Estado:** Aceptada · 2026-11-27 · El presupuesto de memoria (ahora < 12 MB) y la regla de escrituras al SSD los matiza el [ADR 0006](0006-alerts.md)
 
 ## Contexto
 
@@ -62,3 +62,14 @@ BlueZ, UDisks2, fwupd y PipeWire funcionan por eventos (no se consultan periódi
 HID++ obliga a enviar peticiones al dispositivo inalámbrico, lo que gasta su batería. Por eso cada dispositivo se lee **una vez al conectarse**, con 1,5 s de espera máxima por respuesta, y nunca de forma periódica. El hilo que espera los eventos `hidraw` de udev no consume CPU. Con todo activo: 0,07 % de CPU y 4,5 despertares/s con la barra suscrita.
 
 Coste por lectura observado (`hwpulse stats`): CPU 130 µs, memoria 16 µs, disco 27 µs, iGPU 11 µs, NVIDIA 329 µs, sensores `hwmon` 1,9 ms (ACPI y WMI) y temperaturas NVMe 8 ms (el SSD sale de reposo), estas dos últimas en niveles lentos y la NVMe solo con actividad de disco.
+
+### Alertas (Fase 7a)
+
+El daemon vigila unas pocas métricas para las alertas aunque no haya clientes ([ADR 0006](0006-alerts.md)). Daemon recién arrancado, 60 s:
+
+| Escenario | CPU (de 1 núcleo) | Despertares/s | RSS |
+|---|---|---|---|
+| Sin clientes (solo alertas) | 0,000 % | 0,9 | 11,3 MiB |
+| Barra suscrita | 0,033 % | 6,3 | 29,5 MiB (con NVML) |
+
+La evaluación de las reglas se hace en el mismo despertar que las lecturas y no añade ciclos. Sin NVML, el daemon cumple el nuevo presupuesto de < 12 MB.

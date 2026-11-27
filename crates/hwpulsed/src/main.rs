@@ -5,6 +5,9 @@
 //! Reads hardware metrics only while some client is subscribed to them and
 //! serves them on the session bus as `dev.hwpulse.Daemon`.
 
+mod alerts;
+mod config;
+mod notify;
 mod service;
 mod state;
 
@@ -24,8 +27,14 @@ use zbus::Connection;
 use zbus::names::BusName;
 use zbus::object_server::SignalEmitter;
 
+use crate::alerts::{ALERT_INTERVAL_MS, Alerts};
+use crate::config::Paths;
+use crate::notify::Notifier;
 use crate::service::{Service, lock, wall_ms};
 use crate::state::State;
+
+/// Owner of the daemon's own subscription for alerts.
+const ALERTS_OWNER: &str = "@alerts";
 
 /// Longest wait for asynchronous providers before serving clients.
 const DISCOVERY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
@@ -99,9 +108,15 @@ async fn run(args: Args) -> anyhow::Result<()> {
     let wake = Arc::new(Notify::new());
     wait_for_discovery(&state, &changes).await;
 
+    let (paths, alerts) = start_alerts(fixture, &state);
+    let rules_changed = Arc::new(Notify::new());
+
     let service = Service {
         state: Arc::clone(&state),
         wake: Arc::clone(&wake),
+        alerts: Arc::clone(&alerts),
+        paths: paths.clone(),
+        rules_changed: Arc::clone(&rules_changed),
     };
     let connection = zbus::connection::Builder::session()
         .serve_at(DAEMON_OBJECT_PATH, service)
@@ -126,30 +141,12 @@ async fn run(args: Args) -> anyhow::Result<()> {
     let mut terminate = signal(SignalKind::terminate()).context("cannot watch SIGTERM")?;
     let mut interrupt = signal(SignalKind::interrupt()).context("cannot watch SIGINT")?;
     let emitter = SignalEmitter::new(&connection, DAEMON_OBJECT_PATH)?;
+    let mut notifier = Notifier::new(connection.clone());
 
     loop {
         let (emissions, next) = lock(&state).tick(Instant::now(), wall_ms());
-        for emission in emissions {
-            let values: HashMap<String, zbus::OwnedVariant> = emission
-                .values
-                .iter()
-                .map(|(id, value)| (id.to_string(), value_to_variant(value)))
-                .collect();
-            let Ok(destination) = BusName::try_from(emission.owner.as_str()) else {
-                continue;
-            };
-            let target = emitter.clone().set_destination(destination);
-            if let Err(error) = Service::sample(
-                &target,
-                emission.subscription,
-                emission.timestamp_ms,
-                values,
-            )
-            .await
-            {
-                tracing::debug!(%error, owner = emission.owner, "cannot send sample");
-            }
-        }
+        send_samples(&emitter, emissions).await;
+        check_alerts(&state, &alerts, paths.as_ref(), &mut notifier, &emitter).await;
 
         let sleep = async {
             match next {
@@ -163,9 +160,18 @@ async fn run(args: Args) -> anyhow::Result<()> {
             () = changes.notified() => {
                 if lock(&state).refresh() {
                     tracing::info!(metrics = lock(&state).descriptors().count(), "metrics changed");
+                    if !fixture {
+                        sync_alerts(&state, &alerts);
+                    }
                     if let Err(error) = Service::metrics_changed(&emitter).await {
                         tracing::debug!(%error, "cannot announce metric changes");
                     }
+                }
+            }
+            () = rules_changed.notified() => {
+                sync_alerts(&state, &alerts);
+                if let Err(error) = Service::alerts_changed(&emitter).await {
+                    tracing::debug!(%error, "cannot announce alert changes");
                 }
             }
             _ = terminate.recv() => break,
@@ -174,6 +180,84 @@ async fn run(args: Args) -> anyhow::Result<()> {
     }
     tracing::info!("hwpulsed stopping");
     Ok(())
+}
+
+/// Sends each subscriber its values.
+async fn send_samples(emitter: &SignalEmitter<'_>, emissions: Vec<state::Emission>) {
+    for emission in emissions {
+        let values: HashMap<String, zbus::OwnedVariant> = emission
+            .values
+            .iter()
+            .map(|(id, value)| (id.to_string(), value_to_variant(value)))
+            .collect();
+        let Ok(destination) = BusName::try_from(emission.owner.as_str()) else {
+            continue;
+        };
+        let target = emitter.clone().set_destination(destination);
+        if let Err(error) = Service::sample(
+            &target,
+            emission.subscription,
+            emission.timestamp_ms,
+            values,
+        )
+        .await
+        {
+            tracing::debug!(%error, owner = emission.owner, "cannot send sample");
+        }
+    }
+}
+
+/// Loads the alert settings and subscribes what the rules watch. Fixtures
+/// are a test bench: no alerts and no files there.
+fn start_alerts(fixture: bool, state: &Mutex<State>) -> (Option<Paths>, Arc<Mutex<Alerts>>) {
+    let paths = if fixture { None } else { Paths::from_env() };
+    let alerts = paths.as_ref().map_or_else(Alerts::default, |p| {
+        Alerts::new(p.load_settings(), p.load_baseline())
+    });
+    let alerts = Arc::new(Mutex::new(alerts));
+    if !fixture {
+        sync_alerts(state, &alerts);
+    }
+    (paths, alerts)
+}
+
+/// Matches the alert rules against the current metrics and keeps the ones
+/// they need read.
+fn sync_alerts(state: &Mutex<State>, alerts: &Mutex<Alerts>) {
+    let mut state = lock(state);
+    let metrics = lock(alerts).resolve(state.descriptors());
+    tracing::debug!(metrics = metrics.len(), "alert rules resolved");
+    state.set_internal(ALERTS_OWNER, metrics, ALERT_INTERVAL_MS, Instant::now());
+}
+
+/// Evaluates the values read in this cycle and sends the notifications.
+async fn check_alerts(
+    state: &Mutex<State>,
+    alerts: &Mutex<Alerts>,
+    paths: Option<&Paths>,
+    notifier: &mut Notifier,
+    emitter: &SignalEmitter<'_>,
+) {
+    let (notices, baseline, active_changed) = {
+        let state = lock(state);
+        let mut alerts = lock(alerts);
+        let notices = alerts.evaluate(|id| state.latest(id));
+        let baseline = alerts.take_baseline_change().cloned();
+        (notices, baseline, alerts.take_active_change())
+    };
+    if let (Some(baseline), Some(paths)) = (baseline, paths)
+        && let Err(error) = paths.save_baseline(&baseline)
+    {
+        tracing::warn!(%error, "cannot save alert counters");
+    }
+    for notice in &notices {
+        notifier.send(notice).await;
+    }
+    if (active_changed || !notices.is_empty())
+        && let Err(error) = Service::alerts_changed(emitter).await
+    {
+        tracing::debug!(%error, "cannot announce alert changes");
+    }
 }
 
 /// Gives asynchronous providers (UPower) a moment to enumerate devices, so

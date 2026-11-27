@@ -59,6 +59,9 @@ pub(crate) struct Subscription {
     pub(crate) metrics: Vec<MetricId>,
     pub(crate) interval: Duration,
     next_due: Instant,
+    /// `false` for the daemon's own subscriptions (alerts): their metrics
+    /// are read, but no `Sample` signal is sent.
+    emit: bool,
 }
 
 /// Values to send to one subscriber.
@@ -212,10 +215,46 @@ impl State {
                 metrics,
                 interval,
                 next_due: now,
+                emit: true,
             },
         );
         self.dirty = true;
         Ok(id)
+    }
+
+    /// Replaces the daemon's own subscription named `owner` (not a bus
+    /// name, so it never matches a departing client). Empty `metrics`
+    /// removes it.
+    pub(crate) fn set_internal(
+        &mut self,
+        owner: &str,
+        metrics: Vec<MetricId>,
+        interval_ms: u32,
+        now: Instant,
+    ) {
+        self.subscriptions.retain(|_, s| s.owner != owner);
+        if !metrics.is_empty() {
+            let id = self.next_subscription;
+            self.next_subscription = self.next_subscription.wrapping_add(1).max(1);
+            self.subscriptions.insert(
+                id,
+                Subscription {
+                    owner: owner.to_owned(),
+                    metrics,
+                    interval: Duration::from_millis(u64::from(interval_ms))
+                        .clamp(MIN_INTERVAL, MAX_INTERVAL),
+                    next_due: now,
+                    emit: false,
+                },
+            );
+        }
+        self.dirty = true;
+    }
+
+    /// Last value of a metric and when it was read (wall clock, ms).
+    pub(crate) fn latest(&self, id: &MetricId) -> Option<(u64, Value)> {
+        let entry = &self.entries[*self.by_id.get(id)?];
+        entry.last.clone()
     }
 
     pub(crate) fn unsubscribe(&mut self, owner: &str, id: u32) -> Result<(), RequestError> {
@@ -300,7 +339,7 @@ impl State {
 
         let mut emissions = Vec::new();
         for (&id, subscription) in &mut self.subscriptions {
-            if subscription.next_due > horizon {
+            if !subscription.emit || subscription.next_due > horizon {
                 continue;
             }
             let values = subscription
@@ -330,7 +369,12 @@ impl State {
             .slots
             .iter()
             .filter_map(|s| s.next_due)
-            .chain(self.subscriptions.values().map(|s| s.next_due))
+            .chain(
+                self.subscriptions
+                    .values()
+                    .filter(|s| s.emit)
+                    .map(|s| s.next_due),
+            )
             .min();
         (emissions, next)
     }
@@ -538,6 +582,25 @@ mod tests {
             [(MetricId::new("a.m1").unwrap(), Value::Number(42.0))]
         );
         assert_eq!(next, Some(now + Duration::from_secs(1)));
+    }
+
+    #[test]
+    fn internal_subscriptions_read_without_emitting() {
+        let (fake, reads) = Fake::new("a", Tier::Bar, 2);
+        let mut state = State::new(vec![Box::new(fake)]);
+        let now = Instant::now();
+        let metric = MetricId::new("a.m1").unwrap();
+        state.set_internal("@alerts", vec![metric.clone()], 10_000, now);
+        let (emissions, next) = state.tick(now, 7);
+        assert!(emissions.is_empty());
+        assert_eq!(reads.lock().unwrap().as_slice(), [vec![false, true]]);
+        assert_eq!(state.latest(&metric), Some((7, Value::Number(42.0))));
+        // The next wake-up is the provider's read, not an emission.
+        assert_eq!(next, Some(now + Duration::from_secs(10)));
+        // Replacing it with nothing stops the reads.
+        state.set_internal("@alerts", Vec::new(), 10_000, now);
+        let (_, next) = state.tick(now, 8);
+        assert!(next.is_none());
     }
 
     #[test]

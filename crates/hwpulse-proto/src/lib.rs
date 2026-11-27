@@ -18,6 +18,10 @@
 //! | `GetProviderStats()` | `→ a(ssuttt)` | cost of each provider |
 //! | signal `Sample(id, timestamp_ms, values)` | `u, t, a{sv}` | unicast to the subscriber |
 //! | signal `MetricsChanged()` | | hot-plug: call `ListMetrics` again |
+//! | `ListAlertRules()` | `→ a(ssbbsdd)` | alert rules and their settings |
+//! | `SetAlertRule(id, enabled, threshold)` | `s, b, d →` | change and save a rule |
+//! | `GetActiveAlerts()` | `→ a(sss)` | rule, metric and text of current alerts |
+//! | signal `AlertsChanged()` | | rules or active alerts changed |
 //!
 //! Values are `d` (double) for numbers and `s` for textual states.
 
@@ -48,6 +52,15 @@ pub type MetricInfo = (String, String, String, String, String);
 /// `GetProviderStats`.
 pub type ProviderStats = (String, String, u32, u64, u64, u64);
 
+/// `(id, label, enabled, passive, unit, threshold, default threshold)` as
+/// returned by `ListAlertRules`. Rules with unit `none` (or `count`) have no
+/// adjustable threshold and send 0. Passive rules only watch metrics that
+/// something else already reads.
+pub type AlertRuleInfo = (String, String, bool, bool, String, f64, f64);
+
+/// `(rule, metric, text)` as returned by `GetActiveAlerts`.
+pub type ActiveAlertInfo = (String, String, String);
+
 /// Client proxy for the user daemon.
 #[zbus::proxy(
     interface = "dev.hwpulse.Daemon1",
@@ -73,6 +86,20 @@ pub trait Daemon {
 
     /// Read cost of each provider.
     fn get_provider_stats(&self) -> zbus::Result<Vec<ProviderStats>>;
+
+    /// Built-in alert rules with the user's settings.
+    fn list_alert_rules(&self) -> zbus::Result<Vec<AlertRuleInfo>>;
+
+    /// Enables or disables a rule and sets its threshold (ignored for
+    /// rules without one). The daemon saves the change.
+    fn set_alert_rule(&self, id: &str, enabled: bool, threshold: f64) -> zbus::Result<()>;
+
+    /// Alerts whose condition is still present.
+    fn get_active_alerts(&self) -> zbus::Result<Vec<ActiveAlertInfo>>;
+
+    /// Rules or active alerts changed.
+    #[zbus(signal)]
+    fn alerts_changed(&self) -> zbus::Result<()>;
 
     /// Values of a subscription, sent only to its owner.
     #[zbus(signal)]

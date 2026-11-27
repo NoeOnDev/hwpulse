@@ -2,7 +2,7 @@
 
 Monitor de hardware para Linux/GNOME: lo esencial en la barra superior y todo el detalle en una app de escritorio, en tiempo real y sin perjudicar al propio hardware.
 
-> **Estado:** Fase 6 completada. El daemon lee CPU, RAM, disco y salud del SSD, sensores, iGPU, NVIDIA, batería, periféricos y Bluetooth (incluidos los ajustes de ratones y teclados Logitech por HID++), red, audio, pantallas, dispositivos USB y PCI, sistema y firmware; la extensión muestra lo esencial en la barra superior y la app de escritorio, todo con gráficas e historial. Un servicio de sistema opcional añade los vatios del CPU, el uso de la iGPU por motor y los módulos de RAM, sin pedir contraseña.
+> **Estado:** Fase 7a completada (alertas). El daemon lee CPU, RAM, disco y salud del SSD, sensores, iGPU, NVIDIA, batería, periféricos y Bluetooth (incluidos los ajustes de ratones y teclados Logitech por HID++), red, audio, pantallas, dispositivos USB y PCI, sistema y firmware; la extensión muestra lo esencial en la barra superior y la app de escritorio, todo con gráficas e historial. Un servicio de sistema opcional añade los vatios del CPU, el uso de la iGPU por motor y los módulos de RAM, sin pedir contraseña.
 
 ## Instalar
 
@@ -41,6 +41,8 @@ gnome-extensions enable hwpulse@hwpulse.dev
 La app aparece en el menú de aplicaciones como **HwPulse**, y también se abre desde el menú de la barra.
 
 `hwpulse list` muestra todas las métricas, `hwpulse get 'gpu.*'` lee las que coincidan y `hwpulse stats` enseña cuánto cuesta leer cada fuente. El daemon arranca solo la primera vez que un cliente lo necesita.
+
+**Alertas.** El daemon avisa con una notificación del escritorio si el procesador, la GPU o el SSD se calientan demasiado durante un minuto, si el SSD informa de un problema o se acerca al final de su vida útil, si un periférico se queda con poca batería o si hubo un apagado inesperado. `hwpulse alerts` muestra las reglas y las alertas activas; `hwpulse alerts set cpu_temp --threshold 90` cambia un umbral y `hwpulse alerts set ssd_temp --off` desactiva una regla.
 
 ## Componentes
 

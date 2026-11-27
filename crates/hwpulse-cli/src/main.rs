@@ -44,6 +44,30 @@ enum Command {
     },
     /// Show how much each provider costs to read.
     Stats,
+    /// Show the alert rules and the alerts currently active.
+    Alerts {
+        #[command(subcommand)]
+        action: Option<AlertAction>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum AlertAction {
+    /// Enable, disable or change the threshold of a rule (e.g.
+    /// `hwpulse alerts set cpu_temp --threshold 90`).
+    Set {
+        /// Rule id, as shown by `hwpulse alerts`.
+        rule: String,
+        /// Turn the rule off.
+        #[arg(long, conflicts_with = "on")]
+        off: bool,
+        /// Turn the rule on.
+        #[arg(long)]
+        on: bool,
+        /// New threshold, in the unit shown by `hwpulse alerts`.
+        #[arg(short, long)]
+        threshold: Option<f64>,
+    },
 }
 
 /// Metrics shown by `watch` without patterns: what a panel would show.
@@ -118,8 +142,64 @@ async fn run(command: Command) -> anyhow::Result<()> {
                 )?;
             }
         }
+        Command::Alerts { action: None } => print_alerts(&mut out, &daemon).await?,
+        Command::Alerts {
+            action:
+                Some(AlertAction::Set {
+                    rule,
+                    off,
+                    on,
+                    threshold,
+                }),
+        } => {
+            let rules = daemon.list_alert_rules().await?;
+            let Some(current) = rules.iter().find(|r| r.0 == rule) else {
+                bail!("unknown rule {rule:?}; see `hwpulse alerts`");
+            };
+            let enabled = if off { false } else { on || current.2 };
+            daemon
+                .set_alert_rule(&rule, enabled, threshold.unwrap_or(current.5))
+                .await?;
+            print_alerts(&mut out, &daemon).await?;
+        }
     }
     out.flush()?;
+    Ok(())
+}
+
+async fn print_alerts(out: &mut impl Write, daemon: &DaemonProxy<'_>) -> anyhow::Result<()> {
+    writeln!(
+        out,
+        "{:<20} {:<4} {:>10} {:>10}  RULE",
+        "ID", "ON", "THRESHOLD", "DEFAULT"
+    )?;
+    for (id, label, enabled, passive, unit, threshold, default) in daemon.list_alert_rules().await?
+    {
+        let unit = Unit::from_wire(&unit).unwrap_or(Unit::None);
+        let (threshold, default) = if matches!(unit, Unit::None | Unit::Count) {
+            ("—".to_owned(), "—".to_owned())
+        } else {
+            (unit.format(threshold), unit.format(default))
+        };
+        let on = if enabled { "yes" } else { "no" };
+        let note = if passive {
+            " (only while another client reads it)"
+        } else {
+            ""
+        };
+        writeln!(
+            out,
+            "{id:<20} {on:<4} {threshold:>10} {default:>10}  {label}{note}"
+        )?;
+    }
+    let active = daemon.get_active_alerts().await?;
+    writeln!(out)?;
+    if active.is_empty() {
+        writeln!(out, "No active alerts.")?;
+    }
+    for (rule, metric, text) in active {
+        writeln!(out, "ACTIVE {rule}: {text}   \x1b[2m{metric}\x1b[0m")?;
+    }
     Ok(())
 }
 
