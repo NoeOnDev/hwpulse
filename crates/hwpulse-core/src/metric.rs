@@ -33,6 +33,10 @@ pub enum Unit {
     Bytes,
     /// Bytes per second.
     BytesPerSecond,
+    /// Link speed, in megabits per second.
+    MegabitsPerSecond,
+    /// Radio signal level, in dBm.
+    Dbm,
     /// Revolutions per minute.
     Rpm,
     /// Seconds.
@@ -44,7 +48,7 @@ pub enum Unit {
 }
 
 impl Unit {
-    const ALL: [Unit; 14] = [
+    const ALL: [Unit; 16] = [
         Unit::Celsius,
         Unit::Percent,
         Unit::Megahertz,
@@ -55,6 +59,8 @@ impl Unit {
         Unit::Amperes,
         Unit::Bytes,
         Unit::BytesPerSecond,
+        Unit::MegabitsPerSecond,
+        Unit::Dbm,
         Unit::Rpm,
         Unit::Seconds,
         Unit::Count,
@@ -74,6 +80,8 @@ impl Unit {
             Unit::Amperes => "amperes",
             Unit::Bytes => "bytes",
             Unit::BytesPerSecond => "bytes_per_second",
+            Unit::MegabitsPerSecond => "megabits_per_second",
+            Unit::Dbm => "dbm",
             Unit::Rpm => "rpm",
             Unit::Seconds => "seconds",
             Unit::Count => "count",
@@ -109,6 +117,9 @@ impl Unit {
             Unit::Amperes => format!("{value:.2} A"),
             Unit::Bytes => format_bytes(value, ""),
             Unit::BytesPerSecond => format_bytes(value, "/s"),
+            Unit::MegabitsPerSecond if value >= 1000.0 => format!("{:.1} Gb/s", value / 1000.0),
+            Unit::MegabitsPerSecond => format!("{value:.0} Mb/s"),
+            Unit::Dbm => format!("{value:.0} dBm"),
             Unit::Rpm => format!("{value:.0} RPM"),
             Unit::Seconds => format_duration(value),
             Unit::Count | Unit::None => {
@@ -167,14 +178,24 @@ pub enum Category {
     Sensors,
     /// System battery and power adapters.
     Power,
-    /// Wireless peripherals (mice, keyboards, headsets).
+    /// Wireless peripherals (mice, keyboards, headsets) and Bluetooth.
     Peripherals,
+    /// Network interfaces.
+    Network,
+    /// Audio devices and streams.
+    Audio,
+    /// Monitors and the built-in panel.
+    Displays,
+    /// USB and PCI devices.
+    Devices,
+    /// Machine, operating system and firmware.
+    System,
     /// HwPulse itself.
     HwPulse,
 }
 
 impl Category {
-    const ALL: [Category; 8] = [
+    const ALL: [Category; 13] = [
         Category::Cpu,
         Category::Memory,
         Category::Gpu,
@@ -182,6 +203,11 @@ impl Category {
         Category::Sensors,
         Category::Power,
         Category::Peripherals,
+        Category::Network,
+        Category::Audio,
+        Category::Displays,
+        Category::Devices,
+        Category::System,
         Category::HwPulse,
     ];
 
@@ -195,6 +221,11 @@ impl Category {
             Category::Sensors => "sensors",
             Category::Power => "power",
             Category::Peripherals => "peripherals",
+            Category::Network => "network",
+            Category::Audio => "audio",
+            Category::Displays => "displays",
+            Category::Devices => "devices",
+            Category::System => "system",
             Category::HwPulse => "hwpulse",
         }
     }
@@ -320,6 +351,9 @@ mod tests {
         assert_eq!(Unit::Seconds.format(5400.0), "1 h 30 min");
         assert_eq!(Unit::Count.format(26.0), "26");
         assert_eq!(Unit::Watts.format(19.58), "19.6 W");
+        assert_eq!(Unit::MegabitsPerSecond.format(1000.0), "1.0 Gb/s");
+        assert_eq!(Unit::MegabitsPerSecond.format(480.0), "480 Mb/s");
+        assert_eq!(Unit::Dbm.format(-61.0), "-61 dBm");
         assert_eq!(Unit::Percent.format(0.083), "0.08 %");
         assert_eq!(Unit::Percent.format(0.0), "0.0 %");
     }

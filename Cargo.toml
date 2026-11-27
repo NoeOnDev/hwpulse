@@ -32,8 +32,10 @@ futures-util = { version = "0.3", default-features = false, features = ["std"] }
 
 # Hardware access
 nvml-wrapper = "0.13"
-rustix = { version = "1.1", default-features = false, features = ["std", "param", "time"] }
+rustix = { version = "1.1", default-features = false, features = ["std", "param", "time", "event"] }
 libc = "0.2"
+udev = "0.9"
+pipewire = "0.10"
 
 # Errors and logging
 thiserror = "2.0"

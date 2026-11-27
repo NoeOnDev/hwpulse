@@ -2,7 +2,7 @@
 
 Monitor de hardware para Linux/GNOME: lo esencial en la barra superior y todo el detalle en una app de escritorio, en tiempo real y sin perjudicar al propio hardware.
 
-> **Estado:** Fase 4 completada. El daemon lee CPU, RAM, disco, NVMe, sensores, iGPU, NVIDIA, batería y periféricos; la extensión los muestra en la barra superior y la app de escritorio, con gráficas e historial. Un servicio de sistema opcional añade los vatios del CPU, el uso de la iGPU por motor y los módulos de RAM, sin pedir contraseña.
+> **Estado:** Fase 5 completada. El daemon lee CPU, RAM, disco y salud del SSD, sensores, iGPU, NVIDIA, batería, periféricos y Bluetooth, red, audio, pantallas, dispositivos USB y PCI, sistema y firmware; la extensión muestra lo esencial en la barra superior y la app de escritorio, todo con gráficas e historial. Un servicio de sistema opcional añade los vatios del CPU, el uso de la iGPU por motor y los módulos de RAM, sin pedir contraseña.
 
 ## Instalar
 

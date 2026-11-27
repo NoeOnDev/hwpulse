@@ -76,6 +76,10 @@ export function formatValue(metric, value, compact = false) {
         return formatBytes(value, '', 1);
     case 'bytes_per_second':
         return formatBytes(value, '/s', 1);
+    case 'megabits_per_second':
+        return value >= 1000 ? `${(value / 1000).toFixed(1)} Gb/s` : `${Math.round(value)} Mb/s`;
+    case 'dbm':
+        return `${Math.round(value)} dBm`;
     case 'rpm':
         return `${Math.round(value)} RPM`;
     case 'seconds':

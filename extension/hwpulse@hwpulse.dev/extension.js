@@ -37,7 +37,10 @@ const SUMMARY = [
             'gpu.*.temp', 'gpu.*.power', 'gpu.*.vram_used',
         ],
     },
-    {title: 'Almacenamiento', patterns: ['disk.*.temp', 'disk.*.read', 'disk.*.write']},
+    {
+        title: 'Almacenamiento',
+        patterns: ['disk.*.smart.health', 'disk.*.smart.percent_used', 'disk.*.temp', 'disk.*.read', 'disk.*.write'],
+    },
     {title: 'Sensores', patterns: ['hwmon.*']},
     {
         title: 'Energía',
@@ -46,6 +49,7 @@ const SUMMARY = [
             'battery.*.health', 'power.*.online',
         ],
     },
+    {title: 'Audio', patterns: ['audio.playing', 'audio.recording']},
     {title: 'Periféricos', patterns: ['peripheral.*']},
 ];
 

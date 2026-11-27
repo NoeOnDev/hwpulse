@@ -11,16 +11,25 @@
 //! files are opened once and re-read in place, nothing is read unless it is
 //! wanted, and devices that are asleep are not woken up.
 
+mod audio;
+mod bluetooth;
 mod cpu;
+mod devices;
 mod disk;
+mod display;
+mod firmware;
 mod hwmon;
 mod igpu;
 mod memory;
+mod network;
 mod nvidia;
 mod nvme;
 mod privileged;
 mod process;
+mod smart;
+mod snapshot;
 mod sysfs;
+mod system;
 mod upower;
 
 use std::path::PathBuf;
@@ -29,15 +38,20 @@ use std::sync::Arc;
 use hwpulse_core::{Category, MetricDescriptor, MetricId, Tier, Unit, Value};
 
 pub use cpu::CpuProvider;
+pub use devices::{DevicesProvider, Hotplug, watch_hotplug};
 pub use disk::DiskProvider;
+pub use display::DisplayProvider;
 pub use hwmon::HwmonProvider;
 pub use igpu::IntelGpuProvider;
 pub use memory::MemoryProvider;
+pub use network::{NetworkLinkProvider, NetworkTrafficProvider};
 pub use nvidia::NvidiaProvider;
 pub use nvme::NvmeTempProvider;
 pub use privileged::PrivilegedProvider;
 pub use process::SelfProvider;
+pub use smart::SmartProvider;
 pub use sysfs::SysRoot;
+pub use system::SystemProvider;
 pub use upower::UpowerProvider;
 
 /// A source of metrics.
@@ -176,6 +190,23 @@ pub fn discover(options: &DiscoveryOptions) -> Vec<Box<dyn Provider>> {
     add(boxed(NvmeTempProvider::discover(root)), "nvme");
     add(boxed(HwmonProvider::discover(root)), "hwmon");
     add(boxed(IntelGpuProvider::discover(root)), "igpu");
+    add(boxed(NetworkTrafficProvider::discover(root)), "net");
+    add(boxed(NetworkLinkProvider::discover(root)), "net-link");
+    add(boxed(SystemProvider::discover(root)), "system");
+    // Re-scan displays and devices when udev reports a plug (real system only).
+    let hotplug = if root.is_host() {
+        watch_hotplug(Arc::clone(&options.changes))
+    } else {
+        None
+    };
+    let drm = hotplug
+        .as_ref()
+        .map_or_else(Default::default, |h| Arc::clone(&h.drm));
+    add(boxed(DisplayProvider::discover(root, drm)), "display");
+    add(
+        boxed(DevicesProvider::discover(root, hotplug.map(|h| h.usb))),
+        "devices",
+    );
     if options.nvidia {
         add(boxed(NvidiaProvider::discover(root)), "nvidia");
     }
@@ -185,6 +216,28 @@ pub fn discover(options: &DiscoveryOptions) -> Vec<Box<dyn Provider>> {
                 &options.changes,
             ))))),
             "upower",
+        );
+    }
+    if options.upower {
+        // UDisks2 and BlueZ live on the system bus like UPower.
+        add(
+            Ok(Some(Box::new(SmartProvider::spawn(Arc::clone(
+                &options.changes,
+            ))))),
+            "smart",
+        );
+        let changes = &options.changes;
+        add(
+            Ok(Some(Box::new(bluetooth::spawn(Arc::clone(changes))))),
+            "bluetooth",
+        );
+        add(
+            Ok(Some(Box::new(firmware::spawn(Arc::clone(changes))))),
+            "firmware",
+        );
+        add(
+            Ok(Some(Box::new(audio::spawn(Arc::clone(changes))))),
+            "audio",
         );
     }
     if options.privileged {

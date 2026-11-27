@@ -88,6 +88,19 @@ capture /sys/block/nvme*/stat /sys/block/nvme*/queue/rotational
 capture /sys/class/powercap/intel-rapl:*/{name,max_energy_range_uj,energy_uj}
 capture /sys/class/powercap/intel-rapl:*/constraint_*_{name,power_limit_uw}
 
+# Network interfaces (state and speed only; MAC addresses are redacted)
+capture /proc/net/wireless /sys/class/net/*/{operstate,speed,address}
+
+# Operating system and boot
+capture /etc/os-release /etc/prime-discrete /proc/sys/kernel/osrelease
+capture /sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c
+capture /sys/class/backlight/*/{brightness,max_brightness}
+
+# USB and PCI devices (serial numbers are redacted; EDID is not captured
+# because it contains the monitor's serial number)
+capture /sys/bus/usb/devices/*/{idVendor,idProduct,manufacturer,product,speed,version,bDeviceClass,serial}
+capture /sys/bus/pci/devices/*/{vendor,device,class}
+
 # Public DMI identification (serials and UUID are redacted)
 capture /sys/class/dmi/id/{sys_vendor,product_name,product_version,board_vendor,board_name,bios_vendor,bios_version,bios_date,chassis_type,product_serial,product_uuid}
 

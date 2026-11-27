@@ -48,6 +48,8 @@ Cada fuente de datos implementa el trait `Provider` de `hwpulse-providers`:
 | `refresh()` | Recoge dispositivos conectados en caliente; devuelve `true` si cambió la lista de métricas |
 | `release()` | Libera recursos caros cuando nadie lo mira (NVML) |
 
+Las fuentes basadas en eventos (BlueZ, fwupd, PipeWire) usan `snapshot.rs`: una tarea (o un hilo, para PipeWire, que tiene su propio bucle) publica la lista completa de métricas con sus valores cada vez que algo cambia, y el proveedor solo sirve la última. El daemon reconstruye su índice solo cuando cambia la lista, no cuando cambian los valores.
+
 Todas las rutas se resuelven contra un `SysRoot`: `/` en producción, `fixtures/<equipo>/` en las pruebas o con `hwpulsed --sysroot`.
 
 Para añadir hardware nuevo (por ejemplo AMD) se crea un proveedor nuevo; el resto del sistema no cambia.

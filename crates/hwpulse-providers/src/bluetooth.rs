@@ -1,0 +1,384 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Bluetooth adapters and paired devices from BlueZ, including the audio
+//! profile and codec of connected headphones. Event-driven: BlueZ's own
+//! signals trigger a refresh; devices are never queried directly.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Duration;
+
+use futures_util::{FutureExt, StreamExt};
+use hwpulse_core::{Category, Tier, Unit, sanitize_segment};
+use tokio::sync::Notify;
+use zbus::fdo::ObjectManagerProxy;
+use zbus::{MatchRule, MessageStream, OwnedVariant};
+
+use crate::snapshot::{Entry, Publisher, SnapshotProvider};
+
+const RETRY: Duration = Duration::from_secs(60);
+/// Signals come in bursts (RSSI, connection steps): wait for them to settle.
+const SETTLE: Duration = Duration::from_millis(250);
+
+type Properties = HashMap<String, OwnedVariant>;
+
+/// Starts watching BlueZ.
+pub(crate) fn spawn(changes: Arc<Notify>) -> SnapshotProvider {
+    SnapshotProvider::spawn("bluetooth", Tier::Event, changes, |publisher| async move {
+        loop {
+            if let Err(error) = follow(&publisher).await {
+                tracing::info!(%error, "BlueZ unavailable; Bluetooth metrics disabled for now");
+                publisher.unavailable();
+            }
+            tokio::time::sleep(RETRY).await;
+        }
+    })
+}
+
+async fn follow(publisher: &Publisher) -> zbus::Result<()> {
+    let connection = zbus::Connection::system().await?;
+    let manager = ObjectManagerProxy::builder(&connection)
+        .destination("org.bluez")
+        .path("/")
+        .build()
+        .await?;
+    let rule = MatchRule::builder()
+        .msg_type(zbus::message::Type::Signal)
+        .sender("org.bluez")
+        .interface("org.freedesktop.DBus.Properties")
+        .member("PropertiesChanged")
+        .build()?;
+    let mut properties = MessageStream::for_match_rule(rule, &connection, None).await?;
+    let mut added = manager.receive_interfaces_added().await?;
+    let mut removed = manager.receive_interfaces_removed().await?;
+    loop {
+        let objects = manager.get_managed_objects().await?;
+        let objects: Vec<(String, HashMap<String, Properties>)> = objects
+            .into_iter()
+            .map(|(path, interfaces)| {
+                let interfaces = interfaces
+                    .into_iter()
+                    .map(|(name, props)| (name.to_string(), props))
+                    .collect();
+                (path.to_string(), interfaces)
+            })
+            .collect();
+        publisher.publish(entries(&objects));
+
+        tokio::select! {
+            Some(_) = properties.next() => {}
+            Some(_) = added.next() => {}
+            Some(_) = removed.next() => {}
+            else => return Err(zbus::Error::Failure("BlueZ signal streams ended".into())),
+        }
+        tokio::time::sleep(SETTLE).await;
+        while properties.next().now_or_never().flatten().is_some() {}
+        while added.next().now_or_never().flatten().is_some() {}
+        while removed.next().now_or_never().flatten().is_some() {}
+    }
+}
+
+fn text<'a>(props: &'a Properties, key: &str) -> &'a str {
+    props
+        .get(key)
+        .and_then(|v| <&str>::try_from(v).ok())
+        .unwrap_or_default()
+}
+
+fn flag(props: &Properties, key: &str) -> bool {
+    props
+        .get(key)
+        .and_then(|v| bool::try_from(v).ok())
+        .unwrap_or(false)
+}
+
+fn path_of<'a>(props: &'a Properties, key: &str) -> Option<&'a str> {
+    props
+        .get(key)
+        .and_then(|v| <&zbus::ObjectPath<'_>>::try_from(v).ok())
+        .map(zbus::ObjectPath::as_str)
+}
+
+/// Spanish noun for BlueZ's device `Icon`.
+fn kind(icon: &str) -> Option<&'static str> {
+    Some(match icon {
+        "input-mouse" => "ratón",
+        "input-keyboard" => "teclado",
+        "input-gaming" => "mando",
+        "input-tablet" => "tableta",
+        "audio-headset" | "audio-headphones" => "auriculares",
+        "audio-card" => "altavoz",
+        "phone" => "teléfono",
+        "computer" => "ordenador",
+        _ => return None,
+    })
+}
+
+/// A2DP codec ids (Bluetooth assigned numbers).
+fn codec_name(codec: u8) -> String {
+    match codec {
+        0x00 => "SBC".to_owned(),
+        0x01 => "MP3".to_owned(),
+        0x02 => "AAC".to_owned(),
+        0x04 => "ATRAC".to_owned(),
+        0x06 => "LC3 (LE Audio)".to_owned(),
+        0xFF => "Propietario (aptX, LDAC…)".to_owned(),
+        other => format!("Códec {other:#04x}"),
+    }
+}
+
+fn profile_name(uuid: &str) -> &'static str {
+    match uuid
+        .get(4..8)
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "110a" | "110b" => "A2DP (audio de alta calidad)",
+        "111e" | "111f" | "1108" | "1112" => "HFP/HSP (llamadas, calidad baja)",
+        _ => "LE Audio",
+    }
+}
+
+/// Every adapter and paired device, sorted by object path.
+fn entries(objects: &[(String, HashMap<String, Properties>)]) -> Vec<Entry> {
+    let p = Category::Peripherals;
+    let mut sorted: Vec<&(String, HashMap<String, Properties>)> = objects.iter().collect();
+    sorted.sort_by(|a, b| a.0.cmp(&b.0));
+
+    // Device path → (codec, profile) of its active audio transport.
+    let transports: HashMap<&str, (u8, &str)> = sorted
+        .iter()
+        .filter_map(|(_, interfaces)| {
+            let t = interfaces.get("org.bluez.MediaTransport1")?;
+            let codec = t.get("Codec").and_then(|v| u8::try_from(v).ok())?;
+            Some((path_of(t, "Device")?, (codec, text(t, "UUID"))))
+        })
+        .collect();
+
+    let mut list = Vec::new();
+    for (path, interfaces) in &sorted {
+        let Some(adapter) = interfaces.get("org.bluez.Adapter1") else {
+            continue;
+        };
+        let id = path.rsplit('/').next().unwrap_or("hci0");
+        let name = text(adapter, "Alias");
+        let connected = sorted
+            .iter()
+            .filter_map(|(_, i)| i.get("org.bluez.Device1"))
+            .filter(|d| path_of(d, "Adapter") == Some(path.as_str()) && flag(d, "Connected"))
+            .count();
+        let on = if flag(adapter, "Powered") {
+            "Encendido"
+        } else {
+            "Apagado"
+        };
+        list.push(Entry::text(
+            &["bluetooth", id, "powered"],
+            format!("Bluetooth ({name})"),
+            p,
+            on,
+        ));
+        let visible = if flag(adapter, "Discoverable") {
+            "Visible"
+        } else {
+            "Oculto"
+        };
+        list.push(Entry::text(
+            &["bluetooth", id, "discoverable"],
+            "Visibilidad del adaptador",
+            p,
+            visible,
+        ));
+        list.push(Entry::number(
+            &["bluetooth", id, "connected"],
+            "Dispositivos conectados",
+            Unit::Count,
+            p,
+            connected as f64,
+        ));
+    }
+
+    list.extend(device_entries(&sorted, &transports));
+    list
+}
+
+/// One entry per paired device; audio devices also get codec and profile.
+fn device_entries(
+    sorted: &[&(String, HashMap<String, Properties>)],
+    transports: &HashMap<&str, (u8, &str)>,
+) -> Vec<Entry> {
+    let p = Category::Peripherals;
+    let mut list = Vec::new();
+    let mut used: Vec<String> = Vec::new();
+    for (path, interfaces) in sorted {
+        let Some(device) = interfaces.get("org.bluez.Device1") else {
+            continue;
+        };
+        if !flag(device, "Paired") {
+            continue; // nearby devices seen while scanning are not ours
+        }
+        let alias = text(device, "Alias");
+        let icon = text(device, "Icon");
+        let mut id = sanitize_segment(alias);
+        let count = used.iter().filter(|u| **u == id).count();
+        used.push(id.clone());
+        if count > 0 {
+            id = format!("{id}_{}", count + 1);
+        }
+        let title = match kind(icon) {
+            Some(kind) => format!("{alias} ({kind})"),
+            None => alias.to_owned(),
+        };
+        let state = if flag(device, "Connected") {
+            "Conectado"
+        } else {
+            "Emparejado, sin conectar"
+        };
+        list.push(Entry::text(
+            &["bluetooth", "device", &id, "state"],
+            title.clone(),
+            p,
+            state,
+        ));
+        if icon.starts_with("audio") {
+            let transport = transports.get(path.as_str());
+            let mut codec = Entry::text(
+                &["bluetooth", "device", &id, "codec"],
+                format!("{title}: códec"),
+                p,
+                "",
+            );
+            let mut profile = Entry::text(
+                &["bluetooth", "device", &id, "profile"],
+                format!("{title}: perfil"),
+                p,
+                "",
+            );
+            codec.value = transport.map(|(c, _)| hwpulse_core::Value::Text(codec_name(*c).into()));
+            profile.value =
+                transport.map(|(_, uuid)| hwpulse_core::Value::Text(profile_name(uuid).into()));
+            list.push(codec);
+            list.push(profile);
+        }
+    }
+    list
+}
+
+#[cfg(test)]
+mod tests {
+    use zbus::{OwnedObjectPath, OwnedVariant, Str};
+
+    use super::*;
+
+    fn props(pairs: &[(&str, OwnedVariant)]) -> Properties {
+        pairs
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), v.clone()))
+            .collect()
+    }
+
+    fn s(text: &str) -> OwnedVariant {
+        OwnedVariant::from(Str::from(text.to_owned()))
+    }
+
+    fn path(p: &str) -> OwnedVariant {
+        OwnedVariant::try_from(zbus::Variant::from(zbus::ObjectPath::try_from(p).unwrap())).unwrap()
+    }
+
+    fn objects() -> Vec<(String, HashMap<String, Properties>)> {
+        let adapter = props(&[
+            ("Alias", s("laptop")),
+            ("Powered", true.into()),
+            ("Discoverable", false.into()),
+        ]);
+        let headphones = props(&[
+            ("Alias", s("Crusher ANC 2")),
+            ("Icon", s("audio-headset")),
+            ("Paired", true.into()),
+            ("Connected", true.into()),
+            ("Adapter", path("/org/bluez/hci0")),
+        ]);
+        let mouse = props(&[
+            ("Alias", s("MX Master 4")),
+            ("Icon", s("input-mouse")),
+            ("Paired", true.into()),
+            ("Connected", false.into()),
+            ("Adapter", path("/org/bluez/hci0")),
+        ]);
+        let stranger = props(&[("Alias", s("Vecino TV")), ("Paired", false.into())]);
+        let transport = props(&[
+            ("Device", path("/org/bluez/hci0/dev_8C_0D")),
+            ("Codec", 0_u8.into()),
+            ("UUID", s("0000110b-0000-1000-8000-00805f9b34fb")),
+        ]);
+        let _ = OwnedObjectPath::try_from("/").unwrap();
+        vec![
+            (
+                "/org/bluez/hci0".into(),
+                HashMap::from([("org.bluez.Adapter1".into(), adapter)]),
+            ),
+            (
+                "/org/bluez/hci0/dev_8C_0D".into(),
+                HashMap::from([("org.bluez.Device1".into(), headphones)]),
+            ),
+            (
+                "/org/bluez/hci0/dev_D5_D6".into(),
+                HashMap::from([("org.bluez.Device1".into(), mouse)]),
+            ),
+            (
+                "/org/bluez/hci0/dev_AA_BB".into(),
+                HashMap::from([("org.bluez.Device1".into(), stranger)]),
+            ),
+            (
+                "/org/bluez/hci0/dev_8C_0D/sep1/fd0".into(),
+                HashMap::from([("org.bluez.MediaTransport1".into(), transport)]),
+            ),
+        ]
+    }
+
+    fn value(list: &[Entry], id: &str) -> Option<String> {
+        list.iter()
+            .find(|e| e.segments.join(".") == id)
+            .and_then(|e| e.value.as_ref())
+            .map(ToString::to_string)
+    }
+
+    #[test]
+    fn adapters_devices_and_codecs() {
+        let list = entries(&objects());
+        assert_eq!(
+            value(&list, "bluetooth.hci0.powered").as_deref(),
+            Some("Encendido")
+        );
+        assert_eq!(
+            value(&list, "bluetooth.hci0.connected").as_deref(),
+            Some("1")
+        );
+        assert_eq!(
+            value(&list, "bluetooth.device.crusher_anc_2.state").as_deref(),
+            Some("Conectado")
+        );
+        assert_eq!(
+            value(&list, "bluetooth.device.crusher_anc_2.codec").as_deref(),
+            Some("SBC")
+        );
+        assert_eq!(
+            value(&list, "bluetooth.device.crusher_anc_2.profile").as_deref(),
+            Some("A2DP (audio de alta calidad)")
+        );
+        assert_eq!(
+            value(&list, "bluetooth.device.mx_master_4.state").as_deref(),
+            Some("Emparejado, sin conectar")
+        );
+        assert!(
+            !list.iter().any(|e| e.label.contains("Vecino")),
+            "unpaired devices are skipped"
+        );
+        let mouse = list
+            .iter()
+            .find(|e| e.segments.join(".") == "bluetooth.device.mx_master_4.state")
+            .unwrap();
+        assert_eq!(mouse.label, "MX Master 4 (ratón)");
+    }
+}

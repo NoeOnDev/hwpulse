@@ -17,6 +17,8 @@ zbus.workspace = true
 tokio = { workspace = true, features = ["rt", "sync", "time", "macros"] }
 futures-util.workspace = true
 rustix.workspace = true
+udev.workspace = true
+pipewire.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

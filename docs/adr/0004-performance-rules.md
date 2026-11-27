@@ -53,4 +53,8 @@ Con la página Resumen abierta (14 gráficas a 0,5 s), 30 s:
 
 El RSS de la app cuenta librerías compartidas con el resto del escritorio (GTK, libadwaita, el driver de NVIDIA). Con `GSK_RENDERER=cairo` la memoria propia baja a 39 MiB con la misma CPU, y con el renderizador `gl` antiguo sube a 116 MiB. Se mantiene el renderizador por defecto de GTK.
 
+### Fuentes de la Fase 5
+
+BlueZ, UDisks2, fwupd y PipeWire funcionan por eventos (no se consultan periódicamente) y udev se escucha desde un hilo bloqueado sin consumo. Con la barra suscrita: **0,02–0,04 % de CPU** y 4,6–7,5 despertares/s, igual que antes. Memoria: 29,9 MiB con NVML cargado; sin NVML, unos **11 MB** (PipeWire añade ~1,1 MB de librerías y hay dos hilos más), 1 MB por encima del presupuesto de 10 MB. Queda como decisión: subir el presupuesto o arrancar los vigilantes de audio y Bluetooth solo cuando se pidan sus métricas.
+
 Coste por lectura observado (`hwpulse stats`): CPU 130 µs, memoria 16 µs, disco 27 µs, iGPU 11 µs, NVIDIA 329 µs, sensores `hwmon` 1,9 ms (ACPI y WMI) y temperaturas NVMe 8 ms (el SSD sale de reposo), estas dos últimas en niveles lentos y la NVMe solo con actividad de disco.

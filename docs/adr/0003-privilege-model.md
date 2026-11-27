@@ -8,7 +8,7 @@ Algunos datos exigen root: el SMART del NVMe, los vatios RAPL, los contadores PM
 
 ## Decisión
 
-1. **Primero, servicios del sistema que ya tienen el privilegio.** El SMART completo del NVMe se obtiene de **UDisks2** (`org.freedesktop.UDisks2.NVMe.Controller`) sin root; la autoprueba pasa por su política de polkit. Lo mismo con UPower, BlueZ, NetworkManager y fwupd.
+1. **Primero, servicios del sistema que ya tienen el privilegio.** El SMART completo del NVMe se obtiene de **UDisks2** (`org.freedesktop.UDisks2.NVMe.Controller`) sin root. Lanzar la autoprueba, en cambio, **sí pide la contraseña de administrador**: la política de polkit de UDisks2 la marca como `auth_admin_keep`, igual que en la app Discos de GNOME. Lo mismo con UPower, BlueZ y fwupd.
 2. **Para el resto, un servicio propio y mínimo (`hwpulse-privd`):**
    - Usuario de sistema dedicado `hwpulse`, nunca root.
    - Solo las capacidades necesarias: `CAP_DAC_READ_SEARCH` (RAPL, DMI) y `CAP_PERFMON` (PMU i915). `CAP_SYS_PTRACE` solo si se activa la opción de procesos de root.

@@ -19,14 +19,19 @@ pub(crate) enum PageKind {
     Category(Category),
 }
 
-const CATEGORIES: [(Category, &str); 8] = [
+const CATEGORIES: [(Category, &str); 13] = [
     (Category::Cpu, "Procesador"),
     (Category::Memory, "Memoria"),
     (Category::Gpu, "Gráficos"),
     (Category::Storage, "Almacenamiento"),
     (Category::Sensors, "Sensores"),
     (Category::Power, "Energía"),
+    (Category::Network, "Red"),
+    (Category::Audio, "Audio"),
+    (Category::Displays, "Pantallas"),
     (Category::Peripherals, "Periféricos"),
+    (Category::Devices, "Dispositivos"),
+    (Category::System, "Sistema"),
     (Category::HwPulse, "HwPulse"),
 ];
 
@@ -127,6 +132,15 @@ fn layout(metric: &Metric, overview: bool) -> Layout {
             name: format!("{noun} {number}"),
         };
     }
+    // Inventories and slowly-changing health data read better as a list.
+    let listed = metric.id.contains(".smart.")
+        || matches!(
+            metric.category,
+            Some(Category::Audio | Category::Displays | Category::Devices | Category::System)
+        );
+    if listed {
+        return Layout::Detail;
+    }
     let chartable = matches!(
         metric.unit,
         Unit::Percent
@@ -201,7 +215,8 @@ impl Page {
         };
 
         let mut tile_groups: Vec<(String, gtk::FlowBox)> = Vec::new();
-        let details = adw::PreferencesGroup::builder().title("Detalles").build();
+        // Detail rows grouped by the first id segment (system.*, firmware.*…).
+        let mut detail_groups: Vec<(String, adw::PreferencesGroup)> = Vec::new();
         for metric in kind.select(metrics) {
             page.ids.push(metric.id.clone());
             match layout(metric, overview) {
@@ -224,22 +239,9 @@ impl Page {
                     page.tiles.insert(metric.id.clone(), tile);
                 }
                 Layout::Detail => {
-                    let value = gtk::Label::builder()
-                        .label("—")
-                        .css_classes(["numeric"])
-                        .build();
-                    let row = adw::ActionRow::builder()
-                        .title(metric.label.as_str())
-                        .build();
-                    row.add_suffix(&value);
-                    details.add(&row);
-                    page.details.insert(
-                        metric.id.clone(),
-                        Detail {
-                            metric: metric.clone(),
-                            value,
-                        },
-                    );
+                    let (row, detail) = build_detail(metric);
+                    detail_group(&mut detail_groups, &metric.id).add(&row);
+                    page.details.insert(metric.id.clone(), detail);
                 }
             }
         }
@@ -254,8 +256,8 @@ impl Page {
             );
             content.append(&flow);
         }
-        if !page.details.is_empty() {
-            content.append(&details);
+        for (_, group) in &detail_groups {
+            content.append(group);
         }
         if page.ids.is_empty() {
             content.append(
@@ -306,6 +308,53 @@ impl Page {
                 set_text(&detail.value, &value_text(&detail.metric, Some(value)));
             }
         }
+    }
+}
+
+fn build_detail(metric: &Metric) -> (adw::ActionRow, Detail) {
+    let value = gtk::Label::builder()
+        .label("—")
+        .css_classes(["numeric"])
+        .build();
+    let row = adw::ActionRow::builder()
+        .title(metric.label.as_str())
+        .build();
+    row.add_suffix(&value);
+    (
+        row,
+        Detail {
+            metric: metric.clone(),
+            value,
+        },
+    )
+}
+
+/// The details group for a metric (by first id segment), created on first use.
+fn detail_group(
+    groups: &mut Vec<(String, adw::PreferencesGroup)>,
+    id: &str,
+) -> adw::PreferencesGroup {
+    let key = id.split('.').next().unwrap_or_default();
+    if let Some((_, group)) = groups.iter().find(|(k, _)| k == key) {
+        return group.clone();
+    }
+    let group = adw::PreferencesGroup::builder()
+        .title(detail_title(key))
+        .build();
+    groups.push((key.to_owned(), group.clone()));
+    group
+}
+
+/// Title of a group of detail rows, from the first id segment.
+fn detail_title(group: &str) -> &'static str {
+    match group {
+        "system" => "Equipo",
+        "firmware" => "Firmware",
+        "devices" => "Dispositivos",
+        "audio" => "Audio",
+        "display" => "Pantallas",
+        "bluetooth" => "Bluetooth",
+        _ => "Detalles",
     }
 }
 
@@ -445,6 +494,16 @@ mod tests {
         assert!(matches!(layout(&state, false), Layout::Detail));
         let limit = metric("gpu.nvidia0.power_limit", Unit::Watts, Category::Gpu);
         assert!(matches!(layout(&limit, false), Layout::Detail));
+        let wear = metric(
+            "disk.nvme0n1.smart.percent_used",
+            Unit::Percent,
+            Category::Storage,
+        );
+        assert!(matches!(layout(&wear, false), Layout::Detail));
+        let volume = metric("audio.output.speaker", Unit::Percent, Category::Audio);
+        assert!(matches!(layout(&volume, false), Layout::Detail));
+        let download = metric("net.eno1.rx", Unit::BytesPerSecond, Category::Network);
+        assert!(matches!(layout(&download, false), Layout::Card));
     }
 
     #[test]

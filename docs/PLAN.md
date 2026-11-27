@@ -242,6 +242,10 @@ Cada fase termina con una demostración en este equipo y una medición del consu
 
 **Hecho cuando:** la app cubre todo lo revisado en la sesión de diagnóstico inicial, sin lanzar ningún proceso externo.
 
+**Estado (2026-11-27):** completada, salvo el botón de autoprueba SMART. Fuentes nuevas, todas sin root y sin procesos externos: SMART del NVMe (UDisks2, mismos datos que `smartctl`), Bluetooth con perfil y códec (BlueZ), red (`/proc/net/dev`, sysfs y `/proc/net/wireless`), audio con volúmenes, salidas y entradas predeterminadas y apps reproduciendo o usando el micrófono (PipeWire, mismos datos que `wpctl`), pantallas (DRM y EDID), dispositivos USB y PCI con nombres de `usb.ids`/`pci.ids` y actualización al conectar (udev), sistema (DMI, SO, kernel, Secure Boot, PRIME, tiempo encendido) y versiones de firmware (fwupd). La app añade las páginas Red, Audio, Pantallas, Dispositivos y Sistema.
+
+Pendiente: la autoprueba SMART necesita la contraseña de administrador (polkit de UDisks2 la define como `auth_admin_keep`), así que se deja como acción opcional de la app con el diálogo de contraseña de GNOME.
+
 ### Fase 6 — Logitech HID++
 - Lectura al conectar y bajo demanda: batería, firmware, DPI, SmartShift, rueda, háptica, botón de presión, retroiluminación, Easy-Switch y equipos emparejados.
 - Protocolo basado en lo que implementa solaar, como referencia.
