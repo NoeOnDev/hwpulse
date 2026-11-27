@@ -105,8 +105,9 @@ async fn run(args: Args) -> anyhow::Result<()> {
         privileged: !fixture,
         changes: Arc::clone(&changes),
     };
-    let providers = hwpulse_providers::discover(&options);
-    let state = Arc::new(Mutex::new(State::new(providers)));
+    let discovered = hwpulse_providers::discover(&options);
+    let logitech = discovered.logitech;
+    let state = Arc::new(Mutex::new(State::new(discovered.providers)));
     let wake = Arc::new(Notify::new());
     wait_for_discovery(&state, &changes).await;
 
@@ -122,6 +123,7 @@ async fn run(args: Args) -> anyhow::Result<()> {
         rules_changed: Arc::clone(&rules_changed),
         power: Arc::clone(&power),
         power_changed: Arc::clone(&power_changed),
+        logitech,
     };
     let connection = zbus::connection::Builder::session()
         .serve_at(DAEMON_OBJECT_PATH, service)

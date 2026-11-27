@@ -8,17 +8,25 @@
 //! Talking to a wireless device costs it battery, so each device is read
 //! once when it connects (udev `hidraw` event), never periodically. A device
 //! asleep at that moment simply does not answer; it is retried a few times
-//! with growing delays. Nothing is ever written to the device.
+//! with growing delays. Settings are written only when the user changes one
+//! through [`LogitechControl`] (ADR 0011).
+//!
+//! One thread owns every hidraw node: it waits on the udev monitor and on an
+//! `eventfd` that wakes it for commands, so reads and writes never overlap.
 
 use std::collections::BTreeMap;
+use std::os::fd::OwnedFd;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::mpsc::{Receiver, Sender};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use hwpulse_core::{Category, Tier, sanitize_segment};
-use tokio::sync::Notify;
+use rustix::event::{EventfdFlags, PollFd, PollFlags, Timespec};
+use tokio::sync::{Notify, oneshot};
 
 use crate::hidpp::{self, Device, feature};
+use crate::logitech_settings::{self, Setting, SettingError};
 use crate::snapshot::{Entry, Publisher, SnapshotProvider};
 use crate::sysfs::list_dir;
 
@@ -38,74 +46,263 @@ const RETRIES: [Duration; 3] = [
     Duration::from_mins(15),
 ];
 
-pub(crate) fn spawn(changes: Arc<Notify>) -> SnapshotProvider {
+/// Lists and changes the settings of the Logitech devices. Cheap to clone.
+#[derive(Debug, Clone)]
+pub struct LogitechControl {
+    settings: Arc<Mutex<Vec<Setting>>>,
+    commands: Sender<Command>,
+    wake: Arc<OwnedFd>,
+}
+
+#[derive(Debug)]
+struct Command {
+    device: String,
+    key: String,
+    value: String,
+    reply: oneshot::Sender<Result<(), SettingError>>,
+}
+
+impl LogitechControl {
+    /// Every changeable setting of the connected devices.
+    pub fn settings(&self) -> Vec<Setting> {
+        self.settings
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Changes one setting; returns once the device confirmed it.
+    pub async fn set(&self, device: &str, key: &str, value: &str) -> Result<(), SettingError> {
+        let (reply, answer) = oneshot::channel();
+        let command = Command {
+            device: device.to_owned(),
+            key: key.to_owned(),
+            value: value.to_owned(),
+            reply,
+        };
+        self.commands
+            .send(command)
+            .map_err(|_| SettingError::Unavailable)?;
+        rustix::io::write(&*self.wake, &1_u64.to_ne_bytes())
+            .map_err(|_| SettingError::Unavailable)?;
+        answer.await.map_err(|_| SettingError::Unavailable)?
+    }
+}
+
+pub(crate) fn spawn(changes: Arc<Notify>) -> (SnapshotProvider, Option<LogitechControl>) {
     let (provider, publisher) = SnapshotProvider::detached("logitech", Tier::Event, changes);
+    let wake = match rustix::event::eventfd(0, EventfdFlags::CLOEXEC | EventfdFlags::NONBLOCK) {
+        Ok(fd) => Arc::new(fd),
+        Err(error) => {
+            tracing::warn!(%error, "cannot create the Logitech command channel");
+            publisher.unavailable();
+            return (provider, None);
+        }
+    };
+    let (commands, inbox) = std::sync::mpsc::channel();
+    let control = LogitechControl {
+        settings: Arc::new(Mutex::new(Vec::new())),
+        commands,
+        wake: Arc::clone(&wake),
+    };
+    let mut watcher = Watcher {
+        publisher,
+        settings: Arc::clone(&control.settings),
+        nodes: BTreeMap::new(),
+    };
     let spawned = std::thread::Builder::new()
         .name("hwpulse-logitech".into())
-        .spawn(move || run(&publisher));
-    if let Err(error) = spawned {
-        tracing::warn!(%error, "cannot start the Logitech watcher");
+        .spawn(move || watcher.run(&wake, &inbox));
+    match spawned {
+        Ok(_) => (provider, Some(control)),
+        Err(error) => {
+            tracing::warn!(%error, "cannot start the Logitech watcher");
+            (provider, None)
+        }
     }
-    provider
 }
 
 /// State of one hidraw node.
 #[derive(Debug)]
 enum Node {
-    Read(Vec<Entry>),
+    Read {
+        path: PathBuf,
+        connection: String,
+        entries: Vec<Entry>,
+        settings: Vec<Setting>,
+    },
     /// No answer yet: attempts made, and when to try again.
     Pending(usize, Instant),
+    /// Gave up until it reconnects (a new hidraw node).
+    Silent,
 }
 
-fn run(publisher: &Publisher) {
-    let monitor = udev::MonitorBuilder::new()
-        .and_then(|b| b.match_subsystem("hidraw"))
-        .and_then(udev::MonitorBuilder::listen);
-    let monitor = match monitor {
-        Ok(monitor) => Some(monitor),
-        Err(error) => {
-            tracing::warn!(%error, "cannot watch hidraw devices; Logitech devices are read once");
-            None
-        }
-    };
-    let mut nodes: BTreeMap<String, Node> = BTreeMap::new();
-    loop {
-        rescan(&mut nodes);
-        publisher.publish(
-            nodes
-                .values()
-                .flat_map(|n| {
-                    if let Node::Read(e) = n {
-                        e.clone()
-                    } else {
-                        Vec::new()
-                    }
-                })
-                .collect(),
-        );
+struct Watcher {
+    publisher: Publisher,
+    settings: Arc<Mutex<Vec<Setting>>>,
+    nodes: BTreeMap<String, Node>,
+}
 
-        let Some(monitor) = &monitor else { return };
-        let next_retry = nodes
-            .values()
-            .filter_map(|n| {
-                if let Node::Pending(_, at) = n {
-                    Some(*at)
-                } else {
-                    None
+impl Watcher {
+    fn run(&mut self, wake: &OwnedFd, inbox: &Receiver<Command>) {
+        let monitor = udev::MonitorBuilder::new()
+            .and_then(|b| b.match_subsystem("hidraw"))
+            .and_then(udev::MonitorBuilder::listen);
+        let monitor = match monitor {
+            Ok(monitor) => Some(monitor),
+            Err(error) => {
+                tracing::warn!(%error, "cannot watch hidraw devices; Logitech devices are read once");
+                None
+            }
+        };
+        let mut rescan = true;
+        loop {
+            if rescan {
+                self.rescan();
+                self.publish();
+            }
+            let timeout = self
+                .next_retry()
+                .map(|at| at.saturating_duration_since(Instant::now()))
+                .and_then(|left| Timespec::try_from(left).ok());
+            let mut fds = vec![PollFd::new(wake, PollFlags::IN)];
+            if let Some(monitor) = &monitor {
+                fds.push(PollFd::new(monitor, PollFlags::IN));
+            }
+            let ready = rustix::event::poll(&mut fds, timeout.as_ref()).unwrap_or(0);
+            let woken = fds[0].revents().contains(PollFlags::IN);
+            let plugged = fds
+                .get(1)
+                .is_some_and(|fd| fd.revents().contains(PollFlags::IN));
+            drop(fds);
+            // A timeout means a retry is due.
+            rescan = ready == 0 || plugged;
+            if woken {
+                let mut counter = [0_u8; 8];
+                let _ = rustix::io::read(wake, &mut counter);
+                while let Ok(command) = inbox.try_recv() {
+                    let result = self.apply(&command);
+                    let _ = command.reply.send(result);
                 }
-            })
-            .min();
-        let timeout = next_retry
-            .map(|at| at.saturating_duration_since(Instant::now()))
-            .and_then(|left| rustix::event::Timespec::try_from(left).ok());
-        let mut fds = [rustix::event::PollFd::new(
-            monitor,
-            rustix::event::PollFlags::IN,
-        )];
-        if rustix::event::poll(&mut fds, timeout.as_ref()).unwrap_or(0) > 0 {
-            std::thread::sleep(SETTLE);
-            for _ in monitor.iter() {} // drain the burst; rescan looks at sysfs
+            }
+            if plugged && let Some(monitor) = &monitor {
+                std::thread::sleep(SETTLE);
+                for _ in monitor.iter() {} // drain the burst; rescan looks at sysfs
+            }
         }
+    }
+
+    fn next_retry(&self) -> Option<Instant> {
+        self.nodes
+            .values()
+            .filter_map(|n| match n {
+                Node::Pending(_, at) => Some(*at),
+                _ => None,
+            })
+            .min()
+    }
+
+    fn publish(&self) {
+        let mut entries = Vec::new();
+        let mut settings = Vec::new();
+        for node in self.nodes.values() {
+            if let Node::Read {
+                entries: e,
+                settings: s,
+                ..
+            } = node
+            {
+                entries.extend(e.iter().cloned());
+                settings.extend(s.iter().cloned());
+            }
+        }
+        *self.settings.lock().unwrap_or_else(PoisonError::into_inner) = settings;
+        self.publisher.publish(entries);
+    }
+
+    fn rescan(&mut self) {
+        let present = logitech_nodes();
+        self.nodes
+            .retain(|name, _| present.iter().any(|(n, ..)| n == name));
+        let now = Instant::now();
+        for (name, path, connection) in present {
+            let attempts = match self.nodes.get(&name) {
+                Some(Node::Read { .. } | Node::Silent) => continue,
+                Some(Node::Pending(_, at)) if *at > now => continue,
+                Some(Node::Pending(attempts, _)) => *attempts,
+                None => 0,
+            };
+            if let Some((entries, settings)) = read_device(&path, &connection) {
+                tracing::info!(
+                    node = name,
+                    metrics = entries.len(),
+                    settings = settings.len(),
+                    "Logitech device read"
+                );
+                self.nodes.insert(
+                    name,
+                    Node::Read {
+                        path,
+                        connection,
+                        entries,
+                        settings,
+                    },
+                );
+            } else {
+                tracing::debug!(node = name, attempts, "Logitech device did not answer");
+                let node = match RETRIES.get(attempts) {
+                    Some(delay) => Node::Pending(attempts + 1, now + *delay),
+                    None => Node::Silent,
+                };
+                self.nodes.insert(name, node);
+            }
+        }
+    }
+
+    /// Changes a setting, then reads the device again and publishes.
+    fn apply(&mut self, command: &Command) -> Result<(), SettingError> {
+        let found = self.nodes.iter().find_map(|(name, node)| match node {
+            Node::Read {
+                path,
+                connection,
+                settings,
+                ..
+            } if settings.first().is_some_and(|s| s.device == command.device) => {
+                let setting = settings.iter().find(|s| s.key == command.key).cloned();
+                Some((name.clone(), path.clone(), connection.clone(), setting))
+            }
+            _ => None,
+        });
+        let Some((name, path, connection, setting)) = found else {
+            return Err(SettingError::UnknownDevice(command.device.clone()));
+        };
+        let setting = setting.ok_or_else(|| {
+            SettingError::UnknownSetting(command.device.clone(), command.key.clone())
+        })?;
+        let mut device = Device::open(&path).map_err(|_| SettingError::NoAnswer)?;
+        let result = logitech_settings::apply(&mut device, &setting, &command.value);
+        tracing::info!(
+            device = command.device,
+            setting = command.key,
+            value = command.value,
+            ok = result.is_ok(),
+            "Logitech setting change"
+        );
+        drop(device);
+        // Re-read even after a failure: show what the device really has.
+        if let Some((entries, settings)) = read_device(&path, &connection) {
+            self.nodes.insert(
+                name,
+                Node::Read {
+                    path,
+                    connection,
+                    entries,
+                    settings,
+                },
+            );
+            self.publish();
+        }
+        result
     }
 }
 
@@ -156,35 +353,9 @@ fn connection_text(bus: &str, parent: &str) -> String {
     format!("Receptor {kind} (USB)")
 }
 
-fn rescan(nodes: &mut BTreeMap<String, Node>) {
-    let present = logitech_nodes();
-    nodes.retain(|name, _| present.iter().any(|(n, ..)| n == name));
-    let now = Instant::now();
-    for (name, path, connection) in present {
-        let attempts = match nodes.get(&name) {
-            Some(Node::Read(_)) => continue,
-            Some(Node::Pending(_, at)) if *at > now => continue,
-            Some(Node::Pending(attempts, _)) => *attempts,
-            None => 0,
-        };
-        if let Some(entries) = read_device(&path, &connection) {
-            tracing::info!(node = name, metrics = entries.len(), "Logitech device read");
-            nodes.insert(name, Node::Read(entries));
-        } else {
-            let delay = RETRIES.get(attempts).copied();
-            tracing::debug!(node = name, attempts, "Logitech device did not answer");
-            match delay {
-                Some(delay) => nodes.insert(name, Node::Pending(attempts + 1, now + delay)),
-                // Give up until it reconnects (a new hidraw node).
-                None => nodes.insert(name, Node::Read(Vec::new())),
-            };
-        }
-    }
-}
-
 /// Reads everything HwPulse shows about one device; `None` if it does not
 /// answer at all (asleep, or not a HID++ device).
-fn read_device(path: &std::path::Path, connection: &str) -> Option<Vec<Entry>> {
+fn read_device(path: &std::path::Path, connection: &str) -> Option<(Vec<Entry>, Vec<Setting>)> {
     let mut device = Device::open(path).ok()?;
     let name = device.name()?;
     let mut sink = Sink {
@@ -198,7 +369,8 @@ fn read_device(path: &std::path::Path, connection: &str) -> Option<Vec<Entry>> {
     }
     read_pointer(&mut device, &mut sink);
     read_keyboard(&mut device, &mut sink);
-    Some(sink.list)
+    let settings = logitech_settings::read_settings(&mut device, &sink.id, &sink.name);
+    Some((sink.list, settings))
 }
 
 /// Collects the text entries of one device.

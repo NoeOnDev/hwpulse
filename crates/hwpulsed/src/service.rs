@@ -10,7 +10,11 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
-use hwpulse_proto::{ActiveAlertInfo, AlertRuleInfo, MetricInfo, ProviderStats, value_to_variant};
+use hwpulse_proto::{
+    ActiveAlertInfo, AlertRuleInfo, MetricInfo, PeripheralSettingInfo, ProviderStats,
+    value_to_variant,
+};
+use hwpulse_providers::{LogitechControl, SettingError, SettingKind};
 use tokio::sync::Notify;
 use zbus::message::Header;
 use zbus::object_server::SignalEmitter;
@@ -32,6 +36,8 @@ pub(crate) struct Service {
     pub(crate) power: Arc<Mutex<PowerState>>,
     /// Power state changed: the scheduler loop applies it.
     pub(crate) power_changed: Arc<Notify>,
+    /// Changes Logitech settings; `None` when HID++ devices are not watched.
+    pub(crate) logitech: Option<LogitechControl>,
 }
 
 /// Locks shared state. When both are needed, `State` is locked first.
@@ -230,6 +236,64 @@ impl Service {
                 SelfTestError::AlreadyRunning | SelfTestError::Bus(_) => {
                     fdo::Error::Failed(error.to_string())
                 }
+            })
+    }
+
+    fn list_peripheral_settings(&self) -> Vec<PeripheralSettingInfo> {
+        let Some(control) = &self.logitech else {
+            return Vec::new();
+        };
+        control
+            .settings()
+            .into_iter()
+            .map(|s| {
+                let (kind, min, max, step, choices) = match s.kind {
+                    SettingKind::Number { min, max, step } => {
+                        ("number", min, max, step, Vec::new())
+                    }
+                    SettingKind::Choice(choices) => ("choice", 0.0, 0.0, 0.0, choices),
+                    SettingKind::Toggle => ("toggle", 0.0, 0.0, 0.0, Vec::new()),
+                };
+                (
+                    s.device,
+                    s.device_name,
+                    s.key.to_owned(),
+                    s.label.to_owned(),
+                    kind.to_owned(),
+                    s.value,
+                    min,
+                    max,
+                    step,
+                    choices,
+                    s.locked.unwrap_or_default().to_owned(),
+                    s.note.to_owned(),
+                )
+            })
+            .collect()
+    }
+
+    async fn set_peripheral_setting(
+        &self,
+        device: String,
+        key: String,
+        value: String,
+    ) -> fdo::Result<()> {
+        let control = self
+            .logitech
+            .as_ref()
+            .ok_or_else(|| fdo::Error::NotSupported("Logitech devices are not watched".into()))?;
+        control
+            .set(&device, &key, &value)
+            .await
+            .map_err(|error| match error {
+                SettingError::UnknownDevice(_)
+                | SettingError::UnknownSetting(..)
+                | SettingError::InvalidValue(_)
+                | SettingError::Locked(_) => fdo::Error::InvalidArgs(error.to_string()),
+                SettingError::NoAnswer | SettingError::NotApplied => {
+                    fdo::Error::Failed(error.to_string())
+                }
+                SettingError::Unavailable => fdo::Error::NotSupported(error.to_string()),
             })
     }
 

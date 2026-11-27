@@ -23,6 +23,7 @@ mod hidpp;
 mod hwmon;
 mod igpu;
 mod logitech;
+mod logitech_settings;
 mod memory;
 mod network;
 mod nvidia;
@@ -47,6 +48,8 @@ pub use disk::DiskProvider;
 pub use display::DisplayProvider;
 pub use hwmon::HwmonProvider;
 pub use igpu::IntelGpuProvider;
+pub use logitech::LogitechControl;
+pub use logitech_settings::{Setting, SettingError, SettingKind};
 pub use memory::MemoryProvider;
 pub use network::{NetworkLinkProvider, NetworkTrafficProvider};
 pub use nvidia::NvidiaProvider;
@@ -168,12 +171,31 @@ pub struct DiscoveryOptions {
     pub changes: Arc<tokio::sync::Notify>,
 }
 
+/// What [`discover`] found: the providers, and handles for the few things
+/// the daemon can change on request.
+#[derive(Default)]
+pub struct Discovered {
+    pub providers: Vec<Box<dyn Provider>>,
+    /// Logitech settings (DPI, report rate…), when HID++ devices are watched.
+    pub logitech: Option<LogitechControl>,
+}
+
+impl std::fmt::Debug for Discovered {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Discovered")
+            .field("providers", &self.providers.len())
+            .field("logitech", &self.logitech.is_some())
+            .finish()
+    }
+}
+
 /// Creates every provider that finds something to report on this machine.
 ///
 /// Must be called inside a Tokio runtime when `options.upower` is set.
-pub fn discover(options: &DiscoveryOptions) -> Vec<Box<dyn Provider>> {
+pub fn discover(options: &DiscoveryOptions) -> Discovered {
     let root = &options.root;
     let mut providers: Vec<Box<dyn Provider>> = Vec::new();
+    let mut logitech = None;
     let mut add =
         |result: Result<Option<Box<dyn Provider>>, ProviderError>, name: &str| match result {
             Ok(Some(provider)) => {
@@ -244,10 +266,9 @@ pub fn discover(options: &DiscoveryOptions) -> Vec<Box<dyn Provider>> {
             Ok(Some(Box::new(audio::spawn(Arc::clone(changes))))),
             "audio",
         );
-        add(
-            Ok(Some(Box::new(logitech::spawn(Arc::clone(changes))))),
-            "logitech",
-        );
+        let (provider, control) = logitech::spawn(Arc::clone(changes));
+        logitech = control;
+        add(Ok(Some(Box::new(provider))), "logitech");
     }
     if options.privileged {
         let provider = PrivilegedProvider::spawn(Arc::clone(&options.changes));
@@ -256,7 +277,10 @@ pub fn discover(options: &DiscoveryOptions) -> Vec<Box<dyn Provider>> {
     if root.is_host() {
         add(boxed(SelfProvider::discover(root)), "self");
     }
-    providers
+    Discovered {
+        providers,
+        logitech,
+    }
 }
 
 fn boxed<P: Provider + 'static>(

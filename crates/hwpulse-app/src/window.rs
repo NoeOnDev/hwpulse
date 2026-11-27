@@ -21,6 +21,7 @@ use hwpulse_core::{Category, Unit};
 use crate::chart::WINDOW_SECONDS;
 use crate::client::{Client, Metric};
 use crate::page::{Page, PageKind};
+use crate::peripherals;
 use crate::prefs::{self, AppSettings};
 
 /// How far back "Exportar historial" goes (the daemon keeps 600 samples).
@@ -421,6 +422,13 @@ async fn show(window: Rc<MainWindow>, kind: PageKind, title: &'static str) {
     }
     let page = Rc::new(Page::build(kind, &metrics));
     window.set_content(title, true, page.widget());
+    if kind == PageKind::Category(Category::Peripherals) {
+        glib::spawn_future_local(add_peripheral_settings(
+            Rc::clone(&window),
+            Rc::clone(&page),
+            generation,
+        ));
+    }
     for (disk, button) in page.self_test_buttons() {
         let weak = Rc::downgrade(&window);
         let disk = disk.clone();
@@ -459,6 +467,26 @@ async fn activate(window: &MainWindow, page: &Page, client: &Client, generation:
         }
         Ok(id) => window.state.borrow_mut().subscription = Some(id),
         Err(error) => glib::g_warning!("hwpulse", "cannot subscribe: {error}"),
+    }
+}
+
+/// Adds "Configurar periféricos" to the Peripherals page.
+async fn add_peripheral_settings(window: Rc<MainWindow>, page: Rc<Page>, generation: u64) {
+    let Some(client) = window.state.borrow().client.clone() else {
+        return;
+    };
+    let settings = match client.peripheral_settings().await {
+        Ok(settings) => settings,
+        Err(error) => {
+            glib::g_warning!("hwpulse", "cannot read peripheral settings: {error}");
+            return;
+        }
+    };
+    if window.state.borrow().generation != generation {
+        return; // the user moved to another page meanwhile
+    }
+    if let Some(group) = peripherals::group(&client, &settings) {
+        page.prepend(&group);
     }
 }
 

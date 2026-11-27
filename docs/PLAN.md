@@ -296,7 +296,13 @@ Por partes, cada una con su revisión y su commit:
 - Los periféricos tras un receptor se leen por su propio nodo `hidraw`, igual que los de Bluetooth.
 - Se añaden el tipo de conexión, la tasa de sondeo y el estado de los perfiles internos.
 - **Probado en el equipo de referencia** con un G304 Lightspeed (3200 DPI, 1000 Hz, perfil 1), además del MX Master 4 y el MX Keys Mini por Bluetooth.
-- **Fallo corregido:** la unidad de systemd del daemon solo permitía sockets `AF_UNIX`, así que en la versión instalada el monitor de udev no podía abrirse y no se detectaban los dispositivos conectados después de arrancar (USB, pantallas, Logitech). Ahora permite también `AF_NETLINK`.
+- **Fallo corregido (8a):** la unidad de systemd del daemon solo permitía sockets `AF_UNIX`, así que en la versión instalada el monitor de udev no podía abrirse y no se detectaban los dispositivos conectados después de arrancar (USB, pantallas, Logitech). Ahora permite también `AF_NETLINK`.
+
+**Estado 8b (2026-11-27):** completada ([ADR 0011](adr/0011-peripheral-settings.md)).
+- **Qué se puede cambiar:** DPI, tasa de sondeo, perfiles internos, modo, umbral y fuerza de SmartShift, sentido del desplazamiento y teclas Fn, cada uno solo si el dispositivo lo tiene y dentro de lo que declara aceptar.
+- **Cómo:** desde el diálogo "Configurar…" de la página Periféricos o con `hwpulse peripherals set`. Cada cambio se confirma releyéndolo del dispositivo.
+- **Resolución de la rueda:** no se ofrece cambiarla, porque la gestiona el kernel.
+- **Probado** en el G304, el MX Master 4 y el MX Keys Mini, dejando cada ajuste como estaba.
 
 ## Pruebas
 

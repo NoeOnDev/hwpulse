@@ -6,7 +6,7 @@ use std::collections::HashMap;
 
 use futures_util::{Stream, StreamExt};
 use hwpulse_core::{Category, Unit, Value};
-use hwpulse_proto::{AlertRuleInfo, DaemonProxy, value_from_variant};
+use hwpulse_proto::{AlertRuleInfo, DaemonProxy, PeripheralSettingInfo, value_from_variant};
 
 /// A metric as listed by the daemon, with parsed unit and category.
 #[derive(Debug, Clone)]
@@ -100,6 +100,20 @@ impl Client {
         threshold: f64,
     ) -> zbus::Result<()> {
         self.proxy.set_alert_rule(id, enabled, threshold).await
+    }
+
+    pub(crate) async fn peripheral_settings(&self) -> zbus::Result<Vec<PeripheralSettingInfo>> {
+        self.proxy.list_peripheral_settings().await
+    }
+
+    /// Writes a setting to the device; returns once it is confirmed.
+    pub(crate) async fn set_peripheral_setting(
+        &self,
+        device: &str,
+        key: &str,
+        value: &str,
+    ) -> zbus::Result<()> {
+        self.proxy.set_peripheral_setting(device, key, value).await
     }
 
     /// Starts a short SMART self-test; returns after the password dialog.

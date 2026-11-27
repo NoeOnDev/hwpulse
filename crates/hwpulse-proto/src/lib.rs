@@ -26,6 +26,8 @@
 //! | `SetBatterySaver(enabled)` | `b →` | change and save the battery saver |
 //! | signal `PowerChanged()` | | power source or battery saver changed |
 //! | `StartSelfTest(disk)` | `s →` | short SMART self-test (asks for the admin password) |
+//! | `ListPeripheralSettings()` | `→ a(ssssssdddasss)` | changeable Logitech settings |
+//! | `SetPeripheralSetting(device, key, value)` | `s, s, s →` | change one, confirmed by the device |
 //!
 //! Values are `d` (double) for numbers and `s` for textual states.
 
@@ -61,6 +63,26 @@ pub type ProviderStats = (String, String, u32, u64, u64, u64);
 /// `none` (or `count`) have no adjustable threshold and send zeros. Passive
 /// rules only watch metrics that something else already reads.
 pub type AlertRuleInfo = (String, String, bool, bool, String, f64, f64, f64, f64);
+
+/// `(device id, device name, key, label, kind, value, min, max, step,
+/// choices, locked reason, note)` as returned by `ListPeripheralSettings`.
+/// `kind` is `number` (`min`/`max`/`step` apply), `choice` (`choices`
+/// apply) or `toggle` (`value` is `true` or `false`). An empty `locked
+/// reason` means the setting can be changed now.
+pub type PeripheralSettingInfo = (
+    String,
+    String,
+    String,
+    String,
+    String,
+    String,
+    f64,
+    f64,
+    f64,
+    Vec<String>,
+    String,
+    String,
+);
 
 /// `(rule, metric, text)` as returned by `GetActiveAlerts`.
 pub type ActiveAlertInfo = (String, String, String);
@@ -120,6 +142,13 @@ pub trait Daemon {
     /// once it started; polkit asks for the administrator password first.
     /// Progress shows in the `disk.<name>.smart.selftest` metric.
     fn start_self_test(&self, disk: &str) -> zbus::Result<()>;
+
+    /// Settings of the connected Logitech devices that can be changed.
+    fn list_peripheral_settings(&self) -> zbus::Result<Vec<PeripheralSettingInfo>>;
+
+    /// Writes one setting to the device and returns once the device
+    /// confirmed it (read back). The `peripheral.*` metrics update too.
+    fn set_peripheral_setting(&self, device: &str, key: &str, value: &str) -> zbus::Result<()>;
 
     /// Values of a subscription, sent only to its owner.
     #[zbus(signal)]

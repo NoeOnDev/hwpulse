@@ -9,10 +9,12 @@
 //! Since the node belongs to a single device, replies are matched on the
 //! feature, function and software id only.
 //!
-//! Only "get" functions are ever sent: HwPulse never changes a setting on
-//! the device. Framing and parsing are pure functions, tested without
-//! hardware; [`Device`] adds the I/O with per-request timeouts so a sleeping
-//! device can never block the caller for long.
+//! Reads use "get" functions only. The few "set" functions HwPulse sends
+//! (DPI, report rate, onboard mode, `SmartShift`, wheel direction, Fn keys)
+//! are issued only when the user changes a setting in the app (ADR 0011).
+//! Framing and parsing are pure functions, tested without hardware;
+//! [`Device`] adds the I/O with per-request timeouts so a sleeping device
+//! can never block the caller for long.
 
 use std::fmt::Write as _;
 use std::fs::File;
@@ -206,6 +208,51 @@ impl Device {
     }
 }
 
+/// DPI values a sensor accepts (`ADJUSTABLE_DPI` function 1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum DpiChoices {
+    Range { min: u16, max: u16, step: u16 },
+    List(Vec<u16>),
+}
+
+/// `[sensor, v1_hi, v1_lo, …, 0, 0]`; an entry `0xE000 | step` between two
+/// values means "every `step` from the previous to the next".
+pub(crate) fn parse_dpi_list(reply: &[u8]) -> Option<DpiChoices> {
+    let values: Vec<u16> = reply
+        .get(1..)?
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| u16::from_be_bytes(*pair))
+        .take_while(|v| *v != 0)
+        .collect();
+    if let [min, step, max, ..] = values.as_slice()
+        && step & 0xE000 == 0xE000
+    {
+        let step = step & 0x1FFF;
+        return (step > 0 && max > min).then_some(DpiChoices::Range {
+            min: *min,
+            max: *max,
+            step,
+        });
+    }
+    (!values.is_empty()).then_some(DpiChoices::List(values))
+}
+
+/// Report rates the device accepts (`REPORT_RATE` function 0: bit `n` set
+/// means an interval of `n + 1` ms), in Hz, slowest first.
+pub(crate) fn parse_report_rates(reply: &[u8]) -> Vec<u16> {
+    let Some(mask) = reply.first() else {
+        return Vec::new();
+    };
+    let mut rates: Vec<u16> = (0..8_u16)
+        .filter(|bit| mask & (1 << bit) != 0)
+        .map(|bit| 1000 / (bit + 1))
+        .collect();
+    rates.sort_unstable();
+    rates
+}
+
 /// Report rate (`REPORT_RATE` function 1: interval in ms) in Hz.
 pub(crate) fn parse_report_rate(reply: &[u8]) -> Option<u16> {
     let ms = u16::from(*reply.first()?);
@@ -373,6 +420,20 @@ mod tests {
             Some("Desactivada")
         );
         assert_eq!(parse_host(&[3, 0]), Some((1, 3)));
+        // G304: 200–12000 DPI every 50; 125, 250, 500 and 1000 Hz.
+        assert_eq!(
+            parse_dpi_list(&[0, 0x00, 0xC8, 0xE0, 0x32, 0x2E, 0xE0, 0, 0]),
+            Some(DpiChoices::Range {
+                min: 200,
+                max: 12000,
+                step: 50
+            })
+        );
+        assert_eq!(
+            parse_dpi_list(&[0, 0x01, 0x90, 0x03, 0x20, 0, 0]),
+            Some(DpiChoices::List(vec![400, 800]))
+        );
+        assert_eq!(parse_report_rates(&[0x8B]), [125, 250, 500, 1000]);
         // G304: 1 ms interval, onboard profile 1 active.
         assert_eq!(parse_report_rate(&[0x01]), Some(1000));
         assert_eq!(parse_report_rate(&[0x08]), Some(125));

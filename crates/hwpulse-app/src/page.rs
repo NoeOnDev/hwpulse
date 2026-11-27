@@ -190,6 +190,7 @@ struct Detail {
 /// A built page and the widgets to update.
 pub(crate) struct Page {
     root: gtk::ScrolledWindow,
+    content: gtk::Box,
     ids: Vec<String>,
     cards: HashMap<String, Card>,
     tiles: HashMap<String, Tile>,
@@ -213,6 +214,7 @@ impl Page {
         let cards_box = flow_box(3, 12);
         content.append(&cards_box);
         let mut page = Self {
+            content: content.clone(),
             root: gtk::ScrolledWindow::builder()
                 .hscrollbar_policy(gtk::PolicyType::Never)
                 .child(
@@ -304,6 +306,11 @@ impl Page {
     /// Every metric shown on the page.
     pub(crate) fn ids(&self) -> &[String] {
         &self.ids
+    }
+
+    /// Adds a section at the top of the page.
+    pub(crate) fn prepend(&self, widget: &impl IsA<gtk::Widget>) {
+        self.content.prepend(widget);
     }
 
     /// The self-test buttons, by drive name (`nvme0n1`).
