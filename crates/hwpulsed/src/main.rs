@@ -8,6 +8,7 @@
 mod alerts;
 mod config;
 mod notify;
+mod power;
 mod service;
 mod state;
 
@@ -30,6 +31,7 @@ use zbus::object_server::SignalEmitter;
 use crate::alerts::{ALERT_INTERVAL_MS, Alerts};
 use crate::config::Paths;
 use crate::notify::Notifier;
+use crate::power::PowerState;
 use crate::service::{Service, lock, wall_ms};
 use crate::state::State;
 
@@ -110,6 +112,7 @@ async fn run(args: Args) -> anyhow::Result<()> {
 
     let (paths, alerts) = start_alerts(fixture, &state);
     let rules_changed = Arc::new(Notify::new());
+    let (power, power_changed) = start_power(fixture, paths.as_ref());
 
     let service = Service {
         state: Arc::clone(&state),
@@ -117,6 +120,8 @@ async fn run(args: Args) -> anyhow::Result<()> {
         alerts: Arc::clone(&alerts),
         paths: paths.clone(),
         rules_changed: Arc::clone(&rules_changed),
+        power: Arc::clone(&power),
+        power_changed: Arc::clone(&power_changed),
     };
     let connection = zbus::connection::Builder::session()
         .serve_at(DAEMON_OBJECT_PATH, service)
@@ -168,6 +173,14 @@ async fn run(args: Args) -> anyhow::Result<()> {
                     }
                 }
             }
+            () = power_changed.notified() => {
+                let power = *lock(&power);
+                lock(&state).set_slowdown(power.slowdown());
+                tracing::info!(saving = power.saving(), "power state applied");
+                if let Err(error) = Service::power_changed(&emitter).await {
+                    tracing::debug!(%error, "cannot announce power changes");
+                }
+            }
             () = rules_changed.notified() => {
                 sync_alerts(&state, &alerts);
                 if let Err(error) = Service::alerts_changed(&emitter).await {
@@ -205,6 +218,22 @@ async fn send_samples(emitter: &SignalEmitter<'_>, emissions: Vec<state::Emissio
             tracing::debug!(%error, owner = emission.owner, "cannot send sample");
         }
     }
+}
+
+/// Starts following the power source; the saver choice comes from
+/// `daemon.toml` (default: enabled).
+fn start_power(fixture: bool, paths: Option<&Paths>) -> (Arc<Mutex<PowerState>>, Arc<Notify>) {
+    let power = Arc::new(Mutex::new(PowerState {
+        on_battery: false,
+        saver_enabled: paths
+            .and_then(|p| p.load_daemon().battery_saver)
+            .unwrap_or(true),
+    }));
+    let changed = Arc::new(Notify::new());
+    if !fixture {
+        tokio::spawn(power::watch(Arc::clone(&power), Arc::clone(&changed)));
+    }
+    (power, changed)
 }
 
 /// Loads the alert settings and subscribes what the rules watch. Fixtures

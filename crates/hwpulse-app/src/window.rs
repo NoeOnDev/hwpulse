@@ -12,9 +12,10 @@ use std::rc::{Rc, Weak};
 
 use adw::prelude::*;
 use futures_util::StreamExt;
-use gtk::{gdk, glib};
+use gtk::{gdk, gio, glib};
 
-use hwpulse_core::Category;
+use hwpulse_core::export::{Format, Series};
+use hwpulse_core::{Category, Unit};
 
 use crate::chart::WINDOW_SECONDS;
 use crate::client::{Client, Metric};
@@ -22,6 +23,9 @@ use crate::page::{Page, PageKind};
 
 /// Refresh interval of the visible page.
 const PAGE_INTERVAL_MS: u32 = 500;
+
+/// How far back "Exportar historial" goes (the daemon keeps 600 samples).
+const EXPORT_SECONDS: u32 = 600;
 
 const CSS: &str = "
 .hwpulse-card { min-width: 240px; }
@@ -39,10 +43,15 @@ struct State {
     /// Bumped on every page change, so late async results are discarded.
     generation: u64,
     paused: bool,
+    /// The daemon is saving battery (intervals doubled).
+    saving: bool,
+    /// Title of the visible page, whose subtitle shows the refresh rate.
+    title: Option<adw::WindowTitle>,
 }
 
 struct MainWindow {
     root: adw::ApplicationWindow,
+    toasts: adw::ToastOverlay,
     split: adw::NavigationSplitView,
     sidebar: gtk::ListBox,
     content: adw::NavigationPage,
@@ -81,14 +90,27 @@ fn load_css() {
     );
 }
 
-fn toolbar(title: &str, subtitle: &str, child: &impl IsA<gtk::Widget>) -> adw::ToolbarView {
-    let header = adw::HeaderBar::builder()
-        .title_widget(&adw::WindowTitle::new(title, subtitle))
-        .build();
+fn toolbar(
+    title: &adw::WindowTitle,
+    end: Option<&gtk::Widget>,
+    child: &impl IsA<gtk::Widget>,
+) -> adw::ToolbarView {
+    let header = adw::HeaderBar::builder().title_widget(title).build();
+    if let Some(end) = end {
+        header.pack_end(end);
+    }
     let view = adw::ToolbarView::new();
     view.add_top_bar(&header);
     view.set_content(Some(child));
     view
+}
+
+fn refresh_text(saving: bool) -> &'static str {
+    if saving {
+        "Con batería: se actualiza cada 1 s"
+    } else {
+        "Se actualiza cada 0,5 s"
+    }
 }
 
 impl MainWindow {
@@ -102,7 +124,11 @@ impl MainWindow {
             .build();
         let sidebar_page = adw::NavigationPage::builder()
             .title("HwPulse")
-            .child(&toolbar("HwPulse", "", &sidebar_scroll))
+            .child(&toolbar(
+                &adw::WindowTitle::new("HwPulse", ""),
+                None,
+                &sidebar_scroll,
+            ))
             .build();
 
         let spinner = gtk::Spinner::builder()
@@ -114,7 +140,11 @@ impl MainWindow {
             .build();
         let content = adw::NavigationPage::builder()
             .title("Resumen")
-            .child(&toolbar("Conectando…", "", &spinner))
+            .child(&toolbar(
+                &adw::WindowTitle::new("Conectando…", ""),
+                None,
+                &spinner,
+            ))
             .build();
 
         let split = adw::NavigationSplitView::builder()
@@ -124,6 +154,8 @@ impl MainWindow {
             .max_sidebar_width(240.0)
             .build();
 
+        let toasts = adw::ToastOverlay::new();
+        toasts.set_child(Some(&split));
         let window = adw::ApplicationWindow::builder()
             .application(app)
             .title("HwPulse")
@@ -131,7 +163,7 @@ impl MainWindow {
             .default_height(780)
             .width_request(360)
             .height_request(420)
-            .content(&split)
+            .content(&toasts)
             .build();
 
         // Narrow windows show one pane at a time.
@@ -145,6 +177,7 @@ impl MainWindow {
 
         Self {
             root: window,
+            toasts,
             split,
             sidebar,
             content,
@@ -182,10 +215,36 @@ impl MainWindow {
         });
     }
 
-    fn set_content(&self, title: &str, child: &impl IsA<gtk::Widget>) {
+    /// Shows `child` as the content; live pages get the refresh rate as
+    /// subtitle and an export button.
+    fn set_content(self: &Rc<Self>, title: &str, live: bool, child: &impl IsA<gtk::Widget>) {
+        let subtitle = if live {
+            refresh_text(self.state.borrow().saving)
+        } else {
+            ""
+        };
+        let heading = adw::WindowTitle::new(title, subtitle);
+        let export = live.then(|| {
+            let button = gtk::Button::builder()
+                .icon_name("document-save-symbolic")
+                .tooltip_text("Exportar historial")
+                .build();
+            let weak = Rc::downgrade(self);
+            button.connect_clicked(move |_| {
+                if let Some(window) = weak.upgrade() {
+                    glib::spawn_future_local(export(window));
+                }
+            });
+            button.upcast::<gtk::Widget>()
+        });
         self.content.set_title(title);
         self.content
-            .set_child(Some(&toolbar(title, "Se actualiza cada 0,5 s", child)));
+            .set_child(Some(&toolbar(&heading, export.as_ref(), child)));
+        self.state.borrow_mut().title = live.then_some(heading);
+    }
+
+    fn toast(&self, text: &str) {
+        self.toasts.add_toast(adw::Toast::new(text));
     }
 
     fn rebuild_sidebar(&self) {
@@ -244,7 +303,7 @@ impl MainWindow {
             )
             .child(&retry)
             .build();
-        self.set_content("HwPulse", &status);
+        self.set_content("HwPulse", false, &status);
     }
 }
 
@@ -263,7 +322,8 @@ async fn start(window: Rc<MainWindow>) {
         state.metrics = metrics;
     }
     glib::spawn_future_local(listen_samples(Rc::downgrade(&window), client.clone()));
-    glib::spawn_future_local(listen_changes(Rc::downgrade(&window), client));
+    glib::spawn_future_local(listen_changes(Rc::downgrade(&window), client.clone()));
+    glib::spawn_future_local(listen_power(Rc::downgrade(&window), client));
     window.rebuild_sidebar();
     // HWPULSE_PAGE=cpu (a category wire name) opens that page first; used to
     // take screenshots of a given page during development.
@@ -293,7 +353,7 @@ async fn show(window: Rc<MainWindow>, kind: PageKind, title: &'static str) {
         client.unsubscribe(id).await.ok();
     }
     let page = Rc::new(Page::build(kind, &metrics));
-    window.set_content(title, page.widget());
+    window.set_content(title, true, page.widget());
     window.state.borrow_mut().page = Some(Rc::clone(&page));
     if !window.state.borrow().paused {
         activate(&window, &page, &client, generation).await;
@@ -365,6 +425,101 @@ async fn listen_samples(window: Weak<MainWindow>, client: Client) {
         };
         if let Some(page) = page {
             page.apply(Some(timestamp_ms), &values);
+        }
+    }
+}
+
+async fn listen_power(window: Weak<MainWindow>, client: Client) {
+    let Ok(mut changes) = client.power_changed().await else {
+        return;
+    };
+    loop {
+        let saving = client
+            .power_state()
+            .await
+            .is_ok_and(|(on_battery, saver)| on_battery && saver);
+        let Some(window) = window.upgrade() else {
+            break;
+        };
+        let title = {
+            let mut state = window.state.borrow_mut();
+            state.saving = saving;
+            state.title.clone()
+        };
+        if let Some(title) = title {
+            title.set_subtitle(refresh_text(saving));
+        }
+        drop(window);
+        if changes.next().await.is_none() {
+            break;
+        }
+    }
+}
+
+/// Saves the history of the visible page's numeric metrics to a file the
+/// user picks (CSV, or JSON when the name ends in `.json`).
+async fn export(window: Rc<MainWindow>) {
+    let (client, kind, ids, metrics) = {
+        let state = window.state.borrow();
+        let (Some(client), Some(kind), Some(page)) =
+            (state.client.clone(), state.current, state.page.clone())
+        else {
+            return;
+        };
+        (client, kind, page.ids().to_vec(), state.metrics.clone())
+    };
+    let stamp = glib::DateTime::now_local()
+        .and_then(|now| now.format("%Y-%m-%d_%H%M"))
+        .map_or_else(|_| "historial".to_owned(), |s| s.to_string());
+    let dialog = gtk::FileDialog::builder()
+        .title("Exportar historial")
+        .accept_label("Exportar")
+        .initial_name(format!("hwpulse-{}-{stamp}.csv", kind.slug()))
+        .modal(true)
+        .build();
+    let Ok(file) = dialog.save_future(Some(&window.root)).await else {
+        return; // cancelled
+    };
+    let format = Format::for_file_name(
+        &file
+            .basename()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
+    );
+
+    let mut histories = Vec::new();
+    for metric in metrics
+        .iter()
+        .filter(|m| m.unit != Unit::None && ids.contains(&m.id))
+    {
+        match client.history(&metric.id, EXPORT_SECONDS).await {
+            Ok(samples) if !samples.is_empty() => histories.push((metric, samples)),
+            Ok(_) => {}
+            Err(error) => glib::g_warning!("hwpulse", "cannot read history: {error}"),
+        }
+    }
+    if histories.is_empty() {
+        window.toast("No hay historial que exportar en esta página");
+        return;
+    }
+    let series: Vec<Series<'_>> = histories
+        .iter()
+        .map(|(metric, samples)| Series {
+            id: &metric.id,
+            label: &metric.label,
+            unit: metric.unit,
+            samples,
+        })
+        .collect();
+    let text = format.render(&series).into_bytes();
+    let count = series.len();
+    let written = file
+        .replace_contents_future(text, None, false, gio::FileCreateFlags::REPLACE_DESTINATION)
+        .await;
+    match written {
+        Ok(_) => window.toast(&format!("Historial de {count} métricas exportado")),
+        Err((_, error)) => {
+            glib::g_warning!("hwpulse", "cannot export: {error}");
+            window.toast("No se pudo guardar el archivo");
         }
     }
 }

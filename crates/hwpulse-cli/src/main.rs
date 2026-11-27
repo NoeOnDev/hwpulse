@@ -7,8 +7,9 @@ use std::io::{self, BufWriter, Write};
 use std::time::Duration;
 
 use anyhow::{Context, bail};
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
 use futures_util::StreamExt;
+use hwpulse_core::export::{Format, Series};
 use hwpulse_core::{Unit, Value, pattern_matches};
 use hwpulse_proto::{DaemonProxy, MetricInfo, value_from_variant};
 use tokio::signal::unix::{SignalKind, signal};
@@ -44,11 +45,45 @@ enum Command {
     },
     /// Show how much each provider costs to read.
     Stats,
+    /// Write the history kept by the daemon (numbers only) as CSV or JSON.
+    /// The daemon keeps the last 600 samples of each metric read recently.
+    Export {
+        /// Patterns where `*` matches anything (default: every metric).
+        patterns: Vec<String>,
+        /// How far back, in seconds.
+        #[arg(short, long, default_value_t = 600)]
+        seconds: u32,
+        /// Output format.
+        #[arg(short, long, value_enum, default_value_t = ExportFormat::Csv)]
+        format: ExportFormat,
+        /// File to write (default: standard output).
+        #[arg(short, long)]
+        output: Option<std::path::PathBuf>,
+    },
+    /// Show the power source and the battery saver, or change the saver
+    /// (`hwpulse power --saver off`).
+    Power {
+        /// Slower reads while on battery.
+        #[arg(long)]
+        saver: Option<Toggle>,
+    },
     /// Show the alert rules and the alerts currently active.
     Alerts {
         #[command(subcommand)]
         action: Option<AlertAction>,
     },
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum ExportFormat {
+    Csv,
+    Json,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum Toggle {
+    On,
+    Off,
 }
 
 #[derive(Debug, Subcommand)]
@@ -142,6 +177,24 @@ async fn run(command: Command) -> anyhow::Result<()> {
                 )?;
             }
         }
+        Command::Export {
+            patterns,
+            seconds,
+            format,
+            output,
+        } => {
+            let format = match format {
+                ExportFormat::Csv => Format::Csv,
+                ExportFormat::Json => Format::Json,
+            };
+            let text = export(&daemon, &metrics, &patterns, seconds, format).await?;
+            match output {
+                Some(path) => std::fs::write(&path, text)
+                    .with_context(|| format!("cannot write {}", path.display()))?,
+                None => out.write_all(text.as_bytes())?,
+            }
+        }
+        Command::Power { saver } => power(&mut out, &daemon, saver).await?,
         Command::Alerts { action: None } => print_alerts(&mut out, &daemon).await?,
         Command::Alerts {
             action:
@@ -165,6 +218,63 @@ async fn run(command: Command) -> anyhow::Result<()> {
     }
     out.flush()?;
     Ok(())
+}
+
+async fn power(
+    out: &mut impl Write,
+    daemon: &DaemonProxy<'_>,
+    saver: Option<Toggle>,
+) -> anyhow::Result<()> {
+    if let Some(saver) = saver {
+        daemon
+            .set_battery_saver(matches!(saver, Toggle::On))
+            .await?;
+    }
+    let (on_battery, saver) = daemon.get_power_state().await?;
+    let source = if on_battery { "battery" } else { "mains" };
+    let saver = if saver { "on" } else { "off" };
+    let effect = if on_battery && saver == "on" {
+        "intervals doubled"
+    } else {
+        "normal intervals"
+    };
+    writeln!(out, "power source:  {source}")?;
+    writeln!(out, "battery saver: {saver} ({effect})")?;
+    Ok(())
+}
+
+/// History of the numeric metrics matching `patterns`, rendered.
+async fn export(
+    daemon: &DaemonProxy<'_>,
+    metrics: &[MetricInfo],
+    patterns: &[String],
+    seconds: u32,
+    format: Format,
+) -> anyhow::Result<String> {
+    let mut histories = Vec::new();
+    for (id, label, unit, ..) in select(metrics, patterns) {
+        let samples = daemon.get_history(id, seconds).await?;
+        if !samples.is_empty() {
+            let unit = Unit::from_wire(unit).unwrap_or(Unit::None);
+            histories.push((id.as_str(), label.as_str(), unit, samples));
+        }
+    }
+    if histories.is_empty() {
+        bail!(
+            "no history for {patterns:?}: the daemon only keeps samples of \
+             metrics a client has read recently"
+        );
+    }
+    let series: Vec<Series<'_>> = histories
+        .iter()
+        .map(|(id, label, unit, samples)| Series {
+            id,
+            label,
+            unit: *unit,
+            samples,
+        })
+        .collect();
+    Ok(format.render(&series))
 }
 
 async fn print_alerts(out: &mut impl Write, daemon: &DaemonProxy<'_>) -> anyhow::Result<()> {

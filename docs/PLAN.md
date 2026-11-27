@@ -265,6 +265,11 @@ Se hace por partes, cada una con su revisión y su commit:
 
 **Estado 7a (2026-11-27):** completada. Las alertas viven en el daemon ([ADR 0006](adr/0006-alerts.md)): siete reglas activas por defecto, con espera, histéresis y 10 minutos de silencio entre avisos, y notificaciones del escritorio. Se configuran con `hwpulse alerts` (la app lo hará en la 7c) y se guardan en `~/.config/hwpulse/alerts.toml`. Probadas en el equipo de referencia: la de temperatura del CPU (con el umbral bajado a 40 °C) avisó a los 60 s, y la de batería de los periféricos (umbral al 50 %) avisó del ratón y del teclado al momento. Sin clientes, el daemon mide 0,000 % de CPU, 0,9 despertares/s y 11,3 MiB.
 
+**Estado 7b (2026-11-27):** completada ([ADR 0007](adr/0007-battery-saver-and-export.md)).
+- **Modo batería:** con el cargador desenchufado, el daemon multiplica por 2 todos los intervalos (la barra pasa a 2 s y la app a 1 s). Sigue el aviso de UPower, sin consultas. Se desactiva con `hwpulse power --saver off`.
+- **Prueba real:** con el portátil desenchufado, los despertares bajaron de 6,3 a 3,8 por segundo y al enchufarlo se volvió a 1 s.
+- **Exportación:** `hwpulse export` (CSV o JSON) y el botón "Exportar historial" de cada página de la app, con el formato compartido en `hwpulse-core::export`.
+
 ## Pruebas
 
 - **Unitarias** con fixtures reales de este equipo: cada proveedor lee de un directorio raíz configurable.

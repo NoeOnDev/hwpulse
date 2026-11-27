@@ -17,7 +17,8 @@ use zbus::object_server::SignalEmitter;
 use zbus::{OwnedVariant, fdo, interface};
 
 use crate::alerts::{AlertError, Alerts, RULES};
-use crate::config::Paths;
+use crate::config::{DaemonSettings, Paths};
+use crate::power::PowerState;
 use crate::state::{RequestError, State};
 
 pub(crate) struct Service {
@@ -28,6 +29,9 @@ pub(crate) struct Service {
     pub(crate) paths: Option<Paths>,
     /// Alert rules changed: the scheduler loop re-resolves them.
     pub(crate) rules_changed: Arc<Notify>,
+    pub(crate) power: Arc<Mutex<PowerState>>,
+    /// Power state changed: the scheduler loop applies it.
+    pub(crate) power_changed: Arc<Notify>,
 }
 
 /// Locks shared state. When both are needed, `State` is locked first.
@@ -186,6 +190,33 @@ impl Service {
             .map(|a| (a.rule.to_owned(), a.metric, a.body))
             .collect()
     }
+
+    fn get_power_state(&self) -> (bool, bool) {
+        let power = *lock(&self.power);
+        (power.on_battery, power.saver_enabled)
+    }
+
+    fn set_battery_saver(&self, enabled: bool) -> fdo::Result<()> {
+        lock(&self.power).saver_enabled = enabled;
+        self.power_changed.notify_one();
+        tracing::info!(enabled, "battery saver changed");
+        if let Some(paths) = &self.paths {
+            let settings = DaemonSettings {
+                battery_saver: Some(enabled),
+            };
+            paths.save_daemon(&settings).map_err(|error| {
+                tracing::warn!(%error, "cannot save daemon settings");
+                fdo::Error::IOError(format!(
+                    "the change applies until the daemon restarts but could not be saved: {error}"
+                ))
+            })?;
+        }
+        Ok(())
+    }
+
+    /// The power source or the battery saver setting changed.
+    #[zbus(signal)]
+    pub(crate) async fn power_changed(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
 
     /// Rules or active alerts changed.
     #[zbus(signal)]

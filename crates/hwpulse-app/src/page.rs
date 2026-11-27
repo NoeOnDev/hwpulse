@@ -19,6 +19,16 @@ pub(crate) enum PageKind {
     Category(Category),
 }
 
+impl PageKind {
+    /// ASCII name for file names (`cpu`, `resumen`).
+    pub(crate) fn slug(self) -> &'static str {
+        match self {
+            PageKind::Overview => "resumen",
+            PageKind::Category(category) => category.as_str(),
+        }
+    }
+}
+
 const CATEGORIES: [(Category, &str); 13] = [
     (Category::Cpu, "Procesador"),
     (Category::Memory, "Memoria"),

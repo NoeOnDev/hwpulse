@@ -73,3 +73,14 @@ El daemon vigila unas pocas métricas para las alertas aunque no haya clientes (
 | Barra suscrita | 0,033 % | 6,3 | 29,5 MiB (con NVML) |
 
 La evaluación de las reglas se hace en el mismo despertar que las lecturas y no añade ciclos. Sin NVML, el daemon cumple el nuevo presupuesto de < 12 MB.
+
+### Modo batería (Fase 7b)
+
+Con la barra activa, 60 s ([ADR 0007](0007-battery-saver-and-export.md)):
+
+| Alimentación | CPU (de 1 núcleo) | Despertares/s | RSS |
+|---|---|---|---|
+| Enchufado | 0,033 % | 6,3 | 29,5 MiB (con NVML) |
+| Con batería (intervalos ×2) | 0,033 % | 3,8 | 29,6 MiB (con NVML) |
+
+Al volver a enchufar, el planificador recupera los intervalos normales en la siguiente lectura de cada fuente.

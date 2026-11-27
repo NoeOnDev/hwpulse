@@ -7,6 +7,7 @@
 //! knowledge of D-Bus, sysfs or GTK, so every other crate can depend on it
 //! and it can be tested in isolation.
 
+pub mod export;
 mod history;
 mod id;
 mod metric;

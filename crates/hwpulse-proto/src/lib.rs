@@ -22,6 +22,9 @@
 //! | `SetAlertRule(id, enabled, threshold)` | `s, b, d →` | change and save a rule |
 //! | `GetActiveAlerts()` | `→ a(sss)` | rule, metric and text of current alerts |
 //! | signal `AlertsChanged()` | | rules or active alerts changed |
+//! | `GetPowerState()` | `→ (bb)` | on battery, battery saver enabled |
+//! | `SetBatterySaver(enabled)` | `b →` | change and save the battery saver |
+//! | signal `PowerChanged()` | | power source or battery saver changed |
 //!
 //! Values are `d` (double) for numbers and `s` for textual states.
 
@@ -100,6 +103,17 @@ pub trait Daemon {
     /// Rules or active alerts changed.
     #[zbus(signal)]
     fn alerts_changed(&self) -> zbus::Result<()>;
+
+    /// `(on battery, battery saver enabled)`. While both are true, every
+    /// interval is doubled.
+    fn get_power_state(&self) -> zbus::Result<(bool, bool)>;
+
+    /// Enables or disables slower reads on battery. The daemon saves it.
+    fn set_battery_saver(&self, enabled: bool) -> zbus::Result<()>;
+
+    /// The power source or the battery saver setting changed.
+    #[zbus(signal)]
+    fn power_changed(&self) -> zbus::Result<()>;
 
     /// Values of a subscription, sent only to its owner.
     #[zbus(signal)]

@@ -10,3 +10,4 @@ Cada decisión importante se documenta en un archivo numerado con su contexto, l
 | [0004](0004-performance-rules.md) | Reglas de rendimiento para no perjudicar al hardware | Aceptada; matizada por la 0006 |
 | [0005](0005-license.md) | Licencia GPL-3.0-or-later | Aceptada |
 | [0006](0006-alerts.md) | Alertas en el daemon y archivos que se conservan entre sesiones | Aceptada |
+| [0007](0007-battery-saver-and-export.md) | Modo batería y exportación del historial | Aceptada |

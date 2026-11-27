@@ -80,6 +80,16 @@ impl Client {
         }))
     }
 
+    /// `(on battery, battery saver enabled)`.
+    pub(crate) async fn power_state(&self) -> zbus::Result<(bool, bool)> {
+        self.proxy.get_power_state().await
+    }
+
+    /// Fires whenever the power source or the battery saver changes.
+    pub(crate) async fn power_changed(&self) -> zbus::Result<impl Stream<Item = ()> + use<>> {
+        Ok(self.proxy.receive_power_changed().await?.map(|_| ()))
+    }
+
     /// Fires whenever the set of metrics changes (hot-plug).
     pub(crate) async fn metrics_changed(&self) -> zbus::Result<impl Stream<Item = ()> + use<>> {
         Ok(self.proxy.receive_metrics_changed().await?.map(|_| ()))

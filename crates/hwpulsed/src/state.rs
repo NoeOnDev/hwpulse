@@ -22,6 +22,15 @@ const COALESCE: Duration = Duration::from_millis(50);
 const MIN_INTERVAL: Duration = Duration::from_millis(250);
 const MAX_INTERVAL: Duration = Duration::from_secs(60);
 
+/// How much longer every interval is while saving battery.
+pub(crate) const BATTERY_SLOWDOWN: u32 = 2;
+
+/// `interval` stretched by `slowdown`, never beyond [`MAX_INTERVAL`] unless
+/// it already was (internal subscriptions).
+fn scaled(interval: Duration, slowdown: u32) -> Duration {
+    (interval * slowdown).min(interval.max(MAX_INTERVAL))
+}
+
 /// Cost statistics of one provider.
 #[derive(Debug, Default, Clone, Copy)]
 pub(crate) struct ReadStats {
@@ -93,6 +102,8 @@ pub(crate) struct State {
     next_subscription: u32,
     /// Subscriptions or the registry changed: recompute what to read.
     dirty: bool,
+    /// Every interval is multiplied by this (1, or [`BATTERY_SLOWDOWN`]).
+    slowdown: u32,
 }
 
 impl State {
@@ -117,6 +128,7 @@ impl State {
             subscriptions: BTreeMap::new(),
             next_subscription: 1,
             dirty: true,
+            slowdown: 1,
         };
         state.refresh();
         state.rebuild();
@@ -251,6 +263,16 @@ impl State {
         self.dirty = true;
     }
 
+    /// Stretches every read and emission interval by `slowdown` (1 for
+    /// normal operation). Applies from each source's next read.
+    pub(crate) fn set_slowdown(&mut self, slowdown: u32) {
+        let slowdown = slowdown.max(1);
+        if self.slowdown != slowdown {
+            self.slowdown = slowdown;
+            self.dirty = true;
+        }
+    }
+
     /// Last value of a metric and when it was read (wall clock, ms).
     pub(crate) fn latest(&self, id: &MetricId) -> Option<(u64, Value)> {
         let entry = &self.entries[*self.by_id.get(id)?];
@@ -286,6 +308,7 @@ impl State {
             slot.interval = None;
         }
         for subscription in self.subscriptions.values() {
+            let interval = scaled(subscription.interval, self.slowdown);
             for id in &subscription.metrics {
                 let Some(&index) = self.by_id.get(id) else {
                     continue;
@@ -293,10 +316,7 @@ impl State {
                 let entry = &self.entries[index];
                 let slot = &mut self.slots[entry.slot];
                 slot.wanted[entry.local] = true;
-                slot.interval = Some(
-                    slot.interval
-                        .map_or(subscription.interval, |i| i.min(subscription.interval)),
-                );
+                slot.interval = Some(slot.interval.map_or(interval, |i| i.min(interval)));
             }
         }
         for slot in &mut self.slots {
@@ -338,6 +358,7 @@ impl State {
         }
 
         let mut emissions = Vec::new();
+        let slowdown = self.slowdown;
         for (&id, subscription) in &mut self.subscriptions {
             if !subscription.emit || subscription.next_due > horizon {
                 continue;
@@ -359,9 +380,10 @@ impl State {
                 timestamp_ms: wall_ms,
                 values,
             });
-            subscription.next_due += subscription.interval;
+            let interval = scaled(subscription.interval, slowdown);
+            subscription.next_due += interval;
             if subscription.next_due <= now {
-                subscription.next_due = now + subscription.interval;
+                subscription.next_due = now + interval;
             }
         }
 
@@ -601,6 +623,39 @@ mod tests {
         state.set_internal("@alerts", Vec::new(), 10_000, now);
         let (_, next) = state.tick(now, 8);
         assert!(next.is_none());
+    }
+
+    #[test]
+    fn battery_slowdown_stretches_reads_and_emissions() {
+        let (fake, reads) = Fake::new("a", Tier::Fast, 1);
+        let mut state = State::new(vec![Box::new(fake)]);
+        let start = Instant::now();
+        state
+            .subscribe(":1.5", &ids(&["a.m0"]), 1000, start)
+            .unwrap();
+        state.set_slowdown(BATTERY_SLOWDOWN);
+        let mut emitted = 0;
+        let mut now = start;
+        for _ in 0..40 {
+            // 10 s of 250 ms ticks.
+            emitted += state.tick(now, 0).0.len();
+            now += Duration::from_millis(250);
+        }
+        assert_eq!(reads.lock().unwrap().len(), 5, "one read every 2 s");
+        assert_eq!(emitted, 5, "one sample every 2 s");
+
+        // Back on mains power: one read per second again.
+        state.set_slowdown(1);
+        let before = reads.lock().unwrap().len();
+        for _ in 0..40 {
+            state.tick(now, 0);
+            now += Duration::from_millis(250);
+        }
+        let reads_after = reads.lock().unwrap().len() - before;
+        assert!(
+            (9..=11).contains(&reads_after),
+            "back to 1 s: {reads_after}"
+        );
     }
 
     #[test]

@@ -4,6 +4,8 @@
 //!
 //! - `$XDG_CONFIG_HOME/hwpulse/alerts.toml`: the user's alert choices,
 //!   written only when a client changes a rule.
+//! - `$XDG_CONFIG_HOME/hwpulse/daemon.toml`: daemon-wide choices (battery
+//!   saver, ADR 0007), written only when a client changes one.
 //! - `$XDG_STATE_HOME/hwpulse/counters.toml`: last values of the counters
 //!   that alerts compare against (unexpected shutdowns), written only when
 //!   one changes — a few times a year.
@@ -14,15 +16,24 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use serde::Serialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 
 use crate::alerts::{Baseline, Settings};
+
+/// Daemon-wide choices; `None` keeps the default.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub(crate) struct DaemonSettings {
+    /// Slower reads on battery (default: yes).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) battery_saver: Option<bool>,
+}
 
 /// Where the daemon's files live.
 #[derive(Debug, Clone)]
 pub(crate) struct Paths {
     pub(crate) settings: PathBuf,
+    pub(crate) daemon: PathBuf,
     pub(crate) baseline: PathBuf,
 }
 
@@ -36,8 +47,10 @@ impl Paths {
                 .filter(|p| p.is_absolute())
                 .or_else(|| home.as_ref().map(|h| h.join(fallback)))
         };
+        let config = base("XDG_CONFIG_HOME", ".config")?.join("hwpulse");
         Some(Self {
-            settings: base("XDG_CONFIG_HOME", ".config")?.join("hwpulse/alerts.toml"),
+            settings: config.join("alerts.toml"),
+            daemon: config.join("daemon.toml"),
             baseline: base("XDG_STATE_HOME", ".local/state")?.join("hwpulse/counters.toml"),
         })
     }
@@ -48,6 +61,18 @@ impl Paths {
 
     pub(crate) fn load_baseline(&self) -> Baseline {
         load(&self.baseline)
+    }
+
+    pub(crate) fn load_daemon(&self) -> DaemonSettings {
+        load(&self.daemon)
+    }
+
+    pub(crate) fn save_daemon(&self, settings: &DaemonSettings) -> std::io::Result<()> {
+        save(
+            &self.daemon,
+            "# HwPulse daemon settings. Edit with `hwpulse power` or the app.\n",
+            settings,
+        )
     }
 
     pub(crate) fn save_settings(&self, settings: &Settings) -> std::io::Result<()> {
@@ -108,6 +133,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let paths = Paths {
             settings: dir.path().join("config/hwpulse/alerts.toml"),
+            daemon: dir.path().join("config/hwpulse/daemon.toml"),
             baseline: dir.path().join("state/hwpulse/counters.toml"),
         };
         assert_eq!(paths.load_settings(), Settings::default());
@@ -131,6 +157,13 @@ mod tests {
             .insert("disk.nvme0n1.smart.unsafe_shutdowns".into(), 452.0);
         paths.save_baseline(&baseline).unwrap();
         assert_eq!(paths.load_baseline(), baseline);
+
+        assert_eq!(paths.load_daemon(), DaemonSettings::default());
+        let daemon = DaemonSettings {
+            battery_saver: Some(false),
+        };
+        paths.save_daemon(&daemon).unwrap();
+        assert_eq!(paths.load_daemon(), daemon);
 
         std::fs::write(&paths.settings, "rules = 3").unwrap();
         assert_eq!(paths.load_settings(), Settings::default());
