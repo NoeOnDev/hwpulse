@@ -18,8 +18,10 @@ mod devices;
 mod disk;
 mod display;
 mod firmware;
+mod hidpp;
 mod hwmon;
 mod igpu;
+mod logitech;
 mod memory;
 mod network;
 mod nvidia;
@@ -238,6 +240,10 @@ pub fn discover(options: &DiscoveryOptions) -> Vec<Box<dyn Provider>> {
         add(
             Ok(Some(Box::new(audio::spawn(Arc::clone(changes))))),
             "audio",
+        );
+        add(
+            Ok(Some(Box::new(logitech::spawn(Arc::clone(changes))))),
+            "logitech",
         );
     }
     if options.privileged {

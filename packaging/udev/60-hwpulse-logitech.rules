@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Lets the user of the active local session open the hidraw node of
+# Logitech devices connected over Bluetooth, so HwPulse can read their
+# settings with HID++ (read-only). Same scope as solaar's rule, limited to
+# Bluetooth (bus 0005, vendor 046D).
+ACTION=="remove", GOTO="hwpulse_logitech_end"
+SUBSYSTEM!="hidraw", GOTO="hwpulse_logitech_end"
+KERNELS=="0005:046D:*", TAG+="uaccess"
+LABEL="hwpulse_logitech_end"

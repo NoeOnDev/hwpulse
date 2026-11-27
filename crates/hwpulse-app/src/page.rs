@@ -134,6 +134,8 @@ fn layout(metric: &Metric, overview: bool) -> Layout {
     }
     // Inventories and slowly-changing health data read better as a list.
     let listed = metric.id.contains(".smart.")
+        // Peripheral settings (DPI, backlight…) rarely change; batteries are charted.
+        || (metric.category == Some(Category::Peripherals) && !metric.id.ends_with(".battery"))
         || matches!(
             metric.category,
             Some(Category::Audio | Category::Displays | Category::Devices | Category::System)
@@ -354,6 +356,7 @@ fn detail_title(group: &str) -> &'static str {
         "audio" => "Audio",
         "display" => "Pantallas",
         "bluetooth" => "Bluetooth",
+        "peripheral" => "Ajustes de los periféricos",
         _ => "Detalles",
     }
 }

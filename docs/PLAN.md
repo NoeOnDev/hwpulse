@@ -253,6 +253,8 @@ Pendiente: la autoprueba SMART necesita la contraseña de administrador (polkit 
 
 **Hecho cuando:** los datos coinciden con `solaar show` y consultar un dispositivo dormido no lo despierta en bucle.
 
+**Estado (2026-11-27):** completada (solo lectura). Cliente HID++ 2.0 propio (`hidpp.rs`) para dispositivos Logitech conectados directamente por Bluetooth: firmware, DPI, SmartShift y fuerza de la rueda, desplazamiento, háptica, retroiluminación, teclas Fn, canal Easy-Switch y equipos emparejados; mismos datos que `solaar show` en el MX Master 4 y el MX Keys Mini. Cada dispositivo se lee una sola vez al conectarse (evento `hidraw` de udev); si no responde (dormido) se reintenta a los 1, 5 y 15 minutos y luego se espera a la próxima conexión. HwPulse nunca escribe en el dispositivo (solaar, en cambio, reescribe el nombre del equipo emparejado si no coincide). El paquete instala una regla udev que da acceso a esos nodos al usuario de la sesión activa, igual que solaar pero limitada a Bluetooth. Pendiente: receptores Unifying/Bolt (USB) y cambiar ajustes desde la app.
+
 ### Fase 7 — Pulido y extras
 - Alertas con notificaciones: temperaturas, salud del SSD, batería baja de periféricos, apagados inesperados nuevos.
 - Perfiles automáticos con batería, exportación del historial, preferencias de la app.

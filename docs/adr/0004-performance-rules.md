@@ -57,4 +57,8 @@ El RSS de la app cuenta librerías compartidas con el resto del escritorio (GTK,
 
 BlueZ, UDisks2, fwupd y PipeWire funcionan por eventos (no se consultan periódicamente) y udev se escucha desde un hilo bloqueado sin consumo. Con la barra suscrita: **0,02–0,04 % de CPU** y 4,6–7,5 despertares/s, igual que antes. Memoria: 29,9 MiB con NVML cargado; sin NVML, unos **11 MB** (PipeWire añade ~1,1 MB de librerías y hay dos hilos más), 1 MB por encima del presupuesto de 10 MB. Queda como decisión: subir el presupuesto o arrancar los vigilantes de audio y Bluetooth solo cuando se pidan sus métricas.
 
+### Periféricos Logitech (Fase 6)
+
+HID++ obliga a enviar peticiones al dispositivo inalámbrico, lo que gasta su batería. Por eso cada dispositivo se lee **una vez al conectarse**, con 1,5 s de espera máxima por respuesta, y nunca de forma periódica. El hilo que espera los eventos `hidraw` de udev no consume CPU. Con todo activo: 0,07 % de CPU y 4,5 despertares/s con la barra suscrita.
+
 Coste por lectura observado (`hwpulse stats`): CPU 130 µs, memoria 16 µs, disco 27 µs, iGPU 11 µs, NVIDIA 329 µs, sensores `hwmon` 1,9 ms (ACPI y WMI) y temperaturas NVMe 8 ms (el SSD sale de reposo), estas dos últimas en niveles lentos y la NVMe solo con actividad de disco.

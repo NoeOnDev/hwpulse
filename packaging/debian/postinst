@@ -14,6 +14,11 @@ if [ "$1" = "configure" ]; then
         # Pick up the new binary in running user sessions.
         systemctl --global daemon-reload >/dev/null 2>&1 || true
     fi
+    # Apply the Logitech hidraw access rule to devices already connected.
+    if command -v udevadm >/dev/null 2>&1; then
+        udevadm control --reload-rules >/dev/null 2>&1 || true
+        udevadm trigger --subsystem-match=hidraw --action=change >/dev/null 2>&1 || true
+    fi
 fi
 
 exit 0

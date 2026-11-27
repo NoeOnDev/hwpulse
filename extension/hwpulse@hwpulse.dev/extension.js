@@ -50,7 +50,7 @@ const SUMMARY = [
         ],
     },
     {title: 'Audio', patterns: ['audio.playing', 'audio.recording']},
-    {title: 'Periféricos', patterns: ['peripheral.*']},
+    {title: 'Periféricos', patterns: ['peripheral.*.battery']},
 ];
 
 function setAlert(actor, className) {
