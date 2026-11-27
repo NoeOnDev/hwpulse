@@ -4,7 +4,9 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import {alertClass, formatValue, matches, resolve, shortTag} from '../hwpulse@hwpulse.dev/format.js';
+import {
+    alertClass, formatValue, gpuStateOf, groupForPanel, matches, panelGroupKey, resolve, shortTag, summaryRows, summaryText,
+} from '../hwpulse@hwpulse.dev/format.js';
 
 const metric = (id, unit, label = '') => ({id, unit, label});
 
@@ -61,4 +63,60 @@ test('alerts', () => {
     assert.equal(alertClass(temp, 95, thresholds), 'hwpulse-critical');
     assert.equal(alertClass(metric('peripheral.mx_keys_mini.battery', 'percent'), 10, thresholds), 'hwpulse-warning');
     assert.equal(alertClass(metric('cpu.usage', 'percent'), 10, thresholds), null);
+});
+
+test('panel groups split GPUs by device', () => {
+    assert.equal(panelGroupKey(metric('gpu.nvidia0.usage', 'percent')), panelGroupKey(metric('gpu.nvidia0.temp', 'celsius')));
+    assert.notEqual(panelGroupKey(metric('gpu.amd0.temp', 'celsius')), panelGroupKey(metric('gpu.nvidia0.temp', 'celsius')));
+    assert.equal(panelGroupKey(metric('cpu.usage', 'percent')), 'CPU');
+    const metrics = [metric('gpu.nvidia0.state', 'none'), metric('gpu.nvidia0.temp', 'celsius')];
+    assert.equal(gpuStateOf(metrics[1], metrics).id, 'gpu.nvidia0.state');
+    assert.equal(gpuStateOf(metric('cpu.usage', 'percent'), metrics), null);
+});
+
+test('summary has one row per component', () => {
+    const metrics = [
+        metric('cpu.usage', 'percent'), metric('cpu.load.1', 'none'), metric('cpu.package.temp', 'celsius'),
+        metric('memory.usage', 'percent'), metric('memory.used', 'bytes'), metric('memory.available', 'bytes'),
+        metric('gpu.intel0.busy', 'percent'), metric('gpu.intel0.freq', 'megahertz'),
+        metric('gpu.nvidia0.state', 'none'), metric('gpu.nvidia0.temp', 'celsius'), metric('gpu.nvidia0.usage', 'percent'),
+        metric('disk.nvme0n1.read', 'bytes_per_second'), metric('disk.nvme0n1.smart.health', 'none'),
+        metric('hwmon.acpitz.temp1', 'celsius'), metric('hwmon.hp.fan1', 'rpm'), metric('hwmon.hp.fan2', 'rpm'),
+        metric('peripheral.mx_master_4.battery', 'percent', 'Batería: MX Master 4'),
+        metric('peripheral.mx_master_4.dpi', 'none'),
+    ];
+    const rows = summaryRows(metrics);
+    assert.deepEqual(rows.map(r => r.title), ['Procesador', 'Memoria', 'iGPU Intel', 'GPU NVIDIA', 'SSD', 'Ventiladores', 'MX Master 4']);
+    assert.deepEqual(rows[0].items.map(m => m.id), ['cpu.usage', 'cpu.package.temp']);
+    assert.deepEqual(rows[3].items.map(m => m.id), ['gpu.nvidia0.usage', 'gpu.nvidia0.temp']);
+    assert.equal(rows[3].state.id, 'gpu.nvidia0.state');
+    assert.equal(rows[2].state, null);
+    assert.deepEqual(rows[5].items.map(m => m.id), ['hwmon.hp.fan1', 'hwmon.hp.fan2']);
+});
+
+test('panel keeps each group together', () => {
+    const metrics = ['gpu.amd0.usage', 'gpu.amd1.usage', 'cpu.usage', 'gpu.amd0.temp', 'gpu.amd1.temp', 'cpu.package.temp']
+        .map(id => metric(id, 'percent'));
+    assert.deepEqual(groupForPanel(metrics).map(m => m.id), [
+        'gpu.amd0.usage', 'gpu.amd0.temp', 'gpu.amd1.usage', 'gpu.amd1.temp', 'cpu.usage', 'cpu.package.temp',
+    ]);
+});
+
+test('devices of the same kind are numbered', () => {
+    const metrics = [
+        metric('gpu.amd0.usage', 'percent'), metric('gpu.amd1.usage', 'percent'), metric('gpu.intel0.busy', 'percent'),
+        metric('disk.nvme0n1.temp', 'celsius'), metric('disk.sda.temp', 'celsius'),
+    ];
+    assert.deepEqual(summaryRows(metrics).map(r => r.title), ['GPU AMD 1', 'GPU AMD 2', 'iGPU Intel', 'SSD nvme0n1', 'Disco sda']);
+});
+
+test('summary values', () => {
+    assert.equal(summaryText(metric('disk.nvme0n1.read', 'bytes_per_second'), 2048), '↓ 2.0 KiB/s');
+    assert.equal(summaryText(metric('disk.nvme0n1.write', 'bytes_per_second'), 0), '↑ 0 B/s');
+    assert.equal(summaryText(metric('battery.bat0.rate', 'watts'), 0), null);
+    assert.equal(summaryText(metric('battery.bat0.time_to_empty', 'seconds'), 0), null);
+    assert.equal(summaryText(metric('battery.bat0.rate', 'watts'), undefined), null);
+    assert.equal(summaryText(metric('cpu.usage', 'percent'), undefined), '—');
+    assert.equal(summaryText(metric('battery.bat0.rate', 'watts'), 12.4), '12 W');
+    assert.equal(summaryText(metric('cpu.package.temp', 'celsius'), 71.2), '71°');
 });

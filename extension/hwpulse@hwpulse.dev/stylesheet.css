@@ -24,7 +24,6 @@
 
 .hwpulse-menu-value {
     font-feature-settings: "tnum";
-    padding-left: 24px;
 }
 
 .hwpulse-warning {
@@ -34,4 +33,23 @@
 .hwpulse-critical {
     color: #ff7b63;
     font-weight: bold;
+}
+
+/* A sleeping GPU; italic rather than a colour, so it reads on light and
+   dark panels alike. */
+.hwpulse-dim {
+    font-style: italic;
+    font-weight: normal;
+}
+
+.hwpulse-summary-row {
+    spacing: 18px;
+}
+
+.hwpulse-summary-title {
+    font-weight: bold;
+}
+
+.hwpulse-summary-values {
+    spacing: 14px;
 }

@@ -22,7 +22,16 @@ pub(crate) enum PageKind {
 }
 
 impl PageKind {
-    /// ASCII name for file names (`cpu`, `resumen`).
+    /// Parses a [`PageKind::slug`] (`--page` on the command line).
+    pub(crate) fn from_slug(name: &str) -> Option<Self> {
+        match name {
+            "resumen" => Some(PageKind::Overview),
+            "procesos" => Some(PageKind::Processes),
+            _ => Category::from_wire(name).map(PageKind::Category),
+        }
+    }
+
+    /// ASCII name for file names and `--page` (`cpu`, `resumen`).
     pub(crate) fn slug(self) -> &'static str {
         match self {
             PageKind::Overview => "resumen",

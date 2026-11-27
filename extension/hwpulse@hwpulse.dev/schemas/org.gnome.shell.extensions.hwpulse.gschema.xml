@@ -9,7 +9,7 @@
 
   <schema id="org.gnome.shell.extensions.hwpulse" path="/org/gnome/shell/extensions/hwpulse/">
     <key name="panel-metrics" type="as">
-      <default>['cpu.usage', 'cpu.package.temp', 'memory.usage', 'gpu.*.temp']</default>
+      <default>['cpu.usage', 'cpu.package.temp', 'memory.usage', 'gpu.*.usage', 'gpu.*.temp']</default>
       <summary>Métricas de la barra</summary>
       <description>Identificadores o patrones con * de las métricas que se muestran en la barra superior, en este orden.</description>
     </key>

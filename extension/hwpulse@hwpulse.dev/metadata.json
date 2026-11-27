@@ -1,7 +1,7 @@
 {
     "uuid": "hwpulse@hwpulse.dev",
     "name": "HwPulse",
-    "description": "Temperaturas, uso y consumo del hardware en la barra superior, con un resumen completo al hacer clic. Requiere el daemon de HwPulse.",
+    "description": "Temperaturas, uso y consumo del hardware en la barra superior, con un resumen al hacer clic. Requiere el daemon de HwPulse.",
     "shell-version": [
         "46"
     ],

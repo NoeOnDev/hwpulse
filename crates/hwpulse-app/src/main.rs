@@ -11,8 +11,12 @@ mod prefs;
 mod processes;
 mod window;
 
+use std::ffi::OsString;
+
 use adw::prelude::*;
-use gtk::glib;
+use gtk::{gio, glib};
+
+use crate::page::PageKind;
 
 const APP_ID: &str = "dev.hwpulse.HwPulse";
 
@@ -34,8 +38,69 @@ fn main() -> glib::ExitCode {
     };
     let _context = runtime.enter();
 
-    let app = adw::Application::builder().application_id(APP_ID).build();
-    // A second launch (e.g. from the panel menu) presents the open window.
-    app.connect_activate(window::present);
+    let app = adw::Application::builder()
+        .application_id(APP_ID)
+        .flags(gio::ApplicationFlags::HANDLES_COMMAND_LINE)
+        .build();
+    // A second launch (e.g. from the panel menu) reaches this instance: it
+    // presents the open window, on the requested page if there is one.
+    app.connect_command_line(|app, command_line| {
+        let page = requested_page(&command_line.arguments()).or_else(|| {
+            std::env::var("HWPULSE_PAGE")
+                .ok()
+                .and_then(|name| PageKind::from_slug(&name))
+        });
+        window::present(app, page);
+        glib::ExitCode::SUCCESS
+    });
+    app.connect_activate(|app| window::present(app, None));
     app.run()
+}
+
+/// The page named by `--page=<slug>` or `--page <slug>`, if valid.
+fn requested_page(arguments: &[OsString]) -> Option<PageKind> {
+    let mut arguments = arguments.iter().skip(1).filter_map(|a| a.to_str());
+    while let Some(argument) = arguments.next() {
+        let name = match argument.strip_prefix("--page") {
+            Some("") => arguments.next(),
+            Some(rest) => rest.strip_prefix('='),
+            None => None,
+        };
+        if let Some(page) = name.and_then(PageKind::from_slug) {
+            return Some(page);
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use hwpulse_core::Category;
+
+    use super::*;
+
+    fn page(arguments: &[&str]) -> Option<PageKind> {
+        let arguments: Vec<OsString> = arguments.iter().map(OsString::from).collect();
+        requested_page(&arguments)
+    }
+
+    #[test]
+    fn page_argument() {
+        assert_eq!(page(&["hwpulse-app"]), None);
+        assert_eq!(
+            page(&["hwpulse-app", "--page=gpu"]),
+            Some(PageKind::Category(Category::Gpu))
+        );
+        assert_eq!(
+            page(&["hwpulse-app", "--page", "procesos"]),
+            Some(PageKind::Processes)
+        );
+        assert_eq!(
+            page(&["hwpulse-app", "--page=resumen"]),
+            Some(PageKind::Overview)
+        );
+        assert_eq!(page(&["hwpulse-app", "--page=nada"]), None);
+        assert_eq!(page(&["hwpulse-app", "--page"]), None);
+        assert_eq!(page(&["hwpulse-app", "--pages=gpu"]), None);
+    }
 }

@@ -177,3 +177,155 @@ export function alertClass(metric, value, temperature) {
         return 'hwpulse-warning';
     return null;
 }
+
+/**
+ * Key that groups consecutive panel metrics under one tag. GPUs also
+ * group by device, so two GPUs never share a tag.
+ *
+ * @param {object} metric `{id, label}`
+ * @returns {string}
+ */
+export function panelGroupKey(metric) {
+    const [group, device] = metric.id.split('.');
+    return group === 'gpu' ? `${shortTag(metric)}|${device}` : shortTag(metric);
+}
+
+/**
+ * Panel metrics with each group's metrics together, in the order each
+ * group first appears: `gpu.*.usage, gpu.*.temp` with two GPUs gives
+ * "GPU 3% 45° GPU 10% 50°" instead of alternating tags.
+ *
+ * @param {object[]} metrics resolved panel metrics
+ * @returns {object[]}
+ */
+export function groupForPanel(metrics) {
+    const groups = new Map();
+    for (const metric of metrics) {
+        const key = panelGroupKey(metric);
+        if (!groups.has(key))
+            groups.set(key, []);
+        groups.get(key).push(metric);
+    }
+    return [...groups.values()].flat();
+}
+
+/**
+ * The power-state metric of the GPU that `metric` belongs to, if any.
+ *
+ * @param {object} metric `{id}`
+ * @param {object[]} metrics from ListMetrics
+ * @returns {object|null}
+ */
+export function gpuStateOf(metric, metrics) {
+    const [group, device] = metric.id.split('.');
+    if (group !== 'gpu')
+        return null;
+    return metrics.find(m => m.id === `gpu.${device}.state`) ?? null;
+}
+
+const VENDORS = {nvidia: 'GPU NVIDIA', amd: 'GPU AMD', intel: 'iGPU Intel'};
+
+/**
+ * Rows of the menu summary: one per component, each with a few key values.
+ * `fields` are the parts of the id after `<group>.<device>.` for per-device
+ * rows, or whole patterns for fixed rows.
+ */
+const SUMMARY_ROWS = [
+    {title: 'Procesador', fields: ['cpu.usage', 'cpu.package.temp', 'cpu.power', 'cpu.freq']},
+    {title: 'Memoria', fields: ['memory.usage', 'memory.used']},
+    {title: 'Swap', fields: ['memory.swap.usage']},
+    {group: 'gpu', fields: ['usage', 'busy', 'temp', 'power', 'vram_used']},
+    {group: 'disk', fields: ['temp', 'read', 'write']},
+    {group: 'battery', fields: ['percent', 'state', 'rate', 'time_to_empty']},
+    {title: 'Ventiladores', fields: ['hwmon.*.fan*']},
+    {group: 'peripheral', fields: ['battery']},
+];
+
+function deviceTitle(group, device, metric, count) {
+    const suffix = count > 1 ? ` ${device}` : '';
+    switch (group) {
+    case 'gpu': {
+        const vendor = device.replace(/\d+$/, '');
+        const number = Number(device.slice(vendor.length)) + 1;
+        return `${VENDORS[vendor] ?? 'GPU'}${count > 1 ? ` ${number}` : ''}`;
+    }
+    case 'disk':
+        return `${device.startsWith('nvme') ? 'SSD' : 'Disco'}${suffix}`;
+    case 'battery':
+        return `Batería${suffix}`;
+    case 'peripheral':
+        return metric.label.replace(/^Batería: /, '');
+    default:
+        return device;
+    }
+}
+
+function deviceRows(spec, metrics) {
+    const devices = new Map();
+    for (const metric of metrics) {
+        const [group, device, ...rest] = metric.id.split('.');
+        if (group !== spec.group)
+            continue;
+        if (!devices.has(device))
+            devices.set(device, new Map());
+        devices.get(device).set(rest.join('.'), metric);
+    }
+    const rows = [];
+    for (const [device, fields] of devices) {
+        const items = spec.fields.map(field => fields.get(field)).filter(Boolean);
+        if (items.length === 0)
+            continue;
+        // GPUs of the same vendor are told apart by number ("GPU AMD 2"),
+        // other devices by name when there are several.
+        const vendor = device.replace(/\d+$/, '');
+        const sameKind = spec.group === 'gpu'
+            ? [...devices.keys()].filter(d => d.replace(/\d+$/, '') === vendor).length
+            : devices.size;
+        rows.push({
+            title: deviceTitle(spec.group, device, items[0], sameKind),
+            items,
+            state: fields.get('state') && spec.group === 'gpu' ? fields.get('state') : null,
+        });
+    }
+    return rows;
+}
+
+/**
+ * The menu summary for the available metrics: `[{title, items, state}]`,
+ * where `items` are the metrics shown in the row and `state`, for GPUs, the
+ * power-state metric (a sleeping GPU shows "En reposo" instead).
+ *
+ * @param {object[]} metrics from ListMetrics
+ * @returns {object[]}
+ */
+export function summaryRows(metrics) {
+    const rows = [];
+    for (const spec of SUMMARY_ROWS) {
+        if (spec.group) {
+            rows.push(...deviceRows(spec, metrics));
+            continue;
+        }
+        const items = resolve(spec.fields, metrics);
+        if (items.length > 0)
+            rows.push({title: spec.title, items, state: null});
+    }
+    return rows;
+}
+
+/**
+ * Text of one value in a summary row, or null to hide it (a battery that
+ * is not discharging has no rate or time left).
+ *
+ * @param {object} metric `{id, unit}`
+ * @param {number|string|undefined} value
+ * @returns {string|null}
+ */
+export function summaryText(metric, value) {
+    const optional = metric.id.startsWith('battery.') && (metric.unit === 'watts' || metric.unit === 'seconds');
+    if (optional && !value)
+        return null;
+    const text = formatValue(metric, value, true);
+    if (metric.id.startsWith('disk.') && metric.unit === 'bytes_per_second')
+        return `${metric.id.endsWith('.read') ? '↓' : '↑'} ${text}`;
+    return text;
+}

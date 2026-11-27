@@ -26,6 +26,10 @@ Es la única vez que se pide la contraseña. Después, recarga GNOME Shell (Alt+
 gnome-extensions enable hwpulse@hwpulse.dev
 ```
 
+## La barra y su menú
+
+La barra muestra el uso y la temperatura del procesador, el uso de la RAM y el uso y la temperatura de la GPU; si la GPU dedicada está en reposo pone "reposo". Se cambia en las preferencias de la extensión. Al hacer clic se abre un resumen con una fila por componente; al pulsar una fila se abre la app en esa página.
+
 ## Probarlo durante el desarrollo
 
 Sin empaquetar, para tu usuario y sin el servicio con privilegios:

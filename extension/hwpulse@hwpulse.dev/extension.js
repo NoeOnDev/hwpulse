@@ -6,11 +6,13 @@
 // D-Bus; it never reads hardware or computes anything itself, because it
 // runs inside the compositor and any heavy work would stall the desktop.
 // It subscribes to the panel metrics while enabled and to the summary only
-// while the menu is open. GNOME disables extensions on the lock screen, so
+// while the menu is open. The menu shows one row per component with its key
+// values; clicking a row opens that page of the app, where the details live. GNOME disables extensions on the lock screen, so
 // locking cancels every subscription.
 
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import St from 'gi://St';
 
@@ -20,38 +22,13 @@ import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
 import {DaemonClient} from './dbus.js';
-import {alertClass, formatValue, resolve, shortTag} from './format.js';
+import {
+    alertClass, formatValue, gpuStateOf, groupForPanel, panelGroupKey, resolve, shortTag, summaryRows, summaryText,
+} from './format.js';
 
 const APP_ID = 'dev.hwpulse.HwPulse.desktop';
 const SUMMARY_INTERVAL_MS = 1000;
-const ALERT_CLASSES = ['hwpulse-warning', 'hwpulse-critical'];
-
-/** Sections of the menu summary, in order. */
-const SUMMARY = [
-    {title: 'Procesador', patterns: ['cpu.usage', 'cpu.freq', 'cpu.package.temp', 'cpu.power', 'cpu.load.1']},
-    {title: 'Memoria', patterns: ['memory.usage', 'memory.used', 'memory.available', 'memory.swap.usage']},
-    {
-        title: 'Gráficos',
-        patterns: [
-            'gpu.*.state', 'gpu.*.usage', 'gpu.*.busy', 'gpu.*.render', 'gpu.*.video',
-            'gpu.*.temp', 'gpu.*.power', 'gpu.*.vram_used',
-        ],
-    },
-    {
-        title: 'Almacenamiento',
-        patterns: ['disk.*.smart.health', 'disk.*.smart.percent_used', 'disk.*.temp', 'disk.*.read', 'disk.*.write'],
-    },
-    {title: 'Sensores', patterns: ['hwmon.*']},
-    {
-        title: 'Energía',
-        patterns: [
-            'power.system', 'battery.*.percent', 'battery.*.state', 'battery.*.rate',
-            'battery.*.health', 'power.*.online',
-        ],
-    },
-    {title: 'Audio', patterns: ['audio.playing', 'audio.recording']},
-    {title: 'Periféricos', patterns: ['peripheral.*.battery']},
-];
+const ALERT_CLASSES = ['hwpulse-warning', 'hwpulse-critical', 'hwpulse-dim'];
 
 function setAlert(actor, className) {
     for (const name of ALERT_CLASSES) {
@@ -71,7 +48,9 @@ class HwPulseIndicator extends PanelMenu.Button {
         this._metrics = [];
         this._panelItems = new Map();
         this._panelGroups = [];
+        this._panelStates = new Map();
         this._summaryValues = new Map();
+        this._summaryStates = new Map();
         this._panelSubscription = null;
         this._summarySubscription = null;
         this._destroyed = false;
@@ -145,6 +124,7 @@ class HwPulseIndicator extends PanelMenu.Button {
             group.destroy();
         this._panelGroups = [];
         this._panelItems.clear();
+        this._panelStates.clear();
     }
 
     _rebuildPanel() {
@@ -152,21 +132,27 @@ class HwPulseIndicator extends PanelMenu.Button {
         this._panelSubscription = null;
         this._clearPanel();
 
-        const selected = resolve(this._settings.get_strv('panel-metrics'), this._metrics);
+        const selected = groupForPanel(resolve(this._settings.get_strv('panel-metrics'), this._metrics));
         const showTags = this._settings.get_boolean('show-tags');
         this._idleIcon.visible = selected.length === 0;
-        // Consecutive metrics of the same component share one tag:
+        // The metrics of one component share one tag:
         // "CPU 9% 68°" instead of "CPU 9% CPU 68°".
         let group = null;
-        let groupTag = null;
+        let groupKey = null;
+        let sleep = null;
         for (const metric of selected) {
-            const tag = shortTag(metric);
-            if (group === null || tag !== groupTag) {
+            const key = panelGroupKey(metric);
+            if (group === null || key !== groupKey) {
                 group = new St.BoxLayout({style_class: 'hwpulse-panel-item'});
-                groupTag = tag;
+                groupKey = key;
+                // A sleeping GPU shows "reposo" instead of dashes.
+                const state = gpuStateOf(metric, this._metrics);
+                sleep = state ? {items: [], suspended: false} : null;
+                if (state)
+                    this._panelStates.set(state.id, sleep);
                 if (showTags) {
                     group.add_child(new St.Label({
-                        text: tag,
+                        text: shortTag(metric),
                         style_class: 'hwpulse-tag',
                         y_align: Clutter.ActorAlign.CENTER,
                     }));
@@ -180,13 +166,16 @@ class HwPulseIndicator extends PanelMenu.Button {
                 y_align: Clutter.ActorAlign.CENTER,
             });
             group.add_child(value);
-            this._panelItems.set(metric.id, {metric, value, text: '—'});
+            const item = {metric, value, text: '—', sleep};
+            sleep?.items.push(item);
+            this._panelItems.set(metric.id, item);
         }
         if (selected.length === 0)
             return;
 
+        const ids = [...new Set([...selected.map(m => m.id), ...this._panelStates.keys()])];
         const intervalMs = this._settings.get_uint('panel-interval') * 1000;
-        this._client.subscribe(selected.map(m => m.id), intervalMs, values => this._updatePanel(values))
+        this._client.subscribe(ids, intervalMs, values => this._updatePanel(values))
             .then(subscription => {
                 if (this._destroyed)
                     this._client.unsubscribe(subscription);
@@ -205,7 +194,21 @@ class HwPulseIndicator extends PanelMenu.Button {
 
     _updatePanel(values) {
         const thresholds = this._thresholds();
+        for (const [id, sleep] of this._panelStates) {
+            const suspended = values[id] === 'suspended';
+            if (!(id in values) || suspended === sleep.suspended)
+                continue;
+            sleep.suspended = suspended;
+            sleep.items.forEach((item, index) => {
+                item.value.visible = !suspended || index === 0;
+                item.text = suspended && index === 0 ? 'reposo' : '—';
+                item.value.text = item.text;
+                setAlert(item.value, suspended && index === 0 ? 'hwpulse-dim' : null);
+            });
+        }
         for (const [id, item] of this._panelItems) {
+            if (item.sleep?.suspended)
+                continue;
             const text = formatValue(item.metric, values[id], true);
             // Only touch actors whose text changed: every change relayouts the panel.
             if (text !== item.text) {
@@ -217,8 +220,21 @@ class HwPulseIndicator extends PanelMenu.Button {
     }
 
     _buildMenuFooter() {
+        // The summary scrolls when it does not fit (a small screen, many
+        // peripherals or disks); the menu itself is capped at the screen.
         this._summarySection = new PopupMenu.PopupMenuSection();
-        this.menu.addMenuItem(this._summarySection);
+        const scroll = this._scroll = new St.ScrollView({
+            style_class: 'hwpulse-summary',
+            hscrollbar_policy: St.PolicyType.NEVER,
+            vscrollbar_policy: St.PolicyType.AUTOMATIC,
+            overlay_scrollbars: true,
+            y_expand: true,
+        });
+        scroll.set_child(this._summarySection.actor);
+        const holder = new PopupMenu.PopupMenuSection();
+        holder.actor.add_child(scroll);
+        holder.addMenuItem(this._summarySection);
+        this.menu.addMenuItem(holder);
 
         this._statusItem = new PopupMenu.PopupMenuItem('', {reactive: false});
         this._statusItem.visible = false;
@@ -226,11 +242,28 @@ class HwPulseIndicator extends PanelMenu.Button {
 
         this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
         // Shown only while the app is installed (checked each time the menu opens).
-        this._openAppItem = this.menu.addAction('Abrir HwPulse', () => {
-            Gio.DesktopAppInfo.new(APP_ID)?.launch([], null);
-        });
+        this._openAppItem = this.menu.addAction('Abrir HwPulse', () => this._openApp(null));
         this._openAppItem.visible = false;
         this.menu.addAction('Preferencias', () => this._extension.openPreferences());
+    }
+
+    /** Opens the app, on the page of `category` if given (`--page`). */
+    _openApp(category) {
+        const app = Gio.DesktopAppInfo.new(APP_ID);
+        if (app === null)
+            return;
+        const context = global.create_app_launch_context(0, -1);
+        try {
+            if (category === null) {
+                app.launch([], context);
+                return;
+            }
+            const command = `${GLib.shell_quote(app.get_executable())} --page=${GLib.shell_quote(category)}`;
+            Gio.AppInfo.create_from_commandline(command, 'HwPulse', Gio.AppInfoCreateFlags.NONE)
+                .launch([], context);
+        } catch (error) {
+            console.warn(`HwPulse: cannot open the app: ${error.message}`);
+        }
     }
 
     _onMenuToggled(open) {
@@ -241,30 +274,48 @@ class HwPulseIndicator extends PanelMenu.Button {
         this._openAppItem.visible = Gio.DesktopAppInfo.new(APP_ID) !== null;
 
         this._summarySection.removeAll();
+        // Each opening starts at the top (St 46 has `vadjustment`, older `vscroll`).
+        (this._scroll.vadjustment ?? this._scroll.vscroll?.adjustment)?.set_value(0);
         this._summaryValues.clear();
+        this._summaryStates.clear();
         const ids = [];
-        for (const section of SUMMARY) {
-            const metrics = resolve(section.patterns, this._metrics);
-            if (metrics.length === 0)
-                continue;
-            this._summarySection.addMenuItem(new PopupMenu.PopupSeparatorMenuItem(section.title));
-            for (const metric of metrics) {
-                const row = new PopupMenu.PopupBaseMenuItem({reactive: false, can_focus: false});
-                row.add_child(new St.Label({
-                    text: metric.label,
-                    x_expand: true,
-                    y_align: Clutter.ActorAlign.CENTER,
-                }));
+        for (const row of summaryRows(this._metrics)) {
+            const item = new PopupMenu.PopupBaseMenuItem({style_class: 'hwpulse-summary-row'});
+            const page = row.items[0].category;
+            item.connect('activate', () => this._openApp(page));
+            item.add_child(new St.Label({
+                text: row.title,
+                style_class: 'hwpulse-summary-title',
+                x_expand: true,
+                y_align: Clutter.ActorAlign.CENTER,
+            }));
+            const box = new St.BoxLayout({style_class: 'hwpulse-summary-values', x_align: Clutter.ActorAlign.END});
+            row.items.forEach(metric => {
                 const value = new St.Label({
                     text: '—',
                     style_class: 'hwpulse-menu-value',
                     y_align: Clutter.ActorAlign.CENTER,
                 });
-                row.add_child(value);
-                this._summarySection.addMenuItem(row);
-                this._summaryValues.set(metric.id, {metric, value});
+                box.add_child(value);
+                const text = summaryText(metric, undefined);
+                value.visible = text !== null;
+                const entry = {metric, value, text, stateId: row.state?.id ?? null};
+                this._summaryValues.set(metric.id, entry);
                 ids.push(metric.id);
+            });
+            if (row.state) {
+                const sleeping = new St.Label({
+                    text: 'En reposo',
+                    style_class: 'hwpulse-menu-value hwpulse-dim',
+                    visible: false,
+                    y_align: Clutter.ActorAlign.CENTER,
+                });
+                box.add_child(sleeping);
+                this._summaryStates.set(row.state.id, {sleeping, suspended: false});
+                ids.push(row.state.id);
             }
+            item.add_child(box);
+            this._summarySection.addMenuItem(item);
         }
         if (ids.length === 0)
             return;
@@ -290,14 +341,23 @@ class HwPulseIndicator extends PanelMenu.Button {
 
     _updateSummary(values) {
         const thresholds = this._thresholds();
-        for (const [id, {metric, value}] of this._summaryValues) {
-            if (!(id in values))
-                continue;
-            const text = formatValue(metric, values[id]);
-            if (value.text !== text) {
-                value.text = text;
-                setAlert(value, alertClass(metric, values[id], thresholds));
+        for (const [id, state] of this._summaryStates) {
+            if (id in values) {
+                state.suspended = values[id] === 'suspended';
+                state.sleeping.visible = state.suspended;
             }
+        }
+        for (const [id, entry] of this._summaryValues) {
+            if (id in values) {
+                const text = summaryText(entry.metric, values[id]);
+                if (text !== null && text !== entry.text) {
+                    entry.value.text = text;
+                    setAlert(entry.value, alertClass(entry.metric, values[id], thresholds));
+                }
+                entry.text = text;
+            }
+            const suspended = entry.stateId !== null && this._summaryStates.get(entry.stateId).suspended;
+            entry.value.visible = entry.text !== null && !suspended;
         }
     }
 
@@ -309,6 +369,8 @@ class HwPulseIndicator extends PanelMenu.Button {
         this._client.destroy();
         this._panelItems.clear();
         this._summaryValues.clear();
+        this._summaryStates.clear();
+        this._panelStates.clear();
         this._settings = null;
         super.destroy();
     }

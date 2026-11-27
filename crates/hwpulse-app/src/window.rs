@@ -51,6 +51,8 @@ struct State {
     title: Option<adw::WindowTitle>,
     /// The Processes page, while it is the visible one.
     processes: Option<Rc<ProcessesView>>,
+    /// Page asked for on the command line before the sidebar was built.
+    requested: Option<PageKind>,
 }
 
 struct MainWindow {
@@ -63,14 +65,24 @@ struct MainWindow {
     state: RefCell<State>,
 }
 
-/// Shows the existing window or creates it.
-pub(crate) fn present(app: &adw::Application) {
-    if let Some(window) = app.active_window() {
-        window.present();
+thread_local! {
+    /// The open window, if any (it keeps itself alive until destroyed).
+    static WINDOW: RefCell<Weak<MainWindow>> = const { RefCell::new(Weak::new()) };
+}
+
+/// Shows the existing window or creates it, on `page` if given.
+pub(crate) fn present(app: &adw::Application, page: Option<PageKind>) {
+    if let Some(window) = WINDOW.with(|window| window.borrow().upgrade()) {
+        if let Some(page) = page {
+            window.open(page);
+        }
+        window.root.present();
         return;
     }
     load_css();
     let window = Rc::new(MainWindow::build(app));
+    window.state.borrow_mut().requested = page;
+    WINDOW.with(|cell| *cell.borrow_mut() = Rc::downgrade(&window));
     window.connect_signals();
     // Signal handlers only hold weak references; the GTK window keeps the
     // controller alive until it is destroyed (which drops this handler).
@@ -360,6 +372,15 @@ impl MainWindow {
         self.state.borrow_mut().pages = pages;
     }
 
+    /// Shows `page`, now or once the sidebar is built.
+    fn open(&self, page: PageKind) {
+        if self.state.borrow().pages.is_empty() {
+            self.state.borrow_mut().requested = Some(page);
+        } else {
+            self.select(Some(page));
+        }
+    }
+
     /// Selects the row of `kind` (or the first one), which shows its page.
     fn select(&self, kind: Option<PageKind>) {
         let index = kind
@@ -420,13 +441,8 @@ async fn start(window: Rc<MainWindow>) {
     glib::spawn_future_local(listen_changes(Rc::downgrade(&window), client.clone()));
     glib::spawn_future_local(listen_power(Rc::downgrade(&window), client));
     window.rebuild_sidebar();
-    // HWPULSE_PAGE=cpu (a category wire name) opens that page first; used to
-    // take screenshots of a given page during development.
-    let requested = std::env::var("HWPULSE_PAGE")
-        .ok()
-        .and_then(|name| Category::from_wire(&name))
-        .map(PageKind::Category);
-    let current = window.state.borrow().current.or(requested);
+    let requested = window.state.borrow_mut().requested.take();
+    let current = requested.or(window.state.borrow().current);
     window.select(current);
 }
 

@@ -162,7 +162,7 @@ Modelo de **suscripción**: los clientes piden lo que muestran y el daemon solo 
 - Formato ESM (GNOME 45+), con `PanelMenu.Button`, etiquetas `St` y `PopupMenu`.
 - **No calcula nada**: muestra lo que envía el daemon y solo actualiza las etiquetas que cambiaron.
 - **Barra configurable** desde sus preferencias (`prefs.js` con libadwaita): elegir qué métricas aparecen, orden, iconos y umbrales de color.
-- **Al hacer clic**: menú resumen (CPU, GPU, RAM, SSD, batería, periféricos) y un botón "Abrir HwPulse".
+- **Al hacer clic**: menú resumen con una fila por componente y sus valores clave (CPU, RAM, cada GPU, cada disco, batería, ventiladores, periféricos), con scroll si no cabe en la pantalla; cada fila abre la app en su página (`hwpulse-app --page=<categoría>`). Debajo, "Abrir HwPulse" y "Preferencias".
 - **Al desactivarse o bloquearse la pantalla**, cancela su suscripción.
 - **Riesgo a validar pronto:** cómo y dónde se integra con el panel de Zorin.
 
@@ -314,6 +314,8 @@ Por partes, cada una con su revisión y su commit:
 **Estado 8d (2026-11-27):** completada ([ADR 0013](adr/0013-power-saver-profile.md)). El modo batería se aplica también con el perfil "Ahorro de energía" de GNOME, que se sigue por su señal de cambio. Probado cambiando de perfil: la barra pasa a 2 s y vuelve a 1 s.
 
 **Fase 8 completada.**
+
+**Mejoras tras publicar (2026-11-27):** la barra muestra por defecto el uso de la GPU junto a su temperatura, y "reposo" cuando la GPU dedicada duerme (antes, guiones). El menú pasó de una lista de unas 40 filas, más alta que la pantalla y sin scroll, a una fila por componente; si aun así no cabe, se desplaza. Probado en un GNOME Shell anidado: con la pantalla real, a 560 px y a 380 px de alto (aparece la barra de desplazamiento y "Abrir HwPulse" sigue visible), y con la fixture de AMD con una GPU dormida.
 
 ## Pruebas
 
