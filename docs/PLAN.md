@@ -284,6 +284,20 @@ Se hace por partes, cada una con su revisión y su commit:
 
 **Fase 7 completada.**
 
+### Fase 8 — Antes de publicar
+Por partes, cada una con su revisión y su commit:
+
+- **8a — Receptores USB de Logitech:** leer los periféricos conectados a receptores Unifying, Bolt o Lightspeed.
+- **8b — Cambiar ajustes desde la app:** sensibilidad (DPI), tasa de sondeo, rueda (SmartShift, alta resolución, sentido) y teclas Fn.
+- **8c — Procesos:** vista de procesos con CPU, memoria, E/S de disco y GPU. Los procesos de root se ven con un interruptor en la app que activa un permiso extra del servicio con privilegios, con la contraseña de administrador.
+- **8d — Perfil "Ahorro de energía" de GNOME:** el modo batería también se aplica cuando ese perfil está activo.
+
+**Estado 8a (2026-11-27):** completada ([ADR 0010](adr/0010-logitech-receivers.md)).
+- Los periféricos tras un receptor se leen por su propio nodo `hidraw`, igual que los de Bluetooth.
+- Se añaden el tipo de conexión, la tasa de sondeo y el estado de los perfiles internos.
+- **Probado en el equipo de referencia** con un G304 Lightspeed (3200 DPI, 1000 Hz, perfil 1), además del MX Master 4 y el MX Keys Mini por Bluetooth.
+- **Fallo corregido:** la unidad de systemd del daemon solo permitía sockets `AF_UNIX`, así que en la versión instalada el monitor de udev no podía abrirse y no se detectaban los dispositivos conectados después de arrancar (USB, pantallas, Logitech). Ahora permite también `AF_NETLINK`.
+
 ## Pruebas
 
 - **Unitarias** con fixtures reales de este equipo: cada proveedor lee de un directorio raíz configurable.

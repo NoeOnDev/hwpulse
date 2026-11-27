@@ -13,3 +13,4 @@ Cada decisión importante se documenta en un archivo numerado con su contexto, l
 | [0007](0007-battery-saver-and-export.md) | Modo batería y exportación del historial | Aceptada |
 | [0008](0008-preferences-and-self-test.md) | Preferencias de la app y autoprueba SMART | Aceptada |
 | [0009](0009-second-vendor-amd.md) | Segundo fabricante: AMD, con ids comunes y fixtures sintéticas | Aceptada |
+| [0010](0010-logitech-receivers.md) | Periféricos Logitech tras receptores USB | Aceptada |

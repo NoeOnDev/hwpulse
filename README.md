@@ -2,7 +2,7 @@
 
 Monitor de hardware para Linux/GNOME: lo esencial en la barra superior y todo el detalle en una app de escritorio, en tiempo real y sin perjudicar al propio hardware.
 
-> **Estado:** Fase 7 completada (alertas, modo batería, exportación del historial, preferencias, autoprueba SMART y soporte de AMD). El daemon lee CPU (Intel y AMD), RAM, disco y salud del SSD, sensores, GPU Intel, NVIDIA y AMD, batería, periféricos y Bluetooth (incluidos los ajustes de ratones y teclados Logitech por HID++), red, audio, pantallas, dispositivos USB y PCI, sistema y firmware; la extensión muestra lo esencial en la barra superior y la app de escritorio, todo con gráficas e historial. Un servicio de sistema opcional añade los vatios del CPU, el uso de la iGPU por motor y los módulos de RAM, sin pedir contraseña.
+> **Estado:** Fase 7 completada (alertas, modo batería, exportación del historial, preferencias, autoprueba SMART y soporte de AMD). El daemon lee CPU (Intel y AMD), RAM, disco y salud del SSD, sensores, GPU Intel, NVIDIA y AMD, batería, periféricos y Bluetooth (incluidos los ajustes de ratones y teclados Logitech por HID++, por Bluetooth o con receptor Unifying, Bolt o Lightspeed), red, audio, pantallas, dispositivos USB y PCI, sistema y firmware; la extensión muestra lo esencial en la barra superior y la app de escritorio, todo con gráficas e historial. Un servicio de sistema opcional añade los vatios del CPU, el uso de la iGPU por motor y los módulos de RAM, sin pedir contraseña.
 
 ## Instalar
 

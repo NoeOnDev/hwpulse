@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Minimal, read-only HID++ 2.0 client for Logitech devices connected
-//! directly over Bluetooth (device index `0xFF`).
+//! Minimal, read-only HID++ 2.0 client for Logitech devices, over
+//! Bluetooth or behind a USB receiver (Unifying, Bolt, Lightspeed).
+//!
+//! Each device has its own hidraw node (driver `logitech-hidpp-device`).
+//! Requests go out with device index `0xFF`; behind a receiver the kernel
+//! rewrites it to the device's slot, and replies come back with that slot.
+//! Since the node belongs to a single device, replies are matched on the
+//! feature, function and software id only.
 //!
 //! Only "get" functions are ever sent: HwPulse never changes a setting on
 //! the device. Framing and parsing are pure functions, tested without
@@ -18,7 +24,8 @@ use std::time::{Duration, Instant};
 /// parameter bytes.
 const LONG_REPORT: u8 = 0x11;
 const REPORT_LEN: usize = 20;
-/// Device index of a device paired directly (not through a receiver).
+/// Device index sent in requests (the kernel rewrites it behind a
+/// receiver).
 const DIRECT: u8 = 0xFF;
 /// Software id in the low nibble of byte 3, to recognise our replies among
 /// those of other programs (solaar uses others).
@@ -38,6 +45,8 @@ pub(crate) mod feature {
     pub(crate) const HIRES_WHEEL: u16 = 0x2121;
     pub(crate) const ADJUSTABLE_DPI: u16 = 0x2201;
     pub(crate) const FN_INVERSION: u16 = 0x40A3;
+    pub(crate) const REPORT_RATE: u16 = 0x8060;
+    pub(crate) const ONBOARD_PROFILES: u16 = 0x8100;
 }
 
 /// Builds a request for `function` of the feature at `index`.
@@ -66,7 +75,9 @@ pub(crate) enum Reply<'a> {
 
 /// Classifies a report read while waiting for `request`.
 pub(crate) fn classify<'a>(report: &'a [u8], request: &[u8; REPORT_LEN]) -> Reply<'a> {
-    if report.len() < 7 || !matches!(report[0], 0x10 | 0x11) || report[1] != request[1] {
+    // Byte 1 (device index) is not compared: behind a receiver the reply
+    // carries the slot number instead of 0xFF.
+    if report.len() < 7 || !matches!(report[0], 0x10 | 0x11) {
         return Reply::Unrelated;
     }
     if report[2] == ERROR && report[3] == request[2] && report[4] == request[3] {
@@ -195,6 +206,26 @@ impl Device {
     }
 }
 
+/// Report rate (`REPORT_RATE` function 1: interval in ms) in Hz.
+pub(crate) fn parse_report_rate(reply: &[u8]) -> Option<u16> {
+    let ms = u16::from(*reply.first()?);
+    (ms > 0).then(|| 1000 / ms)
+}
+
+/// Onboard profiles (`ONBOARD_PROFILES` function 2: mode, function 4:
+/// active profile). In onboard mode the mouse uses the DPI and rate stored
+/// in its memory.
+pub(crate) fn describe_onboard(mode: &[u8], profile: Option<&[u8]>) -> Option<String> {
+    match *mode.first()? {
+        1 => Some(match profile.and_then(|p| p.get(1)) {
+            Some(n) if *n > 0 => format!("Activos (perfil {n})"),
+            _ => "Activos".to_owned(),
+        }),
+        2 => Some("Desactivados: mandan los ajustes del equipo".to_owned()),
+        _ => None,
+    }
+}
+
 /// `[type, 'R','B','M', 0x27, 0x03, 0x00, 0x19, …]` → `RBM 27.03.B0019`.
 pub(crate) fn parse_firmware(info: &[u8]) -> Option<String> {
     let level = info.first()? & 0x0F;
@@ -307,6 +338,9 @@ mod tests {
         assert_eq!(classify(&mouse_move, &req), Reply::Unrelated);
         let solaar = [0x11, 0xFF, 0x14, 0x13, 0, 0, 0, 0]; // other software id
         assert_eq!(classify(&solaar, &req), Reply::Unrelated);
+        // Behind a receiver the reply carries the slot (here 1).
+        let slot = [0x11, 0x01, 0x14, 0x1B, 0x02, 0x0C, 0, 0];
+        assert_eq!(classify(&slot, &req), Reply::Answer(&slot[4..]));
     }
 
     #[test]
@@ -339,5 +373,16 @@ mod tests {
             Some("Desactivada")
         );
         assert_eq!(parse_host(&[3, 0]), Some((1, 3)));
+        // G304: 1 ms interval, onboard profile 1 active.
+        assert_eq!(parse_report_rate(&[0x01]), Some(1000));
+        assert_eq!(parse_report_rate(&[0x08]), Some(125));
+        assert_eq!(
+            describe_onboard(&[0x01, 0], Some(&[0x00, 0x01])).as_deref(),
+            Some("Activos (perfil 1)")
+        );
+        assert_eq!(
+            describe_onboard(&[0x02], None).as_deref(),
+            Some("Desactivados: mandan los ajustes del equipo")
+        );
     }
 }

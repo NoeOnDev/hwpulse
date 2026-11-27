@@ -23,7 +23,8 @@ MemoryMax=64M
 NoNewPrivileges=yes
 LockPersonality=yes
 RestrictRealtime=yes
-RestrictAddressFamilies=AF_UNIX
+# AF_NETLINK: udev monitor for hot-plugged devices (USB, displays, Logitech).
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
 SystemCallArchitectures=native
 
 [Install]

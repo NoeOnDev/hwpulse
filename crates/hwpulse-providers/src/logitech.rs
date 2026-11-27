@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Settings of Logitech devices connected over Bluetooth (DPI, `SmartShift`,
-//! scrolling, haptics, backlight, Fn keys, Easy-Switch channels), read with
-//! HID++ ([`crate::hidpp`]).
+//! Settings of Logitech devices connected over Bluetooth or through a USB
+//! receiver (Unifying, Bolt, Lightspeed): DPI, report rate, onboard
+//! profiles, `SmartShift`, scrolling, haptics, backlight, Fn keys and
+//! Easy-Switch channels, read with HID++ ([`crate::hidpp`]).
 //!
 //! Talking to a wireless device costs it battery, so each device is read
 //! once when it connects (udev `hidraw` event), never periodically. A device
@@ -21,8 +22,13 @@ use crate::hidpp::{self, Device, feature};
 use crate::snapshot::{Entry, Publisher, SnapshotProvider};
 use crate::sysfs::list_dir;
 
-/// Bluetooth bus and Logitech vendor in a hidraw `HID_ID`.
-const BLUETOOTH_LOGITECH: &str = "0005:0000046D:";
+/// Kernel driver of Logitech devices behind a receiver (the receivers
+/// themselves use `logitech-djreceiver`). Over Bluetooth the driver varies
+/// (`hid-vivaldi` for the MX Keys Mini), so those are recognised by bus.
+const HIDPP_DRIVER: &str = "logitech-hidpp-device";
+/// Bus and vendor prefixes of a HID device name (`0005:046D:B042.0009`).
+const BLUETOOTH_LOGITECH: &str = "0005:046D:";
+const LOGITECH: &str = ":046D:";
 /// A freshly connected device needs a moment before it answers HID++.
 const SETTLE: Duration = Duration::from_millis(1500);
 /// Delays between attempts for a device that did not answer.
@@ -103,39 +109,65 @@ fn run(publisher: &Publisher) {
     }
 }
 
-/// Logitech Bluetooth hidraw nodes: `(hidrawN, /dev/hidrawN)`.
-fn logitech_nodes() -> Vec<(String, PathBuf)> {
+/// Logitech HID++ device nodes: `(hidrawN, /dev/hidrawN, connection)`.
+fn logitech_nodes() -> Vec<(String, PathBuf, String)> {
     list_dir(std::path::Path::new("/sys/class/hidraw"), |n| {
         n.starts_with("hidraw")
     })
     .into_iter()
-    .filter(|(_, dir)| {
-        std::fs::read_to_string(dir.join("device/uevent")).is_ok_and(|uevent| {
-            uevent.lines().any(|l| {
-                l.strip_prefix("HID_ID=")
-                    .is_some_and(|id| id.starts_with(BLUETOOTH_LOGITECH))
-            })
-        })
-    })
-    .map(|(name, _)| {
+    .filter_map(|(name, dir)| {
+        let device = dir.join("device");
+        let real = std::fs::canonicalize(&device).ok()?;
+        let hid_name = real.file_name()?.to_str()?.to_ascii_uppercase();
+        let driver = std::fs::read_link(device.join("driver")).ok()?;
+        let hidpp = driver.file_name()?.to_str()? == HIDPP_DRIVER;
+        let wanted =
+            hid_name.starts_with(BLUETOOTH_LOGITECH) || (hidpp && hid_name.contains(LOGITECH));
+        if !wanted {
+            return None;
+        }
+        // Behind a receiver, the parent HID device is the receiver itself
+        // (`0003:046D:C53F.0007`).
+        let parent = real.parent()?.file_name()?.to_str()?.to_owned();
+        let bus = hid_name.split(':').next()?.to_owned();
         let path = PathBuf::from("/dev").join(&name);
-        (name, path)
+        Some((name, path, connection_text(&bus, &parent)))
     })
     .collect()
 }
 
+/// "Bluetooth", or the receiver type from its USB product id.
+fn connection_text(bus: &str, parent: &str) -> String {
+    if bus == "0005" {
+        return "Bluetooth".to_owned();
+    }
+    let product = parent
+        .strip_prefix("0003:046D:")
+        .and_then(|rest| rest.split('.').next())
+        .unwrap_or_default()
+        .to_ascii_uppercase();
+    let kind = match product.as_str() {
+        "C52B" | "C532" => "Unifying",
+        "C548" => "Bolt",
+        "C539" | "C53A" | "C53D" | "C53F" | "C541" | "C545" | "C547" | "C54D" => "Lightspeed",
+        "C52F" | "C531" | "C534" | "C542" => "Nano",
+        _ => return "Receptor USB de Logitech".to_owned(),
+    };
+    format!("Receptor {kind} (USB)")
+}
+
 fn rescan(nodes: &mut BTreeMap<String, Node>) {
     let present = logitech_nodes();
-    nodes.retain(|name, _| present.iter().any(|(n, _)| n == name));
+    nodes.retain(|name, _| present.iter().any(|(n, ..)| n == name));
     let now = Instant::now();
-    for (name, path) in present {
+    for (name, path, connection) in present {
         let attempts = match nodes.get(&name) {
             Some(Node::Read(_)) => continue,
             Some(Node::Pending(_, at)) if *at > now => continue,
             Some(Node::Pending(attempts, _)) => *attempts,
             None => 0,
         };
-        if let Some(entries) = read_device(&path) {
+        if let Some(entries) = read_device(&path, &connection) {
             tracing::info!(node = name, metrics = entries.len(), "Logitech device read");
             nodes.insert(name, Node::Read(entries));
         } else {
@@ -152,44 +184,78 @@ fn rescan(nodes: &mut BTreeMap<String, Node>) {
 
 /// Reads everything HwPulse shows about one device; `None` if it does not
 /// answer at all (asleep, or not a HID++ device).
-fn read_device(path: &std::path::Path) -> Option<Vec<Entry>> {
+fn read_device(path: &std::path::Path, connection: &str) -> Option<Vec<Entry>> {
     let mut device = Device::open(path).ok()?;
     let name = device.name()?;
-    let id = sanitize_segment(&name);
-    let p = Category::Peripherals;
-    let mut list = Vec::new();
-    let mut text = |field: &str, what: &str, value: String| {
-        list.push(Entry::text(
-            &["peripheral", &id, field],
-            format!("{name}: {what}"),
-            p,
+    let mut sink = Sink {
+        id: sanitize_segment(&name),
+        name,
+        list: Vec::new(),
+    };
+    sink.text("connection", "conexión", connection.to_owned());
+    if let Some(firmware) = device.firmware() {
+        sink.text("firmware", "firmware", firmware);
+    }
+    read_pointer(&mut device, &mut sink);
+    read_keyboard(&mut device, &mut sink);
+    Some(sink.list)
+}
+
+/// Collects the text entries of one device.
+struct Sink {
+    id: String,
+    name: String,
+    list: Vec<Entry>,
+}
+
+impl Sink {
+    fn text(&mut self, field: &str, what: &str, value: String) {
+        self.list.push(Entry::text(
+            &["peripheral", &self.id, field],
+            format!("{}: {what}", self.name),
+            Category::Peripherals,
             value,
         ));
-    };
-
-    if let Some(firmware) = device.firmware() {
-        text("firmware", "firmware", firmware);
     }
+}
+
+/// Mouse settings: DPI, report rate, onboard profiles, wheel, haptics.
+fn read_pointer(device: &mut Device, sink: &mut Sink) {
     if let Some(dpi) = device
         .feature_call(feature::ADJUSTABLE_DPI, 2, &[0])
         .as_deref()
         .and_then(hidpp::parse_dpi)
     {
-        text("dpi", "sensibilidad", format!("{dpi} DPI"));
+        sink.text("dpi", "sensibilidad", format!("{dpi} DPI"));
+    }
+    if let Some(hz) = device
+        .feature_call(feature::REPORT_RATE, 1, &[])
+        .as_deref()
+        .and_then(hidpp::parse_report_rate)
+    {
+        sink.text("report_rate", "tasa de sondeo", format!("{hz} Hz"));
+    }
+    if let Some(index) = device.feature(feature::ONBOARD_PROFILES)
+        && let Some(mode) = device.call(index, 2, &[])
+    {
+        let profile = device.call(index, 4, &[]);
+        if let Some(state) = hidpp::describe_onboard(&mode, profile.as_deref()) {
+            sink.text("onboard_profiles", "perfiles internos", state);
+        }
     }
     if let Some(shift) = device
         .feature_call(feature::SMART_SHIFT_ENHANCED, 1, &[])
         .as_deref()
         .and_then(hidpp::describe_smart_shift)
     {
-        text("smartshift", "rueda (SmartShift)", shift);
+        sink.text("smartshift", "rueda (SmartShift)", shift);
     }
     if let Some(wheel) = device
         .feature_call(feature::HIRES_WHEEL, 1, &[])
         .as_deref()
         .and_then(hidpp::describe_wheel)
     {
-        text("scrolling", "desplazamiento", wheel);
+        sink.text("scrolling", "desplazamiento", wheel);
     }
     if let Some(haptic) = device
         .feature_call(feature::HAPTIC, 1, &[])
@@ -201,21 +267,25 @@ fn read_device(path: &std::path::Path) -> Option<Vec<Entry>> {
         } else {
             format!("{haptic} %")
         };
-        text("haptic", "respuesta háptica", value);
+        sink.text("haptic", "respuesta háptica", value);
     }
+}
+
+/// Keyboard and multi-host settings: backlight, Easy-Switch, Fn keys.
+fn read_keyboard(device: &mut Device, sink: &mut Sink) {
     if let Some(light) = device
         .feature_call(feature::BACKLIGHT2, 0, &[])
         .as_deref()
         .and_then(hidpp::describe_backlight)
     {
-        text("backlight", "retroiluminación", light);
+        sink.text("backlight", "retroiluminación", light);
     }
     let host = device
         .feature_call(feature::CHANGE_HOST, 0, &[])
         .as_deref()
         .and_then(hidpp::parse_host);
     if let Some((current, count)) = host {
-        text(
+        sink.text(
             "channel",
             "canal Easy-Switch",
             format!("{current} de {count}"),
@@ -229,7 +299,7 @@ fn read_device(path: &std::path::Path) -> Option<Vec<Entry>> {
             } else {
                 "F1–F12 (Fn para funciones especiales)"
             };
-            text("fn_keys", "teclas F1–F12", value.to_owned());
+            sink.text("fn_keys", "teclas F1–F12", value.to_owned());
         }
     }
     if let Some(hosts) = device.host_names().filter(|h| !h.is_empty()) {
@@ -238,7 +308,32 @@ fn read_device(path: &std::path::Path) -> Option<Vec<Entry>> {
             .enumerate()
             .map(|(i, h)| format!("{}: {h}", i + 1))
             .collect();
-        text("hosts", "equipos emparejados", joined.join(" · "));
+        sink.text("hosts", "equipos emparejados", joined.join(" · "));
     }
-    Some(list)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_the_connection() {
+        assert_eq!(connection_text("0005", "hci0"), "Bluetooth");
+        assert_eq!(
+            connection_text("0003", "0003:046D:C53F.0007"),
+            "Receptor Lightspeed (USB)"
+        );
+        assert_eq!(
+            connection_text("0003", "0003:046D:C548.0002"),
+            "Receptor Bolt (USB)"
+        );
+        assert_eq!(
+            connection_text("0003", "0003:046D:C52B.0001"),
+            "Receptor Unifying (USB)"
+        );
+        assert_eq!(
+            connection_text("0003", "0003:046D:C999.0001"),
+            "Receptor USB de Logitech"
+        );
+    }
 }

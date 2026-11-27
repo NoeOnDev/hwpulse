@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Lets the user of the active local session open the hidraw node of
-# Logitech devices connected over Bluetooth, so HwPulse can read their
-# settings with HID++ (read-only). Same scope as solaar's rule, limited to
-# Bluetooth (bus 0005, vendor 046D).
+# Lets the user of the active local session open the hidraw node of each
+# Logitech HID++ device (mouse, keyboard), so HwPulse can talk HID++ to it
+# (ADR 0010): devices over Bluetooth (bus 0005, any driver) and devices
+# behind a USB receiver (Unifying, Bolt, Lightspeed; driver
+# logitech-hidpp-device). The receivers' own nodes are not included.
 ACTION=="remove", GOTO="hwpulse_logitech_end"
 SUBSYSTEM!="hidraw", GOTO="hwpulse_logitech_end"
-KERNELS=="0005:046D:*", TAG+="uaccess"
+KERNELS=="0005:046D:*", TAG+="uaccess", GOTO="hwpulse_logitech_end"
+DRIVERS=="logitech-hidpp-device", TAG+="uaccess"
 LABEL="hwpulse_logitech_end"
