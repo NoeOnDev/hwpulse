@@ -8,6 +8,7 @@ Monitor de hardware en Rust: daemon de usuario + servicio de sistema mínimo + a
 - Lints: `cargo lint` · Pruebas: `cargo t` · App: `cargo run -p hwpulse-app`
 - Capturar fixtures del equipo: `scripts/capture-fixtures.sh`
 - Instalar para el usuario (sin sudo): `scripts/dev-install.sh` · Medir consumo: `scripts/measure.sh 60 'cpu.*'`
+- Probar la extensión en un GNOME Shell anidado y aislado: `scripts/nested-shell.sh [--size 1280x400] [--sysroot fixtures/<equipo>]`
 - Probar el daemon contra fixtures: `cargo run -p hwpulsed -- --sysroot fixtures/<equipo>`
 - Paquete: `scripts/build-deb.sh` (necesita `cargo-deb`); el único `unsafe` permitido es `perf_event_open` en `hwpulse-privd/src/pmu.rs`
 

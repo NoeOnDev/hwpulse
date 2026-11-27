@@ -50,6 +50,19 @@ Mide durante 60 s la CPU, los despertares y la memoria del daemon mientras hay u
 journalctl --user -f -o cat _COMM=gnome-shell
 ```
 
+Para probarla sin tocar tu sesión, ni recargarla, ni cambiar tus ajustes, ábrela en un GNOME Shell anidado, que aparece como una ventana:
+
+```bash
+scripts/nested-shell.sh
+```
+
+Esa ventana tiene su propio bus de sesión con un daemon de desarrollo, su propia configuración y una copia de la extensión del repositorio, que se activa sola. Las filas del menú abren la app de desarrollo. Todo se borra al cerrar la ventana; si GNOME Shell falla, la carpeta con los registros se conserva y el script dice dónde está. Opciones:
+
+- `--size 1280x400`: una pantalla baja, para comprobar que el menú se desplaza.
+- `--sysroot fixtures/synthetic-amd-desktop`: lee el hardware de una fixture en vez del equipo; con una copia en la que `power/runtime_status` diga `suspended` se ve una GPU en reposo.
+
+GNOME Shell no recarga el código de una extensión ya cargada: tras cada cambio, cierra la ventana y vuelve a lanzar el script. Funciona en GNOME 46; desde GNOME 47 la opción `--nested` se llama `--devkit`.
+
 La lógica pura (formato de valores, patrones, avisos) vive en `format.js` y se prueba con `node --test 'extension/tests/*.test.mjs'`, que también ejecuta `scripts/check.sh`.
 
 ## Desarrollar la app
