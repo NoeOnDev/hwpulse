@@ -18,6 +18,7 @@ mod igpu;
 mod memory;
 mod nvidia;
 mod nvme;
+mod privileged;
 mod process;
 mod sysfs;
 mod upower;
@@ -34,6 +35,7 @@ pub use igpu::IntelGpuProvider;
 pub use memory::MemoryProvider;
 pub use nvidia::NvidiaProvider;
 pub use nvme::NvmeTempProvider;
+pub use privileged::PrivilegedProvider;
 pub use process::SelfProvider;
 pub use sysfs::SysRoot;
 pub use upower::UpowerProvider;
@@ -142,6 +144,8 @@ pub struct DiscoveryOptions {
     pub nvidia: bool,
     /// Use UPower for batteries and peripherals (needs a Tokio runtime).
     pub upower: bool,
+    /// Use the optional privileged service (needs a Tokio runtime).
+    pub privileged: bool,
     /// Notified when a provider's set of metrics changes (hot-plug).
     pub changes: Arc<tokio::sync::Notify>,
 }
@@ -182,6 +186,10 @@ pub fn discover(options: &DiscoveryOptions) -> Vec<Box<dyn Provider>> {
             ))))),
             "upower",
         );
+    }
+    if options.privileged {
+        let provider = PrivilegedProvider::spawn(Arc::clone(&options.changes));
+        add(Ok(Some(Box::new(provider))), "privileged");
     }
     if root.is_host() {
         add(boxed(SelfProvider::discover(root)), "self");

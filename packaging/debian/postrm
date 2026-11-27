@@ -1,0 +1,13 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -e
+
+if [ -d /run/systemd/system ] && { [ "$1" = "remove" ] || [ "$1" = "purge" ]; }; then
+    systemctl daemon-reload >/dev/null 2>&1 || true
+    systemctl reload dbus.service >/dev/null 2>&1 || true
+fi
+if [ "$1" = "purge" ] && getent passwd hwpulse >/dev/null; then
+    deluser --system --quiet hwpulse >/dev/null 2>&1 || true
+fi
+
+exit 0

@@ -21,8 +21,9 @@ apps_dir="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 desktop_file="$apps_dir/dev.hwpulse.HwPulse.desktop"
 
 if [[ "${1:-}" == "--uninstall" ]]; then
+    # The extension stays enabled: a packaged copy with the same uuid (from
+    # the .deb) takes over after GNOME Shell reloads.
     systemctl --user stop hwpulsed.service 2>/dev/null || true
-    gnome-extensions disable "$uuid" 2>/dev/null || true
     rm -f "$bin_dir/hwpulsed" "$bin_dir/hwpulse" "$bin_dir/hwpulse-app" "$desktop_file" \
         "$unit_dir/hwpulsed.service" "$dbus_dir/dev.hwpulse.Daemon.service" "$extension_dir"
     systemctl --user daemon-reload

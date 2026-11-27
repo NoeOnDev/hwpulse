@@ -1,0 +1,5 @@
+[D-BUS Service]
+Name=dev.hwpulse.Privileged
+Exec=/bin/false
+User=hwpulse
+SystemdService=hwpulse-privd.service

@@ -91,6 +91,7 @@ async fn run(args: Args) -> anyhow::Result<()> {
         root: args.sysroot.map_or_else(SysRoot::host, SysRoot::new),
         nvidia: !fixture,
         upower: !fixture,
+        privileged: !fixture,
         changes: Arc::clone(&changes),
     };
     let providers = hwpulse_providers::discover(&options);

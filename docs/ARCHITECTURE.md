@@ -31,7 +31,7 @@ Este documento describe **cómo está organizado el código y qué reglas lo man
 1. **`hwpulse-core` no hace I/O.** Sin sysfs, D-Bus, GTK ni async. Solo tipos, unidades, validación y estructuras de datos (ring buffers). Así se prueba sin hardware.
 2. **`hwpulse-proto` es el único lugar donde se define el formato D-Bus**: nombres, rutas, interfaces y proxies. La extensión de GNOME replica esos nombres en JavaScript.
 3. **Los clientes (`cli`, `app`) dependen solo de `core` y `proto`**, nunca de `providers` ni de los daemons. Hablan con el daemon únicamente por D-Bus.
-4. **`hwpulse-providers` no conoce D-Bus de HwPulse ni el planificador.** Un proveedor solo sabe leer su fuente y devolver métricas.
+4. **`hwpulse-providers` no conoce la interfaz del daemon ni el planificador.** Un proveedor solo sabe leer su fuente y devolver métricas. Para él, el servicio con privilegios es una fuente más, como UPower: lo consulta con el proxy de `hwpulse-proto`.
 5. **El planificador vive en `hwpulsed`**: decide qué proveedor se lee y cuándo, según las suscripciones activas.
 6. **`hwpulse-privd` no depende de `hwpulse-providers`**: su superficie de código debe ser mínima y auditable, porque es el único proceso con privilegios.
 7. **Sin dependencias circulares ni atajos**: si dos crates necesitan compartir algo, va a `core` (si es dominio) o a `proto` (si es contrato).

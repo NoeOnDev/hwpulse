@@ -639,9 +639,14 @@ dependencies = [
 name = "hwpulse-privd"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "hwpulse-proto",
+ "libc",
+ "tempfile",
+ "tokio",
  "tracing",
  "tracing-subscriber",
+ "zbus",
 ]
 
 [[package]]
@@ -658,6 +663,7 @@ version = "0.1.0"
 dependencies = [
  "futures-util",
  "hwpulse-core",
+ "hwpulse-proto",
  "nvml-wrapper",
  "rustix",
  "tempfile",

@@ -60,6 +60,22 @@ cargo run -p hwpulse-app
 
 Necesita el daemon instalado (`scripts/dev-install.sh`) o en marcha. `HWPULSE_PAGE=cpu` (o `gpu`, `power`…) abre directamente esa página, útil para revisar o capturar una en concreto.
 
+## Construir el paquete
+
+```bash
+cargo install --locked cargo-deb
+```
+
+```bash
+scripts/build-deb.sh
+```
+
+Genera `target/debian/hwpulse_<versión>_amd64.deb` con todos los componentes. Antes de instalarlo, quita la instalación de desarrollo (`scripts/dev-install.sh --uninstall`): los archivos de tu usuario tienen prioridad sobre los del sistema. Para revisar el servicio con privilegios sin D-Bus:
+
+```bash
+sudo /usr/libexec/hwpulse/hwpulse-privd --dump
+```
+
 ## Pruebas con datos reales
 
 Los proveedores se prueban contra copias de `/sys` y `/proc` del equipo real, guardadas en `fixtures/<equipo>/`. Para capturar o actualizar las de este equipo:

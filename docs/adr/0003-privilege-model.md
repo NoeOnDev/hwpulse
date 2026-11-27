@@ -28,6 +28,12 @@ Algunos datos exigen root: el SMART del NVMe, los vatios RAPL, los contadores PM
 | `setcap` sobre un binario que lanza el usuario | Cualquier usuario hereda las capacidades |
 | Cambiar permisos con `tmpfiles`/udev | Reabre PLATYPUS para todo el sistema |
 
+## Resultado (Fase 4)
+
+- El servicio arranca por activación D-Bus y se cierra tras 60 s sin llamadas; la contraseña solo se pidió al instalar el `.deb`.
+- `systemd-analyze security hwpulse-privd.service`: **1,0 OK**. Lo que queda marcado es lo que necesita: `perf_event_open`, `CAP_DAC_READ_SEARCH`/`CAP_PERFMON` y el socket `AF_UNIX` de D-Bus.
+- La política D-Bus deja llamar a los métodos de lectura a cualquier usuario local; solo el usuario `hwpulse` puede tener el nombre del servicio.
+
 ## Consecuencias
 
 - El servicio es **opcional**: sin él, HwPulse funciona y solo faltan vatios, uso por motor de la iGPU, DMI completo y procesos de root.

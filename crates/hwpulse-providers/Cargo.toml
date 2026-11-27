@@ -9,6 +9,7 @@ license.workspace = true
 
 [dependencies]
 hwpulse-core.workspace = true
+hwpulse-proto.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 nvml-wrapper.workspace = true

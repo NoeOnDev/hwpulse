@@ -2,9 +2,27 @@
 
 Monitor de hardware para Linux/GNOME: lo esencial en la barra superior y todo el detalle en una app de escritorio, en tiempo real y sin perjudicar al propio hardware.
 
-> **Estado:** Fase 3 completada. El daemon lee CPU, RAM, disco, NVMe, sensores, iGPU, NVIDIA, batería y periféricos; la extensión los muestra en la barra superior y la app de escritorio, con gráficas e historial. Siguiente: el servicio con privilegios y el paquete `.deb` (Fase 4).
+> **Estado:** Fase 4 completada. El daemon lee CPU, RAM, disco, NVMe, sensores, iGPU, NVIDIA, batería y periféricos; la extensión los muestra en la barra superior y la app de escritorio, con gráficas e historial. Un servicio de sistema opcional añade los vatios del CPU, el uso de la iGPU por motor y los módulos de RAM, sin pedir contraseña.
 
-## Probarlo
+## Instalar
+
+```bash
+scripts/build-deb.sh
+```
+
+```bash
+sudo apt install ./target/debian/hwpulse_0.1.0-1_amd64.deb
+```
+
+Es la única vez que se pide la contraseña. Después, recarga GNOME Shell (Alt+F2, `r`, Enter en X11) y activa la extensión si no lo estaba:
+
+```bash
+gnome-extensions enable hwpulse@hwpulse.dev
+```
+
+## Probarlo durante el desarrollo
+
+Sin empaquetar, para tu usuario y sin el servicio con privilegios:
 
 ```bash
 scripts/dev-install.sh

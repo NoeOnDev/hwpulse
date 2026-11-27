@@ -64,6 +64,8 @@ export function formatValue(metric, value, compact = false) {
         return compact && value >= 1000 ? `${(value / 1000).toFixed(1)} GHz` : `${Math.round(value)} MHz`;
     case 'watts':
         return compact ? `${Math.round(value)} W` : `${value.toFixed(1)} W`;
+    case 'megatransfers_per_second':
+        return `${Math.round(value)} MT/s`;
     case 'watt_hours':
         return `${value.toFixed(2)} Wh`;
     case 'volts':

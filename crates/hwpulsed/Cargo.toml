@@ -21,3 +21,40 @@ tracing-subscriber.workspace = true
 
 [lints]
 workspace = true
+
+# Debian package for the whole project (built by scripts/build-deb.sh).
+# Asset paths are relative to this crate; `target/release/` is cargo-deb's
+# shorthand for the workspace's release output.
+[package.metadata.deb]
+name = "hwpulse"
+maintainer = "HwPulse maintainers <maintainers@hwpulse.invalid>"
+copyright = "2026, HwPulse contributors"
+license-file = ["../../LICENSE", "0"]
+extended-description = """\
+Hardware monitor for GNOME: CPU, GPU (Intel and NVIDIA), memory, storage, \
+sensors, batteries and wireless peripherals, in the top bar and in a \
+desktop app, read without waking idle hardware. An optional privileged \
+service adds CPU power, per-engine iGPU usage and memory module details \
+without ever asking for a password."""
+section = "utils"
+priority = "optional"
+depends = "$auto, dbus, systemd, adduser"
+recommends = "gnome-shell (>= 46), upower, udisks2"
+maintainer-scripts = "../../packaging/debian/"
+assets = [
+    ["target/release/hwpulsed", "usr/bin/", "755"],
+    ["target/release/hwpulse", "usr/bin/", "755"],
+    ["target/release/hwpulse-app", "usr/bin/", "755"],
+    ["target/release/hwpulse-privd", "usr/libexec/hwpulse/", "755"],
+    ["target/release/deb/hwpulsed.service", "usr/lib/systemd/user/", "644"],
+    ["target/release/deb/hwpulse-privd.service", "usr/lib/systemd/system/", "644"],
+    ["target/release/deb/dev.hwpulse.Daemon.service", "usr/share/dbus-1/services/", "644"],
+    ["../../packaging/dbus/dev.hwpulse.Privileged.service", "usr/share/dbus-1/system-services/", "644"],
+    ["../../packaging/dbus/dev.hwpulse.Privileged.conf", "usr/share/dbus-1/system.d/", "644"],
+    ["target/release/deb/dev.hwpulse.HwPulse.desktop", "usr/share/applications/", "644"],
+    ["../../extension/hwpulse@hwpulse.dev/*.js", "usr/share/gnome-shell/extensions/hwpulse@hwpulse.dev/", "644"],
+    ["../../extension/hwpulse@hwpulse.dev/metadata.json", "usr/share/gnome-shell/extensions/hwpulse@hwpulse.dev/", "644"],
+    ["../../extension/hwpulse@hwpulse.dev/stylesheet.css", "usr/share/gnome-shell/extensions/hwpulse@hwpulse.dev/", "644"],
+    ["../../extension/hwpulse@hwpulse.dev/schemas/*.gschema.xml", "usr/share/glib-2.0/schemas/", "644"],
+    ["../../README.md", "usr/share/doc/hwpulse/", "644"],
+]

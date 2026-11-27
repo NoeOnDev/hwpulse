@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# HwPulse privileged service: read-only RAPL power, i915 PMU engine usage and
+# DMI memory modules on the system bus. Started on demand by D-Bus activation
+# (packaging/dbus/dev.hwpulse.Privileged.service); exits after a minute idle.
+# See docs/adr/0003-privilege-model.md. Check the hardening with:
+#   systemd-analyze security hwpulse-privd.service
+
+[Unit]
+Description=HwPulse privileged hardware reader
+
+[Service]
+Type=dbus
+BusName=dev.hwpulse.Privileged
+ExecStart=@LIBEXECDIR@/hwpulse-privd
+User=hwpulse
+Group=hwpulse
+
+# Only what it needs: read root-only files (RAPL energy, DMI table) and open
+# system-wide perf counters (i915 PMU).
+AmbientCapabilities=CAP_DAC_READ_SEARCH CAP_PERFMON
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH CAP_PERFMON
+NoNewPrivileges=yes
+
+# Sandbox.
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+PrivateUsers=no
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictAddressFamilies=AF_UNIX
+IPAddressDeny=any
+RemoveIPC=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service perf_event_open
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+UMask=0077
+
+# Resources.
+MemoryMax=32M
+Nice=10
+IOSchedulingClass=idle

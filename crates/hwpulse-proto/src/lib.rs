@@ -88,6 +88,52 @@ pub trait Daemon {
     fn metrics_changed(&self) -> zbus::Result<()>;
 }
 
+/// Interface implemented by the privileged service.
+pub const PRIVILEGED_INTERFACE: &str = "dev.hwpulse.Privileged1";
+
+/// `(max capacity in bytes or 0, slots or 0, error correction)`.
+pub type MemoryArrayInfo = (u64, u16, String);
+
+/// `(locator, bank, size bytes, type, form factor, speed MT/s, configured
+/// speed MT/s, manufacturer, part number, rank, configured voltage mV)`;
+/// unknown numbers are 0 and unknown texts empty.
+pub type MemoryModuleInfo = (
+    String,
+    String,
+    u64,
+    String,
+    String,
+    u32,
+    u32,
+    String,
+    String,
+    u8,
+    u16,
+);
+
+/// Client proxy for the privileged service (system bus). Read-only: it
+/// exposes averaged power, GPU engine usage and memory module details.
+#[zbus::proxy(
+    interface = "dev.hwpulse.Privileged1",
+    default_service = "dev.hwpulse.Privileged",
+    default_path = "/dev/hwpulse/Privileged"
+)]
+pub trait Privileged {
+    /// `(power domains, GPU engines, number of memory modules)` available.
+    fn get_capabilities(&self) -> zbus::Result<(Vec<String>, Vec<String>, u32)>;
+
+    /// Watts per domain (`package`, `cores`, `uncore`, `platform`, `dram`),
+    /// averaged over at least one second.
+    fn get_power(&self) -> zbus::Result<HashMap<String, f64>>;
+
+    /// Busy percentage per GPU engine (`render`, `copy`, `video`,
+    /// `video_enhance`), averaged over at least one second.
+    fn get_gpu_engines(&self) -> zbus::Result<HashMap<String, f64>>;
+
+    /// Memory array and installed modules from the DMI table.
+    fn get_memory(&self) -> zbus::Result<(MemoryArrayInfo, Vec<MemoryModuleInfo>)>;
+}
+
 /// Encodes a metric value for the wire.
 pub fn value_to_variant(value: &Value) -> OwnedVariant {
     match value {

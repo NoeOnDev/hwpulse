@@ -19,6 +19,8 @@ pub enum Unit {
     Percent,
     /// Megahertz.
     Megahertz,
+    /// Memory transfer rate, in megatransfers per second.
+    MegatransfersPerSecond,
     /// Watts.
     Watts,
     /// Watt-hours.
@@ -42,10 +44,11 @@ pub enum Unit {
 }
 
 impl Unit {
-    const ALL: [Unit; 13] = [
+    const ALL: [Unit; 14] = [
         Unit::Celsius,
         Unit::Percent,
         Unit::Megahertz,
+        Unit::MegatransfersPerSecond,
         Unit::Watts,
         Unit::WattHours,
         Unit::Volts,
@@ -64,6 +67,7 @@ impl Unit {
             Unit::Celsius => "celsius",
             Unit::Percent => "percent",
             Unit::Megahertz => "megahertz",
+            Unit::MegatransfersPerSecond => "megatransfers_per_second",
             Unit::Watts => "watts",
             Unit::WattHours => "watt_hours",
             Unit::Volts => "volts",
@@ -98,6 +102,7 @@ impl Unit {
             Unit::Percent if value > 0.0 && value < 1.0 => format!("{value:.2} %"),
             Unit::Percent => format!("{value:.1} %"),
             Unit::Megahertz => format!("{value:.0} MHz"),
+            Unit::MegatransfersPerSecond => format!("{value:.0} MT/s"),
             Unit::Watts => format!("{value:.1} W"),
             Unit::WattHours => format!("{value:.2} Wh"),
             Unit::Volts => format!("{value:.2} V"),

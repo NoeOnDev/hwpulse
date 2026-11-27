@@ -234,6 +234,8 @@ Cada fase termina con una demostración en este equipo y una medición del consu
 
 **Hecho cuando:** tras instalar el .deb, los vatios del CPU, el uso por motor de la iGPU y los dos módulos de RAM aparecen **sin pedir contraseña**, y `systemd-analyze security hwpulse-privd` da una puntuación baja (buena).
 
+**Estado (2026-11-27):** completada. Tras `apt install` del paquete, el daemon activa `hwpulse-privd` por D-Bus sin contraseña y ofrece el consumo RAPL (paquete 19,4 W, igual que `turbostat`), los cuatro motores de la iGPU (vídeo 3,7 %, igual que `intel_gpu_top`) y los dos módulos de RAM con los mismos datos que `dmidecode`. `systemd-analyze security` da **1,0 OK** (UPower 2,4, fwupd 4,5, udisks2 9,6 en el mismo equipo). La zona `psys` marca ~0 W con el cargador conectado en el equipo de referencia (`turbostat` coincide); queda por comprobar con batería. Pendiente para más adelante: E/S y uso de GPU de procesos de root (`CAP_SYS_PTRACE`, opcional).
+
 ### Fase 5 — Resto de fuentes
 - SMART por UDisks2 (con autoprueba vía polkit), BlueZ, red, audio, pantallas, USB y PCI con udev, fwupd, inventario completo.
 - Páginas de la app para cada categoría.

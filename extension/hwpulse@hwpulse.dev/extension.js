@@ -28,17 +28,23 @@ const ALERT_CLASSES = ['hwpulse-warning', 'hwpulse-critical'];
 
 /** Sections of the menu summary, in order. */
 const SUMMARY = [
-    {title: 'Procesador', patterns: ['cpu.usage', 'cpu.freq', 'cpu.package.temp', 'cpu.load.1']},
+    {title: 'Procesador', patterns: ['cpu.usage', 'cpu.freq', 'cpu.package.temp', 'cpu.power', 'cpu.load.1']},
     {title: 'Memoria', patterns: ['memory.usage', 'memory.used', 'memory.available', 'memory.swap.usage']},
     {
         title: 'Gráficos',
-        patterns: ['gpu.*.state', 'gpu.*.usage', 'gpu.*.busy', 'gpu.*.temp', 'gpu.*.power', 'gpu.*.vram_used'],
+        patterns: [
+            'gpu.*.state', 'gpu.*.usage', 'gpu.*.busy', 'gpu.*.render', 'gpu.*.video',
+            'gpu.*.temp', 'gpu.*.power', 'gpu.*.vram_used',
+        ],
     },
     {title: 'Almacenamiento', patterns: ['disk.*.temp', 'disk.*.read', 'disk.*.write']},
     {title: 'Sensores', patterns: ['hwmon.*']},
     {
         title: 'Energía',
-        patterns: ['battery.*.percent', 'battery.*.state', 'battery.*.rate', 'battery.*.health', 'power.*.online'],
+        patterns: [
+            'power.system', 'battery.*.percent', 'battery.*.state', 'battery.*.rate',
+            'battery.*.health', 'power.*.online',
+        ],
     },
     {title: 'Periféricos', patterns: ['peripheral.*']},
 ];

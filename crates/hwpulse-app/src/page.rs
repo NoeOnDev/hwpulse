@@ -31,10 +31,12 @@ const CATEGORIES: [(Category, &str); 8] = [
 ];
 
 /// Metrics charted on the overview page.
-const OVERVIEW: [&str; 14] = [
+const OVERVIEW: [&str; 16] = [
     "cpu.usage",
     "cpu.package.temp",
     "cpu.freq",
+    "cpu.power",
+    "power.system",
     "memory.usage",
     "gpu.*.usage",
     "gpu.*.busy",
