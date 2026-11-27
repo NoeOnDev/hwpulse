@@ -23,7 +23,7 @@ import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
 import {DaemonClient} from './dbus.js';
 import {
-    alertClass, colourThresholds, formatValue, gpuStateOf, groupForPanel, panelGroupKey, resolve, shortTag, summaryRows, summaryText,
+    alertClass, colourThresholds, tagIcon, formatValue, gpuStateOf, groupForPanel, panelGroupKey, resolve, shortTag, summaryRows, summaryText,
 } from './format.js';
 
 const APP_ID = 'dev.hwpulse.HwPulse.desktop';
@@ -51,6 +51,7 @@ class HwPulseIndicator extends PanelMenu.Button {
         this._panelStates = new Map();
         this._summaryValues = new Map();
         this._summaryStates = new Map();
+        this._summaryBars = new Map();
         this._panelSubscription = null;
         this._summarySubscription = null;
         this._colours = colourThresholds(null);
@@ -75,7 +76,7 @@ class HwPulseIndicator extends PanelMenu.Button {
             },
         });
 
-        this._settingsIds = ['panel-metrics', 'panel-interval', 'show-tags'].map(key =>
+        this._settingsIds = ['panel-metrics', 'panel-interval', 'tag-style'].map(key =>
             this._settings.connect(`changed::${key}`, () => this._rebuildPanel()));
         this.menu.connect('open-state-changed', (_menu, open) => this._onMenuToggled(open));
 
@@ -136,7 +137,7 @@ class HwPulseIndicator extends PanelMenu.Button {
         this._clearPanel();
 
         const selected = groupForPanel(resolve(this._settings.get_strv('panel-metrics'), this._metrics));
-        const showTags = this._settings.get_boolean('show-tags');
+        const tagStyle = this._settings.get_string('tag-style');
         this._idleIcon.visible = selected.length === 0;
         // The metrics of one component share one tag:
         // "CPU 9% 68°" instead of "CPU 9% CPU 68°".
@@ -153,13 +154,9 @@ class HwPulseIndicator extends PanelMenu.Button {
                 sleep = state ? {items: [], suspended: false} : null;
                 if (state)
                     this._panelStates.set(state.id, sleep);
-                if (showTags) {
-                    group.add_child(new St.Label({
-                        text: shortTag(metric),
-                        style_class: 'hwpulse-tag',
-                        y_align: Clutter.ActorAlign.CENTER,
-                    }));
-                }
+                const tag = this._tag(metric, tagStyle);
+                if (tag)
+                    group.add_child(tag);
                 this._box.add_child(group);
                 this._panelGroups.push(group);
             }
@@ -186,6 +183,31 @@ class HwPulseIndicator extends PanelMenu.Button {
                     this._panelSubscription = subscription;
             })
             .catch(error => this._showUnavailable(error));
+    }
+
+    /** The actor in front of a component's values, or null for none. */
+    _tag(metric, style) {
+        if (style === 'none')
+            return null;
+        if (style === 'text') {
+            return new St.Label({
+                text: shortTag(metric),
+                style_class: 'hwpulse-tag',
+                y_align: Clutter.ActorAlign.CENTER,
+            });
+        }
+        return new St.Icon({
+            gicon: this._icon(tagIcon(metric)),
+            style_class: 'hwpulse-tag-icon',
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+    }
+
+    /** A Gio.Icon for a tagIcon() result. */
+    _icon({name, custom}) {
+        if (!custom)
+            return Gio.ThemedIcon.new(name);
+        return Gio.FileIcon.new(this._extension.dir.get_child('icons').get_child(`${name}.svg`));
     }
 
     /** Colour thresholds from the daemon's alert rules. */
@@ -294,17 +316,33 @@ class HwPulseIndicator extends PanelMenu.Button {
         (this._scroll.vadjustment ?? this._scroll.vscroll?.adjustment)?.set_value(0);
         this._summaryValues.clear();
         this._summaryStates.clear();
+        this._summaryBars.clear();
         const ids = [];
         for (const row of summaryRows(this._metrics)) {
             const item = new PopupMenu.PopupBaseMenuItem({style_class: 'hwpulse-summary-row'});
             const page = row.items[0].category;
             item.connect('activate', () => this._openApp(page));
-            item.add_child(new St.Label({
-                text: row.title,
-                style_class: 'hwpulse-summary-title',
-                x_expand: true,
+            item.add_child(new St.Icon({
+                gicon: this._icon(row.icon),
+                style_class: 'popup-menu-icon',
                 y_align: Clutter.ActorAlign.CENTER,
             }));
+            const heading = new St.BoxLayout({
+                vertical: true,
+                x_expand: true,
+                y_align: Clutter.ActorAlign.CENTER,
+                style_class: 'hwpulse-summary-heading',
+            });
+            heading.add_child(new St.Label({text: row.title, style_class: 'hwpulse-summary-title'}));
+            if (row.bar) {
+                // Same width in every row, whatever the values beside it.
+                const track = new St.Widget({style_class: 'hwpulse-bar', x_align: Clutter.ActorAlign.START});
+                const fill = new St.Widget({style_class: 'hwpulse-bar-fill'});
+                track.add_child(fill);
+                heading.add_child(track);
+                this._summaryBars.set(row.bar.id, {track, fill});
+            }
+            item.add_child(heading);
             const box = new St.BoxLayout({style_class: 'hwpulse-summary-values', x_align: Clutter.ActorAlign.END});
             row.items.forEach(metric => {
                 const value = new St.Label({
@@ -375,6 +413,15 @@ class HwPulseIndicator extends PanelMenu.Button {
             const suspended = entry.stateId !== null && this._summaryStates.get(entry.stateId).suspended;
             entry.value.visible = entry.text !== null && !suspended;
         }
+        for (const [id, {track, fill}] of this._summaryBars) {
+            const value = values[id];
+            if (typeof value !== 'number')
+                continue;
+            // The track's width comes from the stylesheet (it is laid out
+            // by the time samples arrive).
+            const width = Math.round(track.width * Math.min(Math.max(value, 0), 100) / 100);
+            fill.set_size(width, track.height);
+        }
     }
 
     destroy() {
@@ -386,6 +433,7 @@ class HwPulseIndicator extends PanelMenu.Button {
         this._panelItems.clear();
         this._summaryValues.clear();
         this._summaryStates.clear();
+        this._summaryBars.clear();
         this._panelStates.clear();
         this._settings = null;
         super.destroy();

@@ -89,6 +89,57 @@ export function formatValue(metric, value, compact = false) {
     }
 }
 
+/** Words that say nothing about which device it is. */
+const FILLER_WORDS = new Set([
+    'logitech', 'wireless', 'gaming', 'mouse', 'keyboard', 'lightspeed', 'bluetooth', 'receiver', 'combo',
+]);
+
+/**
+ * A device name without marketing words: "G304 Lightspeed Wireless Gaming
+ * Mouse" → "G304". Names that would be left empty stay as they are.
+ *
+ * @param {string} name
+ * @returns {string}
+ */
+export function shortDeviceName(name) {
+    const kept = name.split(/\s+/).filter(word => !FILLER_WORDS.has(word.toLowerCase()));
+    return kept.length > 0 ? kept.join(' ') : name;
+}
+
+/**
+ * Icon of the component a metric belongs to. `custom` icons ship with the
+ * extension (icons/<name>.svg); the others come from the icon theme.
+ *
+ * @param {object} metric `{id, label}`
+ * @returns {{name: string, custom: boolean}}
+ */
+export function tagIcon(metric) {
+    const [group, , field] = metric.id.split('.');
+    const custom = name => ({name, custom: true});
+    const themed = name => ({name, custom: false});
+    switch (group) {
+    case 'cpu':
+        return custom('hwpulse-cpu-symbolic');
+    case 'memory':
+        return custom('hwpulse-memory-symbolic');
+    case 'gpu':
+        return custom('hwpulse-gpu-symbolic');
+    case 'disk':
+        return themed('drive-harddisk-solidstate-symbolic');
+    case 'hwmon':
+        return custom(field?.startsWith('fan') ? 'hwpulse-fan-symbolic' : 'hwpulse-temperature-symbolic');
+    case 'battery':
+    case 'power':
+        return themed('battery-full-symbolic');
+    case 'net':
+        return themed('network-wired-symbolic');
+    case 'peripheral':
+        return themed(/\bkeys?\b|keyboard|teclado/i.test(metric.label) ? 'input-keyboard-symbolic' : 'input-mouse-symbolic');
+    default:
+        return themed('utilities-system-monitor-symbolic');
+    }
+}
+
 /**
  * Short tag shown before a value in the panel, e.g. "CPU" or "GPU".
  *
@@ -112,7 +163,7 @@ export function shortTag(metric) {
     case 'power':
         return 'Bat';
     case 'peripheral':
-        return metric.label.replace(/^Batería: /, '').split(' ').slice(0, 2).join(' ');
+        return shortDeviceName(metric.label.replace(/^Batería: /, ''));
     case 'hwpulse':
         return 'HwPulse';
     default:
@@ -293,7 +344,7 @@ function deviceTitle(group, device, metric, count) {
     case 'battery':
         return `Batería${suffix}`;
     case 'peripheral':
-        return metric.label.replace(/^Batería: /, '');
+        return shortDeviceName(metric.label.replace(/^Batería: /, ''));
     default:
         return device;
     }
@@ -324,15 +375,18 @@ function deviceRows(spec, metrics) {
             title: deviceTitle(spec.group, device, items[0], sameKind),
             items,
             state: fields.get('state') && spec.group === 'gpu' ? fields.get('state') : null,
+            icon: tagIcon(items[0]),
+            bar: items[0].unit === 'percent' ? items[0] : null,
         });
     }
     return rows;
 }
 
 /**
- * The menu summary for the available metrics: `[{title, items, state}]`,
- * where `items` are the metrics shown in the row and `state`, for GPUs, the
- * power-state metric (a sleeping GPU shows "En reposo" instead).
+ * The menu summary for the available metrics: `[{title, items, state, icon,
+ * bar}]`, where `items` are the metrics shown in the row, `state`, for GPUs,
+ * the power-state metric (a sleeping GPU shows "En reposo" instead), `icon`
+ * the row's icon (see tagIcon) and `bar` the percentage drawn as a bar.
  *
  * @param {object[]} metrics from ListMetrics
  * @returns {object[]}
@@ -345,8 +399,15 @@ export function summaryRows(metrics) {
             continue;
         }
         const items = resolve(spec.fields, metrics);
-        if (items.length > 0)
-            rows.push({title: spec.title, items, state: null});
+        if (items.length > 0) {
+            rows.push({
+                title: spec.title,
+                items,
+                state: null,
+                icon: tagIcon(items[0]),
+                bar: items[0].unit === 'percent' ? items[0] : null,
+            });
+        }
     }
     return rows;
 }

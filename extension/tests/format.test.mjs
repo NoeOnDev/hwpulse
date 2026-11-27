@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
 import {
-    alertClass, colourThresholds, formatValue, gpuStateOf, groupForPanel, matches, panelGroupKey, resolve, shortTag, summaryRows, summaryText,
+    alertClass, colourThresholds, formatValue, gpuStateOf, groupForPanel, matches, panelGroupKey, resolve, shortDeviceName, shortTag, summaryRows, summaryText, tagIcon,
 } from '../hwpulse@hwpulse.dev/format.js';
 
 const metric = (id, unit, label = '') => ({id, unit, label});
@@ -52,7 +52,8 @@ test('short tags', () => {
     assert.equal(shortTag(metric('gpu.intel0.busy', 'percent')), 'iGPU');
     assert.equal(shortTag(metric('gpu.nvidia0.temp', 'celsius')), 'GPU');
     assert.equal(shortTag(metric('memory.swap.usage', 'percent')), 'Swap');
-    assert.equal(shortTag(metric('peripheral.mx_master_4.battery', 'percent', 'Batería: MX Master 4')), 'MX Master');
+    assert.equal(shortTag(metric('peripheral.mx_master_4.battery', 'percent', 'Batería: MX Master 4')), 'MX Master 4');
+    assert.equal(shortTag(metric('peripheral.g304.battery', 'percent', 'Batería: G304 Lightspeed Wireless Gaming Mouse')), 'G304');
 });
 
 test('colours follow the alert rules', () => {
@@ -100,6 +101,9 @@ test('summary has one row per component', () => {
     ];
     const rows = summaryRows(metrics);
     assert.deepEqual(rows.map(r => r.title), ['Procesador', 'Memoria', 'iGPU Intel', 'GPU NVIDIA', 'SSD', 'Ventiladores', 'MX Master 4']);
+    assert.equal(rows[0].bar.id, 'cpu.usage');
+    assert.equal(rows[4].bar, null); // SSD: temperature first, no bar
+    assert.equal(rows[5].icon.name, 'hwpulse-fan-symbolic');
     assert.deepEqual(rows[0].items.map(m => m.id), ['cpu.usage', 'cpu.package.temp']);
     assert.deepEqual(rows[3].items.map(m => m.id), ['gpu.nvidia0.usage', 'gpu.nvidia0.temp']);
     assert.equal(rows[3].state.id, 'gpu.nvidia0.state');
@@ -132,4 +136,20 @@ test('summary values', () => {
     assert.equal(summaryText(metric('cpu.usage', 'percent'), undefined), '—');
     assert.equal(summaryText(metric('battery.bat0.rate', 'watts'), 12.4), '12 W');
     assert.equal(summaryText(metric('cpu.package.temp', 'celsius'), 71.2), '71°');
+});
+
+test('short device names drop filler words', () => {
+    assert.equal(shortDeviceName('G304 Lightspeed Wireless Gaming Mouse'), 'G304');
+    assert.equal(shortDeviceName('MX Keys Mini'), 'MX Keys Mini');
+    assert.equal(shortDeviceName('Wireless Mouse'), 'Wireless Mouse');
+});
+
+test('icons by component', () => {
+    assert.deepEqual(tagIcon(metric('cpu.package.temp', 'celsius')), {name: 'hwpulse-cpu-symbolic', custom: true});
+    assert.deepEqual(tagIcon(metric('memory.swap.usage', 'percent')), {name: 'hwpulse-memory-symbolic', custom: true});
+    assert.deepEqual(tagIcon(metric('hwmon.hp.fan1', 'rpm')), {name: 'hwpulse-fan-symbolic', custom: true});
+    assert.deepEqual(tagIcon(metric('hwmon.acpitz.temp1', 'celsius')), {name: 'hwpulse-temperature-symbolic', custom: true});
+    assert.equal(tagIcon(metric('disk.nvme0n1.temp', 'celsius')).name, 'drive-harddisk-solidstate-symbolic');
+    assert.equal(tagIcon(metric('peripheral.mx_keys_mini.battery', 'percent', 'Batería: MX Keys Mini')).name, 'input-keyboard-symbolic');
+    assert.equal(tagIcon(metric('peripheral.mx_master_4.battery', 'percent', 'Batería: MX Master 4')).name, 'input-mouse-symbolic');
 });

@@ -28,10 +28,10 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 uuid="hwpulse@hwpulse.dev"
 
 if [[ "${1:-}" == "--inside" ]]; then
-    # Second stage, inside the private session bus.
+    # Second stage, inside the private session bus. The XDG directories
+    # and the dconf profile already point to the temporary directory.
     work="$2" size="$3" sysroot="$4"
-    export XDG_DATA_HOME="$work/data" XDG_CONFIG_HOME="$work/config" \
-        XDG_STATE_HOME="$work/state" DCONF_PROFILE="$work/dconf-profile"
+    gsettings set org.gnome.shell enabled-extensions "['$uuid']" 2>/dev/null || true
     daemon_args=()
     [[ -n "$sysroot" ]] && daemon_args=(--sysroot "$sysroot")
     "$repo_root/target/debug/hwpulsed" "${daemon_args[@]}" >"$work/daemon.log" 2>&1 &
@@ -103,7 +103,12 @@ echo "nested-shell: logs in $work while it runs."
 status=0
 # The private bus logs every service it starts: to a file, not the
 # terminal. The script's own messages go to fd 3, the terminal.
-dbus-run-session -- "$0" --inside "$work" "$size" "$sysroot" 3>&2 >"$work/bus.log" 2>&1 || status=$?
+# The environment is set for the bus itself, not only for the shell:
+# services it starts (dconf, which saves settings) must also use the
+# temporary directories, or they would write to the real ones.
+XDG_DATA_HOME="$work/data" XDG_CONFIG_HOME="$work/config" XDG_STATE_HOME="$work/state" \
+    DCONF_PROFILE="$work/dconf-profile" \
+    dbus-run-session -- "$0" --inside "$work" "$size" "$sysroot" 3>&2 >"$work/bus.log" 2>&1 || status=$?
 if [[ $status -ne 0 ]]; then
     # Keep the logs to see what failed.
     trap - EXIT

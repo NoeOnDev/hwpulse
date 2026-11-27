@@ -62,3 +62,26 @@
 .hwpulse-summary-values {
     spacing: 14px;
 }
+
+/* Component icons in the panel, a little smaller than status icons so
+   the values stay the focus. */
+.hwpulse-tag-icon {
+    icon-size: 16px;
+}
+
+.hwpulse-summary-heading {
+    spacing: 4px;
+}
+
+/* Usage bar under a menu row's title. */
+.hwpulse-bar {
+    width: 120px;
+    height: 4px;
+    border-radius: 2px;
+    background-color: rgba(128, 128, 128, 0.3);
+}
+
+.hwpulse-bar-fill {
+    border-radius: 2px;
+    background-color: #3584e4;
+}

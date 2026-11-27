@@ -28,7 +28,7 @@ gnome-extensions enable hwpulse@hwpulse.dev
 
 ## La barra y su menú
 
-La barra muestra el uso y la temperatura del procesador, el uso de la RAM y el uso y la temperatura de la GPU; si la GPU dedicada está en reposo pone "reposo". Se cambia en las preferencias de la extensión. Al hacer clic se abre un resumen con una fila por componente; al pulsar una fila se abre la app en esa página.
+La barra muestra el uso y la temperatura del procesador, el uso de la RAM y el uso y la temperatura de la GPU, cada componente con su icono; si la GPU dedicada está en reposo pone "reposo". Un valor se marca en ámbar cerca de su alerta y en rojo al alcanzarla. En las preferencias de la extensión se eligen las métricas (con buscador y vista previa) y si cada componente lleva un icono, una etiqueta corta (CPU, RAM, GPU) o nada. Al hacer clic se abre un resumen con una fila por componente, con su icono y una barra de uso; al pulsar una fila se abre la app en esa página.
 
 ## Probarlo durante el desarrollo
 

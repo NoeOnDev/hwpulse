@@ -1,75 +1,182 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // Preferences window (runs in its own process, not inside GNOME Shell).
+//
+// A live preview of the panel on top, then the panel metrics by name (the
+// ids stay as subtitles), a picker grouped by component with search, and
+// the panel options.
 
 import Adw from 'gi://Adw';
+import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk';
 
 import {ExtensionPreferences} from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
 
 import {DaemonClient} from './dbus.js';
-import {resolve} from './format.js';
+import {formatValue, groupForPanel, panelGroupKey, resolve, shortTag, tagIcon} from './format.js';
 
 const POSITIONS = [['left', 'Izquierda'], ['center', 'Centro'], ['right', 'Derecha']];
+const TAG_STYLES = [['icons', 'Iconos'], ['text', 'Texto (CPU, RAM, GPU…)'], ['none', 'Nada, solo los valores']];
+const PREVIEW_INTERVAL_S = 2;
+
+/** Section titles of the metric picker, in order, by daemon category. */
+const CATEGORIES = [
+    ['cpu', 'Procesador'], ['memory', 'Memoria'], ['gpu', 'Gráficos'], ['storage', 'Almacenamiento'],
+    ['sensors', 'Sensores'], ['power', 'Energía'], ['peripherals', 'Periféricos'], ['network', 'Red'],
+    ['audio', 'Audio'], ['displays', 'Pantallas'], ['devices', 'Dispositivos'], ['system', 'Sistema'],
+    ['hwpulse', 'HwPulse'],
+];
+const CATEGORY_TITLES = new Map(CATEGORIES);
 
 export default class HwPulsePreferences extends ExtensionPreferences {
     fillPreferencesWindow(window) {
         const settings = this.getSettings();
-        window.set_default_size(640, 720);
+        window.set_default_size(680, 780);
         const page = new Adw.PreferencesPage({title: 'HwPulse', icon_name: 'utilities-system-monitor-symbolic'});
         window.add(page);
 
-        const metricsGroup = new MetricsGroup(settings);
+        const client = new DaemonClient();
+        const preview = new Preview(settings, client, this.dir);
+        const metricsGroup = new MetricsGroup(settings, window);
+        page.add(preview.group);
         page.add(metricsGroup.group);
-        page.add(metricsGroup.addGroup);
         page.add(behaviorGroup(settings));
         page.add(alertsGroup());
 
-        // The daemon list is only needed to show labels and offer metrics.
-        const client = new DaemonClient();
+        // The daemon's list gives names and the picker; its values feed the preview.
         client.start()
             .then(() => client.listMetrics())
-            .then(metrics => metricsGroup.setAvailable(metrics))
-            .catch(() => metricsGroup.setAvailable(null))
-            .finally(() => client.destroy());
+            .then(metrics => {
+                metricsGroup.setAvailable(metrics);
+                preview.setAvailable(metrics);
+            })
+            .catch(() => {
+                metricsGroup.setAvailable(null);
+                preview.setAvailable(null);
+            });
+        window.connect('close-request', () => {
+            preview.destroy();
+            client.destroy();
+            return false;
+        });
+    }
+}
+
+/** A copy of the panel with the current values, refreshed while open. */
+class Preview {
+    constructor(settings, client, dir) {
+        this._settings = settings;
+        this._client = client;
+        this._dir = dir;
+        this._metrics = [];
+        this._values = {};
+        this._timer = 0;
+        this.group = new Adw.PreferencesGroup({title: 'Vista previa'});
+        this._box = new Gtk.Box({
+            spacing: 12,
+            halign: Gtk.Align.CENTER,
+            margin_top: 12,
+            margin_bottom: 12,
+            margin_start: 12,
+            margin_end: 12,
+        });
+        const frame = new Gtk.Frame({child: this._box, css_classes: ['card']});
+        this.group.add(frame);
+        this._settingsId = settings.connect('changed', () => this._render());
+    }
+
+    setAvailable(metrics) {
+        this._metrics = metrics ?? [];
+        this._refresh();
+        if (metrics) {
+            this._timer = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, PREVIEW_INTERVAL_S, () => {
+                this._refresh();
+                return GLib.SOURCE_CONTINUE;
+            });
+        }
+    }
+
+    destroy() {
+        if (this._timer)
+            GLib.source_remove(this._timer);
+        this._timer = 0;
+        this._settings.disconnect(this._settingsId);
+    }
+
+    _selected() {
+        return groupForPanel(resolve(this._settings.get_strv('panel-metrics'), this._metrics));
+    }
+
+    async _refresh() {
+        const ids = this._selected().map(m => m.id);
+        if (ids.length > 0) {
+            try {
+                this._values = await this._client.getSnapshot(ids);
+            } catch {
+                this._values = {};
+            }
+        }
+        this._render();
+    }
+
+    _render() {
+        for (let child = this._box.get_first_child(); child; child = this._box.get_first_child())
+            this._box.remove(child);
+        const selected = this._selected();
+        if (selected.length === 0) {
+            this._box.append(new Gtk.Label({
+                label: this._metrics.length ? 'Sin métricas: la barra muestra solo un icono' : 'El daemon de HwPulse no responde',
+                css_classes: ['dim-label'],
+            }));
+            return;
+        }
+        const style = this._settings.get_string('tag-style');
+        let group = null;
+        let key = null;
+        for (const metric of selected) {
+            if (panelGroupKey(metric) !== key) {
+                key = panelGroupKey(metric);
+                group = new Gtk.Box({spacing: 5});
+                if (style === 'icons') {
+                    const {name, custom} = tagIcon(metric);
+                    const image = custom
+                        ? Gtk.Image.new_from_gicon(Gio.FileIcon.new(this._dir.get_child('icons').get_child(`${name}.svg`)))
+                        : Gtk.Image.new_from_icon_name(name);
+                    image.add_css_class('dim-label');
+                    group.append(image);
+                } else if (style === 'text') {
+                    group.append(new Gtk.Label({label: shortTag(metric), css_classes: ['caption-heading']}));
+                }
+                this._box.append(group);
+            }
+            group.append(new Gtk.Label({
+                label: formatValue(metric, this._values[metric.id], true),
+                css_classes: ['heading', 'numeric'],
+            }));
+        }
     }
 }
 
 /** Ordered list of panel metrics with add, move and remove. */
 class MetricsGroup {
-    constructor(settings) {
+    constructor(settings, window) {
         this._settings = settings;
+        this._window = window;
         this._available = [];
         this._rows = [];
         this.group = new Adw.PreferencesGroup({
             title: 'Métricas de la barra',
-            description: 'Se muestran en este orden. Admiten patrones con *, por ejemplo gpu.*.temp.',
+            description: 'Se muestran en este orden, agrupadas por componente.',
         });
-
-        this.addGroup = new Adw.PreferencesGroup();
-        this._picker = new Adw.ComboRow({title: 'Añadir métrica', subtitle: 'Consultando al daemon…'});
-        const addButton = new Gtk.Button({
-            icon_name: 'list-add-symbolic',
-            valign: Gtk.Align.CENTER,
+        this._addButton = new Gtk.Button({
+            child: new Adw.ButtonContent({icon_name: 'list-add-symbolic', label: 'Añadir'}),
             css_classes: ['flat'],
-            tooltip_text: 'Añadir',
+            sensitive: false,
+            tooltip_text: 'Consultando al daemon…',
         });
-        addButton.connect('clicked', () => {
-            const metric = this._available[this._picker.selected];
-            if (metric)
-                this._add(metric.id);
-        });
-        this._picker.add_suffix(addButton);
-
-        this._entry = new Adw.EntryRow({title: 'Añadir patrón (por ejemplo cpu.core.*.temp)', show_apply_button: true});
-        this._entry.connect('apply', () => {
-            const text = this._entry.text.trim();
-            if (text)
-                this._add(text);
-            this._entry.text = '';
-        });
-        this.addGroup.add(this._picker);
-        this.addGroup.add(this._entry);
+        this._addButton.connect('clicked', () => this._pick());
+        this.group.set_header_suffix(this._addButton);
 
         this._settings.connect('changed::panel-metrics', () => this._rebuild());
         this._rebuild();
@@ -78,9 +185,8 @@ class MetricsGroup {
     /** @param {object[]|null} metrics daemon metrics, or null if it is not running */
     setAvailable(metrics) {
         this._available = metrics ?? [];
-        this._picker.model = Gtk.StringList.new(this._available.map(m => `${m.label} · ${m.id}`));
-        this._picker.subtitle = metrics ? '' : 'El daemon de HwPulse no responde';
-        this._picker.sensitive = this._available.length > 0;
+        this._addButton.sensitive = this._available.length > 0;
+        this._addButton.tooltip_text = metrics ? 'Añadir una métrica a la barra' : 'El daemon de HwPulse no responde';
         this._rebuild();
     }
 
@@ -106,10 +212,16 @@ class MetricsGroup {
         const patterns = this._patterns();
         patterns.forEach((pattern, index) => {
             const matched = resolve([pattern], this._available);
-            let subtitle = matched.map(m => m.label).join(', ');
-            if (this._available.length > 0 && matched.length === 0)
-                subtitle = 'Sin coincidencias en este equipo';
-            const row = new Adw.ActionRow({title: pattern, subtitle});
+            // The name people know first, the id (or pattern) underneath.
+            let title = [...new Set(matched.map(m => m.label))].join(', ');
+            if (matched.length > 1)
+                title = `${title} (${matched.length})`;
+            if (!title)
+                title = this._available.length > 0 ? 'Sin coincidencias en este equipo' : pattern;
+            // The component too: "Uso total" alone does not say of what.
+            const component = CATEGORY_TITLES.get(matched[0]?.category);
+            const subtitle = component ? `${component} · ${pattern}` : pattern;
+            const row = new Adw.ActionRow({title, subtitle, subtitle_selectable: true});
             const button = (icon, tooltip, sensitive, action) => {
                 const b = new Gtk.Button({
                     icon_name: icon,
@@ -128,6 +240,11 @@ class MetricsGroup {
             this.group.add(row);
             this._rows.push(row);
         });
+        if (patterns.length === 0) {
+            const row = new Adw.ActionRow({title: 'La barra no muestra métricas, solo un icono'});
+            this.group.add(row);
+            this._rows.push(row);
+        }
     }
 
     _move(index, delta) {
@@ -136,21 +253,102 @@ class MetricsGroup {
         [patterns[index], patterns[target]] = [patterns[target], patterns[index]];
         this._save(patterns);
     }
+
+    /** A dialog with every metric, grouped by component, with search. */
+    _pick() {
+        const dialog = new Adw.Dialog({title: 'Añadir a la barra', content_width: 520, content_height: 640});
+        const search = new Gtk.SearchEntry({placeholder_text: 'Buscar por nombre o identificador'});
+        const list = new Gtk.ListBox({css_classes: ['boxed-list'], selection_mode: Gtk.SelectionMode.NONE});
+        const order = new Map(CATEGORIES.map(([id], i) => [id, i]));
+        // Metrics already shown, also through a pattern (gpu.*.temp).
+        const chosen = new Set(resolve(this._patterns(), this._available).map(m => m.id));
+        const metrics = [...this._available].sort((a, b) =>
+            (order.get(a.category) ?? 99) - (order.get(b.category) ?? 99));
+        for (const metric of metrics) {
+            const row = new Adw.ActionRow({title: metric.label, subtitle: metric.id, activatable: true});
+            row._metric = metric;
+            if (chosen.has(metric.id))
+                row.add_suffix(new Gtk.Image({icon_name: 'object-select-symbolic', tooltip_text: 'Ya está en la barra'}));
+            row.connect('activated', () => {
+                this._add(metric.id);
+                dialog.close();
+            });
+            list.append(row);
+        }
+        list.set_header_func((row, before) => {
+            const category = row._metric.category;
+            if (before && before._metric.category === category) {
+                row.set_header(null);
+                return;
+            }
+            row.set_header(new Gtk.Label({
+                label: CATEGORY_TITLES.get(category) ?? category,
+                xalign: 0,
+                margin_top: before ? 18 : 6,
+                margin_bottom: 6,
+                css_classes: ['heading'],
+            }));
+        });
+        list.set_filter_func(row => {
+            const text = search.text.trim().toLowerCase();
+            const metric = row._metric;
+            return !text || metric.label.toLowerCase().includes(text) || metric.id.includes(text);
+        });
+        search.connect('search-changed', () => {
+            list.invalidate_filter();
+            list.invalidate_headers();
+        });
+
+        // Patterns cover a group of metrics at once (cpu.core.*.temp).
+        const pattern = new Adw.EntryRow({title: 'Patrón con * (por ejemplo cpu.core.*.temp)', show_apply_button: true});
+        pattern.connect('apply', () => {
+            const text = pattern.text.trim();
+            if (text) {
+                this._add(text);
+                dialog.close();
+            }
+        });
+        const patternList = new Gtk.ListBox({css_classes: ['boxed-list'], selection_mode: Gtk.SelectionMode.NONE});
+        patternList.append(pattern);
+
+        const content = new Gtk.Box({
+            orientation: Gtk.Orientation.VERTICAL,
+            spacing: 12,
+            margin_top: 12,
+            margin_bottom: 18,
+            margin_start: 18,
+            margin_end: 18,
+        });
+        content.append(search);
+        content.append(list);
+        content.append(new Gtk.Label({label: 'Avanzado', xalign: 0, margin_top: 12, css_classes: ['heading']}));
+        content.append(patternList);
+        const view = new Adw.ToolbarView({
+            content: new Gtk.ScrolledWindow({child: content, hscrollbar_policy: Gtk.PolicyType.NEVER, vexpand: true}),
+        });
+        view.add_top_bar(new Adw.HeaderBar());
+        dialog.child = view;
+        dialog.present(this._window);
+        search.grab_focus();
+    }
 }
 
 function behaviorGroup(settings) {
     const group = new Adw.PreferencesGroup({title: 'Barra'});
+
+    const tags = new Adw.ComboRow({
+        title: 'Delante de cada componente',
+        model: Gtk.StringList.new(TAG_STYLES.map(([, label]) => label)),
+    });
+    tags.selected = Math.max(0, TAG_STYLES.findIndex(([nick]) => nick === settings.get_string('tag-style')));
+    tags.connect('notify::selected', () => settings.set_string('tag-style', TAG_STYLES[tags.selected][0]));
+    group.add(tags);
 
     const interval = Adw.SpinRow.new_with_range(1, 10, 1);
     interval.title = 'Actualizar cada (segundos)';
     interval.value = settings.get_uint('panel-interval');
     interval.connect('notify::value', () => settings.set_uint('panel-interval', Math.round(interval.value)));
     group.add(interval);
-
-    const tags = new Adw.SwitchRow({title: 'Mostrar etiquetas', subtitle: 'CPU, RAM, GPU… delante de cada valor'});
-    tags.active = settings.get_boolean('show-tags');
-    tags.connect('notify::active', () => settings.set_boolean('show-tags', tags.active));
-    group.add(tags);
 
     const position = new Adw.ComboRow({
         title: 'Posición en la barra',
@@ -166,11 +364,10 @@ function behaviorGroup(settings) {
 function alertsGroup() {
     // The colours follow the daemon's alert thresholds, so the panel and the
     // notifications always agree; they are changed in one place, the app.
-    const group = new Adw.PreferencesGroup({
+    return new Adw.PreferencesGroup({
         title: 'Colores de aviso',
         description: 'Las temperaturas se ponen en ámbar 10 °C antes de su alerta y en rojo al alcanzarla; '
             + 'las baterías de los periféricos, en ámbar al bajar de la suya. '
             + 'Los umbrales se cambian en la app HwPulse: menú ☰ → Preferencias → Alertas.',
     });
-    return group;
 }
