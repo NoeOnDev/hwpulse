@@ -6,6 +6,12 @@ Monitor de hardware para Linux/GNOME: lo esencial en la barra superior y todo el
 
 ## Instalar
 
+Probado en Ubuntu 24.04 y Zorin OS 18 (GNOME 46). Hacen falta Rust (con `rustup`), las librerías de desarrollo y `cargo-deb`; la lista exacta está en [CONTRIBUTING.md](CONTRIBUTING.md#requisitos).
+
+```bash
+git clone https://github.com/NoeOnDev/hwpulse.git && cd hwpulse
+```
+
 ```bash
 scripts/build-deb.sh
 ```

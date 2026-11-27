@@ -16,6 +16,8 @@ edition = "2024"
 rust-version = "1.100"
 publish = false
 license = "GPL-3.0-or-later"
+repository = "https://github.com/NoeOnDev/hwpulse"
+homepage = "https://github.com/NoeOnDev/hwpulse"
 
 # Only dependencies some crate actually uses are declared here; Cargo warns
 # about the rest. Versions planned for later phases are listed in docs/PLAN.md.

@@ -6,6 +6,8 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
 
 [dependencies]
 hwpulse-core.workspace = true
@@ -32,7 +34,7 @@ workspace = true
 # shorthand for the workspace's release output.
 [package.metadata.deb]
 name = "hwpulse"
-maintainer = "HwPulse maintainers <maintainers@hwpulse.invalid>"
+maintainer = "NoeOnDev <105474616+NoeOnDev@users.noreply.github.com>"
 copyright = "2026, HwPulse contributors"
 license-file = ["../../LICENSE", "0"]
 extended-description = """\

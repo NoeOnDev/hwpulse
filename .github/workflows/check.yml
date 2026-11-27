@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Runs the same full verification as `scripts/check.sh` on every push and
+# pull request, on the release HwPulse targets (Ubuntu 24.04, GNOME 46).
+name: check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config clang libclang-dev \
+            libgtk-4-dev libadwaita-1-dev libudev-dev \
+            libpipewire-0.3-dev libspa-0.2-dev libglib2.0-dev-bin
+
+      # rust-toolchain.toml pins the version; rustup installs it on first use.
+      - name: Install the Rust toolchain
+        run: rustup toolchain install
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Format, lints, tests, schemas, extension and dependency policy
+        run: scripts/check.sh
