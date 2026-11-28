@@ -14,8 +14,16 @@ if [ "$1" = "configure" ]; then
         # A running privileged service keeps its old binary and unit until it
         # exits on its own; restart it so the new ones apply now.
         systemctl try-restart hwpulse-privd.service >/dev/null 2>&1 || true
-        # Pick up the new binary in running user sessions.
-        systemctl --global daemon-reload >/dev/null 2>&1 || true
+        # Pick up the new unit and binary in running user sessions. There is
+        # no `systemctl --global daemon-reload`: each user manager is asked
+        # in turn (`--machine=<uid>@`, systemd 249 or later). Only a daemon
+        # that is running is restarted; its clients subscribe again.
+        for unit in $(systemctl --no-legend --plain list-units 'user@*.service' 2>/dev/null | awk '{print $1}'); do
+            uid="${unit#user@}"
+            uid="${uid%.service}"
+            systemctl --user --machine="$uid@" daemon-reload >/dev/null 2>&1 || true
+            systemctl --user --machine="$uid@" try-restart hwpulsed.service >/dev/null 2>&1 || true
+        done
     fi
     # Apply the Logitech hidraw access rule to devices already connected.
     if command -v udevadm >/dev/null 2>&1; then
