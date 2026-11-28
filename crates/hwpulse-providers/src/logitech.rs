@@ -593,4 +593,37 @@ mod tests {
             "Receptor USB de Logitech"
         );
     }
+
+    /// Reads every connected Logitech device once with HID++ "get"
+    /// requests only, as the daemon does when they connect.
+    /// `cargo test -p hwpulse-providers real_devices -- --ignored --nocapture`
+    #[test]
+    #[ignore = "talks to the real Logitech devices; for checking on a machine with them"]
+    fn real_devices() {
+        let nodes = logitech_nodes();
+        assert!(!nodes.is_empty(), "no Logitech HID++ node");
+        for (instance, path, connection) in nodes {
+            let started = Instant::now();
+            let mut device = Device::open(&path).unwrap();
+            let read = read_device(&mut device, &connection);
+            let took = started.elapsed();
+            println!(
+                "== {instance} ({}) {connection}: {took:?}, lost: {}",
+                path.display(),
+                device.lost()
+            );
+            match read {
+                Some((entries, settings)) => {
+                    for entry in &entries {
+                        println!("   {} = {:?}", entry.segments.join("."), entry.value);
+                    }
+                    for setting in &settings {
+                        println!("   setting {} = {:?}", setting.key, setting.value);
+                    }
+                    assert_eq!(instance_of(&path).as_deref(), Some(instance.as_str()));
+                }
+                None => println!("   no answer (asleep or off)"),
+            }
+        }
+    }
 }
