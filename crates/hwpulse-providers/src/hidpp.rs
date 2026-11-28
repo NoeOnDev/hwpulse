@@ -30,10 +30,17 @@ const REPORT_LEN: usize = 20;
 /// receiver).
 const DIRECT: u8 = 0xFF;
 /// Software id in the low nibble of byte 3, to recognise our replies among
-/// those of other programs (solaar uses others).
-const SOFTWARE_ID: u8 = 0x0B;
+/// those of other programs sharing the device. Taken (solaar's list, ADR
+/// 0019): 0x01 the kernel, 0x07 `OpenRGB`, 0x0A `LGSTrayEx`, 0x0B solaar,
+/// 0x0D G HUB, 0x0F the firmware. With a shared id, a reply to another program
+/// could be taken for ours: a feature index from it would send our next
+/// "get" to another feature, where the same function number may be a set.
+const SOFTWARE_ID: u8 = 0x0C;
 /// Error replies carry this in the feature-index position.
 const ERROR: u8 = 0xFF;
+/// A receiver's error about one of its devices (short report, HID++ 1.0),
+/// such as "device unreachable" when the device is off.
+const RECEIVER_ERROR: u8 = 0x8F;
 
 /// Feature ids used by HwPulse.
 pub(crate) mod feature {
@@ -71,6 +78,8 @@ pub(crate) enum Reply<'a> {
     Answer(&'a [u8]),
     /// The device rejected the request (unsupported function, busy…).
     Error(u8),
+    /// The receiver says the device cannot be reached (off, out of range).
+    Unreachable,
     /// Something else (mouse movement, another program's reply…).
     Unrelated,
 }
@@ -85,6 +94,13 @@ pub(crate) fn classify<'a>(report: &'a [u8], request: &[u8; REPORT_LEN]) -> Repl
     if report[2] == ERROR && report[3] == request[2] && report[4] == request[3] {
         return Reply::Error(report[5]);
     }
+    if report[0] == 0x10
+        && report[2] == RECEIVER_ERROR
+        && report[3] == request[2]
+        && report[4] == request[3]
+    {
+        return Reply::Unreachable;
+    }
     if report[2] == request[2] && report[3] == request[3] {
         return Reply::Answer(&report[4..]);
     }
@@ -94,6 +110,12 @@ pub(crate) fn classify<'a>(report: &'a [u8], request: &[u8; REPORT_LEN]) -> Repl
 /// An open hidraw node of a HID++ device.
 pub(crate) struct Device {
     file: File,
+    /// Feature indices already asked for, so each costs one request per
+    /// device read instead of one per use.
+    features: Vec<(u16, Option<u8>)>,
+    /// The device stopped answering (timeout, unreachable): no request is
+    /// sent any more, each would only wait out its timeout.
+    lost: bool,
 }
 
 impl std::fmt::Debug for Device {
@@ -111,13 +133,28 @@ impl Device {
             .read(true)
             .write(true)
             .open(path)?;
-        Ok(Self { file })
+        Ok(Self {
+            file,
+            features: Vec::new(),
+            lost: false,
+        })
+    }
+
+    /// The device stopped answering during this session.
+    pub(crate) fn lost(&self) -> bool {
+        self.lost
     }
 
     /// Sends a request and waits for its answer.
     pub(crate) fn call(&mut self, index: u8, function: u8, params: &[u8]) -> Option<Vec<u8>> {
+        if self.lost {
+            return None;
+        }
         let request = request(index, function, params);
-        self.file.write_all(&request).ok()?;
+        if self.file.write_all(&request).is_err() {
+            self.lost = true;
+            return None;
+        }
         let deadline = Instant::now() + TIMEOUT;
         let mut buffer = [0_u8; 64];
         loop {
@@ -128,13 +165,19 @@ impl Device {
                 rustix::event::PollFlags::IN,
             )];
             if rustix::event::poll(&mut fds, Some(&timeout)).ok()? == 0 {
-                return None; // timed out
+                self.lost = true; // timed out: asleep or gone
+                return None;
             }
             let read = self.file.read(&mut buffer).ok()?;
             match classify(&buffer[..read], &request) {
                 Reply::Answer(params) => return Some(params.to_vec()),
                 Reply::Error(code) => {
                     tracing::debug!(index, function, code, "HID++ error reply");
+                    return None;
+                }
+                Reply::Unreachable => {
+                    tracing::debug!(index, function, "HID++ device unreachable");
+                    self.lost = true;
                     return None;
                 }
                 Reply::Unrelated => {}
@@ -144,9 +187,14 @@ impl Device {
 
     /// Index of a feature (root feature, function 0); `None` if unsupported.
     pub(crate) fn feature(&mut self, id: u16) -> Option<u8> {
+        if let Some((_, index)) = self.features.iter().find(|(known, _)| *known == id) {
+            return *index;
+        }
         let [hi, lo] = id.to_be_bytes();
         let reply = self.call(0, 0, &[hi, lo])?;
-        reply.first().copied().filter(|index| *index != 0)
+        let index = reply.first().copied().filter(|index| *index != 0);
+        self.features.push((id, index));
+        index
     }
 
     /// Calls `function` of feature `id`, if the device has it.
@@ -368,26 +416,30 @@ mod tests {
     #[test]
     fn builds_long_requests() {
         let r = request(0x00, 0, &[0x22, 0x01]);
-        assert_eq!(&r[..6], &[0x11, 0xFF, 0x00, 0x0B, 0x22, 0x01]);
+        assert_eq!(&r[..6], &[0x11, 0xFF, 0x00, 0x0C, 0x22, 0x01]);
         assert_eq!(r.len(), 20);
-        assert_eq!(request(0x05, 2, &[])[3], 0x2B);
+        assert_eq!(request(0x05, 2, &[])[3], 0x2C);
     }
 
     #[test]
     fn recognises_our_replies_only() {
         let req = request(0x14, 1, &[]);
         let mut answer = [0_u8; 20];
-        answer[..6].copy_from_slice(&[0x11, 0xFF, 0x14, 0x1B, 0x02, 0x0C]);
+        answer[..6].copy_from_slice(&[0x11, 0xFF, 0x14, 0x1C, 0x02, 0x0C]);
         assert_eq!(classify(&answer, &req), Reply::Answer(&answer[4..]));
-        let error = [0x11, 0xFF, 0xFF, 0x14, 0x1B, 0x02, 0, 0];
+        let error = [0x11, 0xFF, 0xFF, 0x14, 0x1C, 0x02, 0, 0];
         assert_eq!(classify(&error, &req), Reply::Error(0x02));
         let mouse_move = [0x02, 0x00, 0x05, 0x00, 0xFF, 0x0F, 0x00];
         assert_eq!(classify(&mouse_move, &req), Reply::Unrelated);
-        let solaar = [0x11, 0xFF, 0x14, 0x13, 0, 0, 0, 0]; // other software id
+        // solaar's reply to the same function: its software id is 0x0B.
+        let solaar = [0x11, 0xFF, 0x14, 0x1B, 0, 0, 0, 0];
         assert_eq!(classify(&solaar, &req), Reply::Unrelated);
         // Behind a receiver the reply carries the slot (here 1).
-        let slot = [0x11, 0x01, 0x14, 0x1B, 0x02, 0x0C, 0, 0];
+        let slot = [0x11, 0x01, 0x14, 0x1C, 0x02, 0x0C, 0, 0];
         assert_eq!(classify(&slot, &req), Reply::Answer(&slot[4..]));
+        // The receiver says the device is off.
+        let unreachable = [0x10, 0x01, 0x8F, 0x14, 0x1C, 0x09, 0x00];
+        assert_eq!(classify(&unreachable, &req), Reply::Unreachable);
     }
 
     #[test]

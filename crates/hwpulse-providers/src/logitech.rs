@@ -8,8 +8,15 @@
 //! Talking to a wireless device costs it battery, so each device is read
 //! once when it connects (udev `hidraw` event), never periodically. A device
 //! asleep at that moment simply does not answer; it is retried a few times
-//! with growing delays. Settings are written only when the user changes one
-//! through [`LogitechControl`] (ADR 0011).
+//! with growing delays, and once more when its battery appears or changes
+//! (the receiver saw it come online). Settings are written only when the
+//! user changes one through [`LogitechControl`] (ADR 0011), and never to a
+//! value the device already has.
+//!
+//! Nodes are known by their HID instance (`0005:046D:B042.0009`), which the
+//! kernel never reuses, not by their `hidrawN` name, which it does: after a
+//! resume, two devices can swap names, and a setting meant for one would
+//! reach the other.
 //!
 //! One thread owns every hidraw node: it waits on the udev monitor and on an
 //! `eventfd` that wakes it for commands, so reads and writes never overlap.
@@ -145,8 +152,12 @@ struct Watcher {
 
 impl Watcher {
     fn run(&mut self, wake: &OwnedFd, inbox: &Receiver<Command>) {
+        // hidraw: devices connecting. power_supply: a battery of a device
+        // behind a receiver appears when the device comes online, with no
+        // hidraw event (its node stays while it is off).
         let monitor = udev::MonitorBuilder::new()
             .and_then(|b| b.match_subsystem("hidraw"))
+            .and_then(|b| b.match_subsystem("power_supply"))
             .and_then(udev::MonitorBuilder::listen);
         let monitor = match monitor {
             Ok(monitor) => Some(monitor),
@@ -176,7 +187,7 @@ impl Watcher {
                 .is_some_and(|fd| fd.revents().contains(PollFlags::IN));
             drop(fds);
             // A timeout means a retry is due.
-            rescan = ready == 0 || plugged;
+            rescan = ready == 0;
             if woken {
                 let mut counter = [0_u8; 8];
                 let _ = rustix::io::read(wake, &mut counter);
@@ -186,8 +197,17 @@ impl Watcher {
                 }
             }
             if plugged && let Some(monitor) = &monitor {
-                std::thread::sleep(SETTLE);
-                for _ in monitor.iter() {} // drain the burst; rescan looks at sysfs
+                let mut connected = self.take_events(monitor);
+                if connected {
+                    // Drain the burst; rescan looks at sysfs.
+                    std::thread::sleep(SETTLE);
+                    self.take_events(monitor);
+                }
+                connected |= self
+                    .nodes
+                    .values()
+                    .any(|n| matches!(n, Node::Pending(_, at) if *at <= Instant::now()));
+                rescan |= connected;
             }
         }
     }
@@ -232,7 +252,10 @@ impl Watcher {
                 Some(Node::Pending(attempts, _)) => *attempts,
                 None => 0,
             };
-            if let Some((entries, settings)) = read_device(&path, &connection) {
+            let read = Device::open(&path)
+                .ok()
+                .and_then(|mut device| read_device(&mut device, &connection));
+            if let Some((entries, settings)) = read {
                 tracing::info!(
                     node = name,
                     metrics = entries.len(),
@@ -261,7 +284,12 @@ impl Watcher {
 
     /// Changes a setting, then reads the device again and publishes.
     fn apply(&mut self, command: &Command) -> Result<(), SettingError> {
-        let found = self.nodes.iter().find_map(|(name, node)| match node {
+        // The caller gave up waiting (the D-Bus call timed out): a change
+        // it no longer expects must not happen behind its back.
+        if command.reply.is_closed() {
+            return Err(SettingError::Unavailable);
+        }
+        let found = self.nodes.iter().find_map(|(instance, node)| match node {
             Node::Read {
                 path,
                 connection,
@@ -269,16 +297,24 @@ impl Watcher {
                 ..
             } if settings.first().is_some_and(|s| s.device == command.device) => {
                 let setting = settings.iter().find(|s| s.key == command.key).cloned();
-                Some((name.clone(), path.clone(), connection.clone(), setting))
+                Some((instance.clone(), path.clone(), connection.clone(), setting))
             }
             _ => None,
         });
-        let Some((name, path, connection, setting)) = found else {
+        let Some((instance, path, connection, setting)) = found else {
             return Err(SettingError::UnknownDevice(command.device.clone()));
         };
         let setting = setting.ok_or_else(|| {
             SettingError::UnknownSetting(command.device.clone(), command.key.clone())
         })?;
+        // Each write wakes a wireless device and costs it battery.
+        if setting.value == command.value {
+            return Ok(());
+        }
+        // The node must still be that device: hidraw names are reused.
+        if instance_of(&path).as_deref() != Some(instance.as_str()) {
+            return Err(SettingError::UnknownDevice(command.device.clone()));
+        }
         let mut device = Device::open(&path).map_err(|_| SettingError::NoAnswer)?;
         let result = logitech_settings::apply(&mut device, &setting, &command.value);
         tracing::info!(
@@ -288,11 +324,11 @@ impl Watcher {
             ok = result.is_ok(),
             "Logitech setting change"
         );
-        drop(device);
         // Re-read even after a failure: show what the device really has.
-        if let Some((entries, settings)) = read_device(&path, &connection) {
+        // The same session knows the feature indices already.
+        if let Some((entries, settings)) = read_device(&mut device, &connection) {
             self.nodes.insert(
-                name,
+                instance,
                 Node::Read {
                     path,
                     connection,
@@ -304,9 +340,57 @@ impl Watcher {
         }
         result
     }
+
+    /// Handles the queued udev events; `true` if a hidraw node came or went.
+    /// Other batteries (the laptop's) are ignored without any work.
+    fn take_events(&mut self, monitor: &udev::MonitorSocket) -> bool {
+        let mut hidraw = false;
+        for event in monitor.iter() {
+            if event.subsystem().is_some_and(|s| s == "power_supply") {
+                let path = event.syspath();
+                if path
+                    .to_string_lossy()
+                    .to_ascii_uppercase()
+                    .contains(LOGITECH)
+                {
+                    self.battery_event(path);
+                }
+            } else {
+                hidraw = true;
+            }
+        }
+        hidraw
+    }
+
+    /// A Logitech battery appeared or changed: its device is online, so
+    /// one that did not answer before gets one more attempt.
+    fn battery_event(&mut self, syspath: &std::path::Path) {
+        let now = Instant::now();
+        for (instance, node) in &mut self.nodes {
+            let waiting = matches!(node, Node::Silent | Node::Pending(..));
+            if waiting
+                && syspath
+                    .components()
+                    .any(|c| c.as_os_str() == instance.as_str())
+            {
+                // The last attempt: a failure goes back to Silent.
+                *node = Node::Pending(RETRIES.len(), now);
+            }
+        }
+    }
 }
 
-/// Logitech HID++ device nodes: `(hidrawN, /dev/hidrawN, connection)`.
+/// The HID instance (`0005:046D:B042.0009`) a `/dev/hidrawN` node belongs to.
+fn instance_of(path: &std::path::Path) -> Option<String> {
+    let name = path.file_name()?;
+    let device = std::path::Path::new("/sys/class/hidraw")
+        .join(name)
+        .join("device");
+    let real = std::fs::canonicalize(device).ok()?;
+    Some(real.file_name()?.to_str()?.to_owned())
+}
+
+/// Logitech HID++ device nodes: `(HID instance, /dev/hidrawN, connection)`.
 fn logitech_nodes() -> Vec<(String, PathBuf, String)> {
     list_dir(std::path::Path::new("/sys/class/hidraw"), |n| {
         n.starts_with("hidraw")
@@ -328,7 +412,8 @@ fn logitech_nodes() -> Vec<(String, PathBuf, String)> {
         let parent = real.parent()?.file_name()?.to_str()?.to_owned();
         let bus = hid_name.split(':').next()?.to_owned();
         let path = PathBuf::from("/dev").join(&name);
-        Some((name, path, connection_text(&bus, &parent)))
+        let instance = real.file_name()?.to_str()?.to_owned();
+        Some((instance, path, connection_text(&bus, &parent)))
     })
     .collect()
 }
@@ -354,9 +439,9 @@ fn connection_text(bus: &str, parent: &str) -> String {
 }
 
 /// Reads everything HwPulse shows about one device; `None` if it does not
-/// answer at all (asleep, or not a HID++ device).
-fn read_device(path: &std::path::Path, connection: &str) -> Option<(Vec<Entry>, Vec<Setting>)> {
-    let mut device = Device::open(path).ok()?;
+/// answer at all (asleep, or not a HID++ device), or stops answering half
+/// way: a partial read would be kept as if it were the whole device.
+fn read_device(device: &mut Device, connection: &str) -> Option<(Vec<Entry>, Vec<Setting>)> {
     let name = device.name()?;
     let mut sink = Sink {
         id: sanitize_segment(&name),
@@ -367,10 +452,10 @@ fn read_device(path: &std::path::Path, connection: &str) -> Option<(Vec<Entry>, 
     if let Some(firmware) = device.firmware() {
         sink.text("firmware", "firmware", firmware);
     }
-    read_pointer(&mut device, &mut sink);
-    read_keyboard(&mut device, &mut sink);
-    let settings = logitech_settings::read_settings(&mut device, &sink.id, &sink.name);
-    Some((sink.list, settings))
+    read_pointer(device, &mut sink);
+    read_keyboard(device, &mut sink);
+    let settings = logitech_settings::read_settings(device, &sink.id, &sink.name);
+    (!device.lost()).then_some((sink.list, settings))
 }
 
 /// Collects the text entries of one device.
