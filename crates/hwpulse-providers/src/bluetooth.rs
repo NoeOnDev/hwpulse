@@ -3,8 +3,14 @@
 //! Bluetooth adapters and paired devices from BlueZ, including the audio
 //! profile and codec of connected headphones. Event-driven: BlueZ's own
 //! signals trigger a refresh; devices are never queried directly.
+//!
+//! During a scan (the Bluetooth panel of Settings open) BlueZ sends a
+//! stream of changes about nearby devices that are not ours: their signal
+//! strength, their adverts. Only the changes HwPulse shows trigger a
+//! refresh (ADR 0020): the properties it reads, of adapters, paired
+//! devices and audio transports.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -67,18 +73,101 @@ async fn follow(publisher: &Publisher) -> zbus::Result<()> {
             })
             .collect();
         publisher.publish(entries(&objects));
+        let shown = shown_paths(&objects);
 
-        tokio::select! {
-            Some(_) = properties.next() => {}
-            Some(_) = added.next() => {}
-            Some(_) = removed.next() => {}
-            else => return Err(zbus::Error::Failure("BlueZ signal streams ended".into())),
+        // Wait for a change HwPulse shows; the rest is ignored unread.
+        loop {
+            tokio::select! {
+                Some(message) = properties.next() => {
+                    if message.is_ok_and(|m| shows_change(&m, &shown)) {
+                        break;
+                    }
+                }
+                Some(signal) = added.next() => {
+                    let relevant = signal.args().is_ok_and(|args| {
+                        args.interfaces_and_properties.iter().any(|(name, props)| {
+                            match name.as_str() {
+                                ADAPTER | TRANSPORT => true,
+                                DEVICE => props
+                                    .get("Paired")
+                                    .and_then(|v| bool::try_from(v).ok())
+                                    .unwrap_or(false),
+                                _ => false,
+                            }
+                        })
+                    });
+                    if relevant {
+                        break;
+                    }
+                }
+                Some(signal) = removed.next() => {
+                    if signal
+                        .args()
+                        .is_ok_and(|args| shown.contains(args.object_path.as_str()))
+                    {
+                        break;
+                    }
+                }
+                else => return Err(zbus::Error::Failure("BlueZ signal streams ended".into())),
+            }
         }
         tokio::time::sleep(SETTLE).await;
         while properties.next().now_or_never().flatten().is_some() {}
         while added.next().now_or_never().flatten().is_some() {}
         while removed.next().now_or_never().flatten().is_some() {}
     }
+}
+
+const ADAPTER: &str = "org.bluez.Adapter1";
+const DEVICE: &str = "org.bluez.Device1";
+const TRANSPORT: &str = "org.bluez.MediaTransport1";
+
+/// The properties HwPulse reads, by interface.
+fn shown_properties(interface: &str) -> &'static [&'static str] {
+    match interface {
+        ADAPTER => &["Alias", "Powered", "Discoverable"],
+        DEVICE => &["Alias", "Icon", "Paired", "Connected", "Adapter"],
+        TRANSPORT => &["Codec", "UUID", "Device"],
+        _ => &[],
+    }
+}
+
+/// Paths of the objects HwPulse shows: adapters, paired devices and audio
+/// transports.
+fn shown_paths(objects: &[(String, HashMap<String, Properties>)]) -> HashSet<String> {
+    objects
+        .iter()
+        .filter(|(_, interfaces)| {
+            interfaces.contains_key(ADAPTER)
+                || interfaces.contains_key(TRANSPORT)
+                || interfaces.get(DEVICE).is_some_and(|d| flag(d, "Paired"))
+        })
+        .map(|(path, _)| path.clone())
+        .collect()
+}
+
+/// Whether a `PropertiesChanged` from BlueZ touches something shown: a
+/// property HwPulse reads, of an object it shows, or a device becoming
+/// paired. A nearby device's signal strength is not.
+fn shows_change(message: &zbus::Message, shown: &HashSet<String>) -> bool {
+    let Ok((interface, changed, invalidated)) =
+        message
+            .body()
+            .deserialize::<(String, HashMap<String, OwnedVariant>, Vec<String>)>()
+    else {
+        return true; // cannot tell: refresh
+    };
+    let keys = shown_properties(&interface);
+    let touches = changed
+        .keys()
+        .map(String::as_str)
+        .chain(invalidated.iter().map(String::as_str))
+        .any(|key| keys.contains(&key));
+    if !touches {
+        return false;
+    }
+    let path = message.header().path().map(|p| p.as_str().to_owned());
+    path.is_some_and(|p| shown.contains(&p)) || changed.contains_key("Paired")
 }
 
 fn text<'a>(props: &'a Properties, key: &str) -> &'a str {
@@ -383,5 +472,30 @@ mod tests {
             .find(|e| e.segments.join(".") == "bluetooth.device.mx_master_4.state")
             .unwrap();
         assert_eq!(mouse.label, "MX Master 4 (ratón)");
+    }
+
+    fn change(path: &str, interface: &str, key: &str) -> zbus::Message {
+        let value = OwnedVariant::try_from(zbus::Variant::from(true)).unwrap();
+        let changed: HashMap<String, OwnedVariant> = HashMap::from([(key.to_owned(), value)]);
+        zbus::Message::signal(path, "org.freedesktop.DBus.Properties", "PropertiesChanged")
+            .build(&(interface, changed, Vec::<String>::new()))
+            .unwrap()
+    }
+
+    #[test]
+    fn only_shown_changes_refresh() {
+        let mouse = "/org/bluez/hci0/dev_AA_BB";
+        let shown = HashSet::from([mouse.to_owned()]);
+        // A paired device connects: refresh.
+        assert!(shows_change(&change(mouse, DEVICE, "Connected"), &shown));
+        // Its signal strength, or a nearby stranger's: nothing to do.
+        assert!(!shows_change(&change(mouse, DEVICE, "RSSI"), &shown));
+        let stranger = "/org/bluez/hci0/dev_CC_DD";
+        assert!(!shows_change(
+            &change(stranger, DEVICE, "Connected"),
+            &shown
+        ));
+        // A stranger becoming paired is news.
+        assert!(shows_change(&change(stranger, DEVICE, "Paired"), &shown));
     }
 }

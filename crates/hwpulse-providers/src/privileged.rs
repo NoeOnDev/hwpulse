@@ -20,9 +20,9 @@ use tokio::task::JoinHandle;
 
 use crate::{ProviderError, Readings, descriptor, is_wanted};
 
-/// How long after the last read the task keeps polling the service.
-const ACTIVE_FOR: Duration = Duration::from_secs(3);
-const POLL_INTERVAL: Duration = Duration::from_secs(1);
+/// A fetched value older than this is not served: after a pause it would
+/// be the power of minutes ago, shown as current.
+const STALE_AFTER: Duration = Duration::from_secs(3);
 
 #[derive(Debug, Default)]
 struct Shared {
@@ -35,7 +35,8 @@ struct Shared {
     busy: HashMap<String, f64>,
     want_power: bool,
     want_engines: bool,
-    last_read: Option<Instant>,
+    /// When `power` and `busy` were last fetched from the service.
+    fetched_at: Option<Instant>,
 }
 
 #[derive(Debug, Clone)]
@@ -326,6 +327,9 @@ impl crate::Provider for PrivilegedProvider {
 
     fn read(&mut self, wanted: &[bool], out: &mut Readings) -> Result<(), ProviderError> {
         let mut shared = lock(&self.shared);
+        let fresh = shared
+            .fetched_at
+            .is_some_and(|at| at.elapsed() < STALE_AFTER);
         let mut want_power = false;
         let mut want_engines = false;
         for (index, slot) in self.slots.iter().enumerate() {
@@ -335,11 +339,15 @@ impl crate::Provider for PrivilegedProvider {
             let value = match slot {
                 Slot::Power(domain) => {
                     want_power = true;
-                    shared.power.get(domain).map(|w| Value::Number(*w))
+                    fresh
+                        .then(|| shared.power.get(domain).map(|w| Value::Number(*w)))
+                        .flatten()
                 }
                 Slot::Engine(engine) => {
                     want_engines = true;
-                    shared.busy.get(engine).map(|b| Value::Number(*b))
+                    fresh
+                        .then(|| shared.busy.get(engine).map(|b| Value::Number(*b)))
+                        .flatten()
                 }
                 Slot::Static(value) => Some(value.clone()),
             };
@@ -347,10 +355,11 @@ impl crate::Provider for PrivilegedProvider {
                 out.push(index, value);
             }
         }
+        // One fetch per read, on the scheduler's own wake-up: no timer of
+        // its own (rule 4). The value fetched now is served next time.
         if want_power || want_engines {
             shared.want_power = want_power;
             shared.want_engines = want_engines;
-            shared.last_read = Some(Instant::now());
             drop(shared);
             self.wake.notify_one();
         }
@@ -371,13 +380,7 @@ async fn run(shared: Arc<Mutex<Shared>>, wake: Arc<Notify>, changes: Arc<Notify>
     };
     changes.notify_one();
     loop {
-        let active = lock(&shared)
-            .last_read
-            .is_some_and(|t| t.elapsed() < ACTIVE_FOR);
-        if !active {
-            wake.notified().await;
-            continue;
-        }
+        wake.notified().await;
         let (want_power, want_engines) = {
             let s = lock(&shared);
             (s.want_power, s.want_engines)
@@ -388,7 +391,7 @@ async fn run(shared: Arc<Mutex<Shared>>, wake: Arc<Notify>, changes: Arc<Notify>
         if want_engines && let Ok(busy) = proxy.get_gpu_engines().await {
             lock(&shared).busy = busy;
         }
-        tokio::time::sleep(POLL_INTERVAL).await;
+        lock(&shared).fetched_at = Some(Instant::now());
     }
 }
 
@@ -483,7 +486,11 @@ mod tests {
             memory: Some(((0, 0, String::new()), vec![module()])),
             ..Shared::default()
         });
-        lock(&provider.shared).power.insert("package".into(), 19.6);
+        {
+            let mut shared = lock(&provider.shared);
+            shared.power.insert("package".into(), 19.6);
+            shared.fetched_at = Some(Instant::now());
+        }
         let values = crate::test_support::read_all(&mut provider);
         assert_eq!(
             crate::test_support::value_of(&values, "cpu.power"),
@@ -495,6 +502,6 @@ mod tests {
             .unwrap();
         assert_eq!(kind.1, Value::Text("DDR4 SODIMM".into()));
         let shared = lock(&provider.shared);
-        assert!(shared.want_power && shared.last_read.is_some());
+        assert!(shared.want_power);
     }
 }

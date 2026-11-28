@@ -4,7 +4,7 @@
 //! `pci.ids` databases, plus the udev watcher that tells providers when
 //! devices or displays are plugged or removed.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader};
 use std::path::Path;
 use std::sync::Arc;
@@ -90,6 +90,33 @@ struct Names {
     devices: HashMap<(String, String), String>,
 }
 
+/// Names already looked up, kept for the next scan: `usb.ids` is 700 KB,
+/// and every USB event used to read it through again on the daemon's main
+/// thread (ADR 0020).
+#[derive(Debug, Default)]
+struct NameCache {
+    looked_up: HashSet<(String, String)>,
+    names: Names,
+}
+
+impl NameCache {
+    /// Looks up in `path` only the pairs not looked up before.
+    fn complete(&mut self, path: &Path, wanted: &[(String, String)]) {
+        let missing: Vec<(String, String)> = wanted
+            .iter()
+            .filter(|pair| !self.looked_up.contains(*pair))
+            .cloned()
+            .collect();
+        if missing.is_empty() {
+            return;
+        }
+        let found = lookup_names(path, &missing);
+        self.names.vendors.extend(found.vendors);
+        self.names.devices.extend(found.devices);
+        self.looked_up.extend(missing);
+    }
+}
+
 /// Names from a `pci.ids` / `usb.ids` style database, only for the
 /// `(vendor, device)` pairs asked for (the files are large).
 fn lookup_names(path: &Path, wanted: &[(String, String)]) -> Names {
@@ -152,14 +179,14 @@ fn pci_class_name(class: u32) -> &'static str {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Entry {
     id: Vec<String>,
     label: String,
     value: String,
 }
 
-fn scan_usb(root: &SysRoot) -> Vec<Entry> {
+fn scan_usb(root: &SysRoot, cache: &mut NameCache) -> Vec<Entry> {
     let devices: Vec<_> = list_dir(&root.path("/sys/bus/usb/devices"), |n| {
         !n.contains(':') && !n.starts_with("usb")
     })
@@ -176,7 +203,8 @@ fn scan_usb(root: &SysRoot) -> Vec<Entry> {
         .iter()
         .map(|(_, v, p)| (v.clone(), p.clone()))
         .collect();
-    let names = lookup_names(&root.path("/usr/share/misc/usb.ids"), &wanted);
+    cache.complete(&root.path("/usr/share/misc/usb.ids"), &wanted);
+    let names = &cache.names;
     let mut entries = Vec::new();
     for (dir, vendor, product) in devices {
         let maker =
@@ -275,6 +303,9 @@ pub struct DevicesProvider {
     seen: u64,
     metrics: Vec<MetricDescriptor>,
     values: Vec<Value>,
+    usb_names: NameCache,
+    /// PCI devices, scanned once: the hot-plug events are USB ones.
+    pci: Vec<Entry>,
 }
 
 impl DevicesProvider {
@@ -289,6 +320,8 @@ impl DevicesProvider {
             seen,
             metrics: Vec::new(),
             values: Vec::new(),
+            usb_names: NameCache::default(),
+            pci: scan_pci(root),
         };
         provider.scan();
         if provider.metrics.is_empty() {
@@ -301,18 +334,20 @@ impl DevicesProvider {
         self.metrics.clear();
         self.values.clear();
         let mut used: Vec<String> = Vec::new();
-        for entry in scan_usb(&self.root).into_iter().chain(scan_pci(&self.root)) {
+        let usb = scan_usb(&self.root, &mut self.usb_names);
+        for entry in usb.into_iter().chain(self.pci.iter().cloned()) {
             let mut segments = vec!["devices".to_owned()];
             segments.extend(entry.id);
-            let mut joined = segments.join(".");
-            let duplicates = used.iter().filter(|u| u.starts_with(&joined)).count();
-            if duplicates > 0 {
-                if let Some(last) = segments.last_mut() {
-                    *last = format!("{last}_{}", duplicates + 1);
-                }
-                joined = segments.join(".");
+            let base = segments.join(".");
+            // The same name again ("USB Audio" twice), not one that only
+            // starts alike ("USB Audio Device").
+            let duplicates = used.iter().filter(|u| **u == base).count();
+            if duplicates > 0
+                && let Some(last) = segments.last_mut()
+            {
+                *last = format!("{last}_{}", duplicates + 1);
             }
-            used.push(joined);
+            used.push(base);
             let segments: Vec<&str> = segments.iter().map(String::as_str).collect();
             if let Some(m) = descriptor(
                 &segments,
@@ -349,8 +384,20 @@ impl crate::Provider for DevicesProvider {
             return false;
         }
         self.seen = current;
+        let before = (
+            std::mem::take(&mut self.metrics),
+            std::mem::take(&mut self.values),
+        );
         self.scan();
-        true
+        // A USB event that changed nothing (a device's own interfaces
+        // coming and going) is not news: clients would rebuild for it.
+        let same = before
+            .0
+            .iter()
+            .map(|m| &m.id)
+            .eq(self.metrics.iter().map(|m| &m.id))
+            && before.1 == self.values;
+        !same
     }
 
     fn read(&mut self, wanted: &[bool], out: &mut Readings) -> Result<(), ProviderError> {
@@ -472,6 +519,33 @@ mod tests {
                     "sin controlador".to_owned()
                 ),
             ]
+        );
+    }
+
+    #[test]
+    fn a_usb_event_that_changes_nothing_is_not_news() {
+        use crate::Provider;
+        let dir = tempfile::tempdir().unwrap();
+        let root = SysRoot::new(dir.path());
+        write(&root, "/sys/bus/usb/devices/3-2/idVendor", "046d\n");
+        write(&root, "/sys/bus/usb/devices/3-2/idProduct", "082d\n");
+        write(&root, "/usr/share/misc/usb.ids", "046d  Logitech, Inc.\n");
+        let hotplug = Arc::new(AtomicU64::new(0));
+        let mut provider = DevicesProvider::discover(&root, Some(Arc::clone(&hotplug)))
+            .unwrap()
+            .unwrap();
+        hotplug.fetch_add(1, Ordering::Relaxed);
+        assert!(!provider.refresh(), "same devices: no rebuild");
+        write(&root, "/sys/bus/usb/devices/3-3/idVendor", "046d\n");
+        write(&root, "/sys/bus/usb/devices/3-3/idProduct", "c53f\n");
+        hotplug.fetch_add(1, Ordering::Relaxed);
+        assert!(provider.refresh(), "a new device");
+        // Names already looked up are not looked up again.
+        assert!(
+            provider
+                .usb_names
+                .looked_up
+                .contains(&("046d".into(), "082d".into()))
         );
     }
 }
