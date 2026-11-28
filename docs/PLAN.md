@@ -79,10 +79,12 @@ Estas reglas salen de mediciones reales en este equipo (coste por lectura: `core
 3. **Usar eventos antes que consultar**: UPower, BlueZ, NetworkManager, PipeWire, fwupd, UDisks2 y udev.
 4. **Una sola alarma por nivel**, con `timerfd` y *timer slack* para que el kernel la agrupe con otras.
 5. **Leer solo lo suscrito**: si nadie mira una métrica, no se lee.
-6. **No despertar dispositivos**:
-   - NVIDIA: no llamar a NVML si `power/runtime_status` es `suspended`.
-   - NVMe: leer la temperatura solo si `/proc/diskstats` cambió desde la última lectura, y como mucho cada 10 s.
-   - Bluetooth y Logitech: nunca preguntar al dispositivo en bucle. HID++ solo al conectarse o si se pide desde la app.
+6. **No despertar dispositivos** ([ADR 0019](adr/0019-hardware-left-alone.md)):
+   - GPU y demás dispositivos con *runtime PM*: nada mientras duermen (`suspended`, `suspending`, `resuming`); despiertos e inactivos, como mucho una lectura por periodo de autosuspensión, para que puedan dormirse.
+   - NVMe: leer solo los sensores pedidos, solo si `/proc/diskstats` cambió desde la última lectura, y como mucho cada 10 s.
+   - Nunca leer `drivetemp`, los sensores de las tarjetas Wi-Fi ni el hwmon de una GPU Intel dedicada.
+   - Bluetooth y Logitech: nunca preguntar al dispositivo en bucle. HID++ solo al conectarse o si se pide desde la app, con un identificador de software propio.
+   - No arrancar servicios del sistema: toda llamada a un servicio D-Bus lleva `NO_AUTO_START`.
 7. **Sin escrituras al SSD**: historial en RAM con tamaño fijo. Solo se guardan los ajustes de las alertas y el recuento de apagados, y únicamente cuando cambian ([ADR 0006](adr/0006-alerts.md)).
 8. **Sin reservas de memoria por ciclo** en el camino caliente; búferes reutilizados.
 9. **Un mensaje D-Bus por ciclo y cliente**, con todos los valores juntos.

@@ -22,3 +22,4 @@ Cada decisión importante se documenta en un archivo numerado con su contexto, l
 | [0016](0016-process-applications.md) | A qué aplicación pertenece cada proceso | Aceptada |
 | [0017](0017-panel-that-fits.md) | La barra que cabe, el menú en columnas y el selector de métricas | Aceptada |
 | [0018](0018-display-mode-from-compositor.md) | La resolución en uso se pregunta al compositor | Aceptada |
+| [0019](0019-hardware-left-alone.md) | Dejar en paz al hardware: suspensión, sensores, SSD y periféricos | Aceptada |
