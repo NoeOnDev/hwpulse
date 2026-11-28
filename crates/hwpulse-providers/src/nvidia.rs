@@ -20,13 +20,13 @@
 
 use std::time::{Duration, Instant};
 
-use hwpulse_core::{Category, MetricDescriptor, Tier, Unit, Value};
+use hwpulse_core::{Category, MetricDescriptor, Tier, Unit};
 use nvml_wrapper::Nvml;
 use nvml_wrapper::enum_wrappers::device::{Clock, TemperatureSensor};
 
 use crate::runtime_pm::{Access, RuntimePm};
 use crate::sysfs::{list_dir, read_trimmed};
-use crate::{ProviderError, Readings, SysRoot, any_wanted, descriptor, is_wanted};
+use crate::{ProviderError, Readings, SysRoot, TextValue, any_wanted, descriptor, is_wanted};
 
 const NVIDIA_VENDOR: &str = "0x10de";
 /// Wait before retrying after NVML failed to load.
@@ -125,6 +125,10 @@ struct Gpu {
     last: [Option<f64>; FIELDS.len()],
     /// It was in use at the last read.
     busy: bool,
+    state_text: TextValue,
+    /// Its index in the loaded NVML, found once by bus id (a lookup by bus
+    /// id copies the id on every call).
+    nvml_index: Option<u32>,
 }
 
 impl NvidiaProvider {
@@ -160,6 +164,8 @@ impl NvidiaProvider {
                 base,
                 last: [None; FIELDS.len()],
                 busy: false,
+                state_text: TextValue::default(),
+                nvml_index: None,
             });
         }
         if gpus.is_empty() {
@@ -216,6 +222,9 @@ impl crate::Provider for NvidiaProvider {
     }
 
     fn release(&mut self) {
+        for gpu in &mut self.gpus {
+            gpu.nvml_index = None;
+        }
         if self.nvml.take().is_some() {
             tracing::debug!("NVML unloaded: nothing to ask it");
         }
@@ -246,7 +255,8 @@ impl crate::Provider for NvidiaProvider {
                 } else {
                     "active"
                 };
-                out.push(base, Value::Text(state.into()));
+                let text = self.gpus[gpu_index].state_text.get(state);
+                out.push(base, text);
             }
             if !any_wanted(wanted, base + 1..base + FIELDS.len()) {
                 continue;
@@ -289,13 +299,21 @@ impl NvidiaProvider {
             return;
         };
         let gpu = &mut gpus[gpu_index];
-        let device = match nvml.device_by_pci_bus_id(gpu.bus_id.as_str()) {
+        let found = match gpu.nvml_index {
+            Some(index) => nvml.device_by_index(index),
+            None => nvml.device_by_pci_bus_id(gpu.bus_id.as_str()),
+        };
+        let device = match found {
             Ok(device) => device,
             Err(error) => {
                 tracing::debug!(%error, bus_id = gpu.bus_id, "NVML has no device for this GPU");
+                gpu.nvml_index = None;
                 return;
             }
         };
+        if gpu.nvml_index.is_none() {
+            gpu.nvml_index = device.index().ok();
+        }
         let base = gpu.base;
         let want = |field: Field| {
             FIELDS
@@ -396,7 +414,7 @@ mod tests {
         provider.read(&wanted, &mut out).unwrap();
         let values: Vec<_> = out.iter().collect();
         assert_eq!(values.len(), 1);
-        assert_eq!(values[0].1, Value::Text("suspended".into()));
+        assert_eq!(values[0].1, hwpulse_core::Value::Text("suspended".into()));
         assert!(
             provider.nvml.is_none(),
             "NVML must not be loaded for a sleeping GPU"

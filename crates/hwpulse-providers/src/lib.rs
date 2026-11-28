@@ -372,6 +372,22 @@ pub(crate) fn is_wanted(wanted: &[bool], index: Option<usize>) -> bool {
     index.is_some_and(|i| wanted.get(i).copied().unwrap_or(false))
 }
 
+/// A text value made once and handed out again while it stays the same, so
+/// a state read every cycle (`active`, «Conectado») allocates nothing.
+#[derive(Debug, Default)]
+pub(crate) struct TextValue(Option<Arc<str>>);
+
+impl TextValue {
+    pub(crate) fn get(&mut self, text: &str) -> Value {
+        let current = match self.0.take() {
+            Some(current) if *current == *text => current,
+            _ => Arc::from(text),
+        };
+        self.0 = Some(Arc::clone(&current));
+        Value::Text(current)
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod test_support {
     use std::path::PathBuf;
@@ -412,5 +428,24 @@ pub(crate) mod test_support {
             .iter()
             .find(|(i, _)| i == id)
             .and_then(|(_, v)| v.as_number())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_text_value_is_made_once_while_it_stays_the_same() {
+        let mut state = TextValue::default();
+        let (Value::Text(first), Value::Text(again), Value::Text(other)) = (
+            state.get("active"),
+            state.get("active"),
+            state.get("suspended"),
+        ) else {
+            panic!("text values expected");
+        };
+        assert!(Arc::ptr_eq(&first, &again));
+        assert_eq!(&*other, "suspended");
     }
 }

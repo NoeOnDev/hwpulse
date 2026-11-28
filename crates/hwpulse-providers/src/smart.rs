@@ -400,7 +400,7 @@ fn nvme_blocks(objects: &ManagedObjects) -> Vec<(OwnedObjectPath, String)> {
             .and_then(|v| Vec::<u8>::try_from(v.clone()).ok())
             .map_or_else(String::new, |bytes| {
                 String::from_utf8_lossy(&bytes)
-                    .trim_end_matches(' ')
+                    .trim_end_matches('\0')
                     .to_owned()
             });
         let name = device.rsplit('/').next().unwrap_or_default().to_owned();

@@ -10,10 +10,11 @@
 //! `CAP_SYS_PTRACE`: those values come from the privileged service when the
 //! user enabled it, and are unknown otherwise.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
-use std::io::Read;
+use std::io::{ErrorKind, Read};
 use std::os::unix::fs::MetadataExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use nvml_wrapper::Nvml;
@@ -67,6 +68,8 @@ struct Previous {
     app_settled: bool,
     /// The user it runs as (see [`real_uid`]), found on its first scan.
     uid: u32,
+    /// Owner of its `/proc` directory, found on its first scan.
+    owner: u32,
 }
 
 /// Parsed `/proc/<pid>/stat`.
@@ -85,17 +88,23 @@ pub(crate) struct Stat {
 pub(crate) fn parse_stat(text: &str) -> Option<Stat> {
     let open = text.find('(')?;
     let close = text.rfind(')')?;
-    let name = text.get(open + 1..close)?.to_owned();
+    let name = text.get(open + 1..close)?;
     // Field 3 (state) is the first one after ") ".
-    let fields: Vec<&str> = text.get(close + 2..)?.split_ascii_whitespace().collect();
-    let field = |n: usize| fields.get(n - 3).and_then(|f| f.parse::<u64>().ok());
+    let mut field = [None; 25];
+    for (slot, value) in field
+        .iter_mut()
+        .skip(3)
+        .zip(text.get(close + 2..)?.split_ascii_whitespace())
+    {
+        *slot = value.parse::<u64>().ok();
+    }
     Some(Stat {
-        name,
-        ppid: u32::try_from(field(4)?).ok()?,
-        flags: field(9)?,
-        cpu_ticks: field(14)? + field(15)?,
-        start: field(22)?,
-        rss_pages: field(24)?,
+        name: name.to_owned(),
+        ppid: u32::try_from(field[4]?).ok()?,
+        flags: field[9]?,
+        cpu_ticks: field[14]? + field[15]?,
+        start: field[22]?,
+        rss_pages: field[24]?,
     })
 }
 
@@ -207,21 +216,77 @@ fn unescape_unit(name: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// Reads a small file into `buffer`, reusing its allocation.
-fn read_into<'a>(path: &Path, buffer: &'a mut String) -> Option<&'a str> {
-    buffer.clear();
-    let mut bytes = std::mem::take(buffer).into_bytes();
-    std::fs::File::open(path)
-        .ok()?
-        .read_to_end(&mut bytes)
-        .ok()?;
+/// Reads a small procfs file into `buffer`, reusing its allocation. These
+/// files (`stat`, `io`, `cgroup`, `status`) are one record that procfs
+/// hands over whole, so a read shorter than asked is the end: one `read`,
+/// without the second one, the `statx` and the `lseek` of `read_to_end`.
+fn read_into<'a>(path: &Path, buffer: &'a mut Vec<u8>) -> Option<Cow<'a, str>> {
+    let mut file = std::fs::File::open(path).ok()?;
+    if buffer.len() < 1024 {
+        buffer.resize(1024, 0);
+    }
+    let mut filled = 0;
+    loop {
+        if filled == buffer.len() {
+            buffer.resize(buffer.len() * 2, 0);
+        }
+        let asked = buffer.len() - filled;
+        match file.read(&mut buffer[filled..]) {
+            Ok(n) => {
+                filled += n;
+                if n < asked {
+                    break;
+                }
+            }
+            Err(error) if error.kind() == ErrorKind::Interrupted => {}
+            Err(_) => return None,
+        }
+    }
     // A process may name itself with any bytes: not UTF-8 is no reason to
     // drop it from the list.
-    *buffer = match String::from_utf8(bytes) {
-        Ok(text) => text,
-        Err(error) => String::from_utf8_lossy(error.as_bytes()).into_owned(),
-    };
-    Some(buffer.as_str())
+    Some(String::from_utf8_lossy(&buffer[..filled]))
+}
+
+/// The files of `/proc/<pid>/`, read through one path and one buffer
+/// reused for every file of a scan.
+struct ProcFiles {
+    proc: PathBuf,
+    path: PathBuf,
+    buffer: Vec<u8>,
+}
+
+impl ProcFiles {
+    fn new(proc: PathBuf) -> Self {
+        Self {
+            proc,
+            path: PathBuf::new(),
+            buffer: Vec::new(),
+        }
+    }
+
+    /// `<proc>/<pid>/<file>`.
+    fn path(&mut self, pid: &str, file: &str) -> &Path {
+        self.path.clear();
+        self.path.push(&self.proc);
+        self.path.push(pid);
+        self.path.push(file);
+        &self.path
+    }
+
+    /// A small procfs file of the process, as text (see [`read_into`]).
+    fn text(&mut self, pid: &str, file: &str) -> Option<Cow<'_, str>> {
+        self.path(pid, file);
+        read_into(&self.path, &mut self.buffer)
+    }
+
+    /// The owner of the process's directory.
+    fn owner(&mut self, pid: &str) -> u32 {
+        std::fs::metadata(self.path(pid, "")).map_or(u32::MAX, |m| m.uid())
+    }
+
+    fn bytes(&mut self, pid: &str, file: &str) -> Option<Vec<u8>> {
+        std::fs::read(self.path(pid, file)).ok()
+    }
 }
 
 /// The real user of a process, from the `Uid:` line of its `status`. The
@@ -287,6 +352,8 @@ pub struct ProcessScanner {
     /// Our own uid: `/proc/<pid>/io` of other users is never readable.
     own_uid: u32,
     previous: HashMap<u32, Previous>,
+    /// The map of the scan before last, kept to be refilled.
+    spare: HashMap<u32, Previous>,
     previous_at: Option<Instant>,
     nvidia: Vec<NvidiaGpu>,
     nvml: Option<Nvml>,
@@ -344,6 +411,7 @@ impl ProcessScanner {
             cpus: count_cpus(&root),
             root,
             previous: HashMap::new(),
+            spare: HashMap::new(),
             previous_at: None,
             nvidia,
             nvml: None,
@@ -357,7 +425,8 @@ impl ProcessScanner {
         if self.nvml.take().is_some() {
             tracing::debug!("NVML unloaded: the process list is closed");
         }
-        self.previous.clear();
+        self.previous = HashMap::new();
+        self.spare = HashMap::new();
         self.previous_at = None;
     }
 
@@ -371,102 +440,136 @@ impl ProcessScanner {
             .map(|at| now.duration_since(at).as_secs_f64())
             .filter(|s| *s > 0.0);
         let (gpu, vram) = self.gpu_use();
-        let mut current = HashMap::with_capacity(self.previous.len());
+        let mut current = std::mem::take(&mut self.spare);
+        current.clear();
+        current.reserve(self.previous.len());
         let mut rows = Vec::with_capacity(self.previous.len());
-        let mut buffer = String::with_capacity(1024);
-        for (name, dir) in list_dir(&self.root.path("/proc"), |n| {
-            n.bytes().all(|b| b.is_ascii_digit())
-        }) {
-            let Ok(pid) = name.parse::<u32>() else {
+        let mut files = ProcFiles::new(self.root.path("/proc"));
+        // Unsorted: the client sorts the list anyway.
+        let entries = std::fs::read_dir(&files.proc)
+            .into_iter()
+            .flatten()
+            .flatten();
+        for entry in entries {
+            let file_name = entry.file_name();
+            let Some(pid_dir) = file_name.to_str() else {
                 continue;
             };
-            let Some(stat) = read_into(&dir.join("stat"), &mut buffer).and_then(parse_stat) else {
-                continue; // exited meanwhile
-            };
-            if stat.flags & KERNEL_THREAD != 0 {
+            let Ok(pid) = pid_dir.parse::<u32>() else {
                 continue;
-            }
-            let owner = std::fs::metadata(&dir).map_or(u32::MAX, |m| m.uid());
-            // Other users' counters only come from the privileged service
-            // (and a non-dumpable process's, owned by root, too).
-            let io = if owner == self.own_uid {
-                read_into(&dir.join("io"), &mut buffer).and_then(parse_io)
-            } else {
-                None
-            }
-            .or_else(|| extra_io.get(&pid).copied());
-            let before = self.previous.get(&pid).filter(|p| p.start == stat.start);
-            // Root owns the directory of a non-dumpable process: only
-            // those need their status read, once.
-            let uid = match before {
-                Some(p) => p.uid,
-                None if owner == 0 => read_into(&dir.join("status"), &mut buffer)
-                    .and_then(real_uid)
-                    .unwrap_or(0),
-                None => owner,
             };
-            let rate = |now: u64, then: u64| elapsed.map(|s| now.saturating_sub(then) as f64 / s);
-            let cpu = match (before, elapsed) {
-                (Some(p), Some(s)) => {
-                    100.0 * stat.cpu_ticks.saturating_sub(p.cpu_ticks) as f64
-                        / self.ticks_per_second
-                        / s
-                        / self.cpus
-                }
-                _ => 0.0,
-            };
-            let (read_rate, write_rate) = match (io, before.and_then(|p| p.io)) {
-                (Some((r, w)), Some((r0, w0))) => (rate(r, r0), rate(w, w0)),
-                (Some(_), None) => (Some(0.0), Some(0.0)),
-                _ => (None, None),
-            };
-            let name = match before {
-                Some(p) => p.name.clone(),
-                None if stat.name.len() == COMM_MAX => std::fs::read(dir.join("cmdline"))
-                    .ok()
-                    .and_then(|cmdline| full_name(&stat.name, &cmdline)),
-                None => None,
-            };
-            let (app, app_settled) = match before {
-                Some(p) if p.app_settled => (p.app.clone(), true),
-                seen => (
-                    read_into(&dir.join("cgroup"), &mut buffer).and_then(unit_app),
-                    seen.is_some(),
-                ),
-            };
-            current.insert(
+            let Some((previous, mut row)) = self.process(
+                &mut files,
+                pid_dir,
                 pid,
-                Previous {
-                    start: stat.start,
-                    cpu_ticks: stat.cpu_ticks,
-                    io,
-                    name: name.clone(),
-                    app: app.clone(),
-                    app_settled,
-                    uid,
-                },
-            );
-            rows.push(ProcessRow {
-                pid,
-                name: name.unwrap_or(stat.name),
-                user: self
-                    .users
-                    .get(&uid)
-                    .cloned()
-                    .unwrap_or_else(|| uid.to_string()),
-                cpu,
-                rss: stat.rss_pages * self.page_size,
-                read_rate,
-                write_rate,
-                gpu: gpu.get(&pid).copied(),
-                vram: vram.get(&pid).copied(),
-                ppid: stat.ppid,
-                app,
-            });
+                extra_io.get(&pid).copied(),
+                elapsed,
+            ) else {
+                continue;
+            };
+            row.gpu = gpu.get(&pid).copied();
+            row.vram = vram.get(&pid).copied();
+            current.insert(pid, previous);
+            rows.push(row);
         }
-        self.previous = current;
+        self.spare = std::mem::replace(&mut self.previous, current);
         self.previous_at = Some(now);
         rows
+    }
+
+    /// One process, with what to remember of it; `None` for a kernel
+    /// thread or one that exited meanwhile.
+    fn process(
+        &self,
+        files: &mut ProcFiles,
+        pid_dir: &str,
+        pid: u32,
+        extra_io: Option<(u64, u64)>,
+        elapsed: Option<f64>,
+    ) -> Option<(Previous, ProcessRow)> {
+        let stat = parse_stat(&files.text(pid_dir, "stat")?)?;
+        if stat.flags & KERNEL_THREAD != 0 {
+            return None;
+        }
+        let before = self.previous.get(&pid).filter(|p| p.start == stat.start);
+        let owner = before.map_or_else(|| files.owner(pid_dir), |p| p.owner);
+        // Other users' counters only come from the privileged service
+        // (and a non-dumpable process's, owned by root, too).
+        let io = if owner == self.own_uid {
+            files.text(pid_dir, "io").and_then(|text| parse_io(&text))
+        } else {
+            None
+        }
+        .or(extra_io);
+        // Root owns the directory of a non-dumpable process: only those
+        // need their status read, once.
+        let uid = match before {
+            Some(p) => p.uid,
+            None if owner == 0 => files
+                .text(pid_dir, "status")
+                .and_then(|text| real_uid(&text))
+                .unwrap_or(0),
+            None => owner,
+        };
+        let rate = |now: u64, then: u64| elapsed.map(|s| now.saturating_sub(then) as f64 / s);
+        let cpu = match (before, elapsed) {
+            (Some(p), Some(s)) => {
+                100.0 * stat.cpu_ticks.saturating_sub(p.cpu_ticks) as f64
+                    / self.ticks_per_second
+                    / s
+                    / self.cpus
+            }
+            _ => 0.0,
+        };
+        let (read_rate, write_rate) = match (io, before.and_then(|p| p.io)) {
+            (Some((r, w)), Some((r0, w0))) => (rate(r, r0), rate(w, w0)),
+            (Some(_), None) => (Some(0.0), Some(0.0)),
+            _ => (None, None),
+        };
+        let name = match before {
+            Some(p) => p.name.clone(),
+            None if stat.name.len() == COMM_MAX => files
+                .bytes(pid_dir, "cmdline")
+                .and_then(|cmdline| full_name(&stat.name, &cmdline)),
+            None => None,
+        };
+        let (app, app_settled) = match before {
+            Some(p) if p.app_settled => (p.app.clone(), true),
+            seen => (
+                files
+                    .text(pid_dir, "cgroup")
+                    .and_then(|text| unit_app(&text)),
+                seen.is_some(),
+            ),
+        };
+        let previous = Previous {
+            start: stat.start,
+            cpu_ticks: stat.cpu_ticks,
+            io,
+            name: name.clone(),
+            app: app.clone(),
+            app_settled,
+            uid,
+            owner,
+        };
+        let row = ProcessRow {
+            pid,
+            name: name.unwrap_or(stat.name),
+            user: self
+                .users
+                .get(&uid)
+                .cloned()
+                .unwrap_or_else(|| uid.to_string()),
+            cpu,
+            rss: stat.rss_pages * self.page_size,
+            read_rate,
+            write_rate,
+            gpu: None,
+            vram: None,
+            ppid: stat.ppid,
+            app,
+        };
+        Some((previous, row))
     }
 
     /// SM use (percent) and VRAM (bytes) per pid on awake NVIDIA GPUs.
@@ -686,9 +789,22 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("stat");
         std::fs::write(&path, b"42 (caf\xe9) S 1 0").unwrap();
-        let mut buffer = String::new();
+        let mut buffer = Vec::new();
         let text = read_into(&path, &mut buffer).unwrap();
         assert!(text.starts_with("42 (caf"), "{text}");
+    }
+
+    #[test]
+    fn files_longer_than_the_buffer_are_read_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("status");
+        let long = "x".repeat(5000) + "\nUid:\t1000\n";
+        std::fs::write(&path, &long).unwrap();
+        let mut buffer = Vec::new();
+        assert_eq!(read_into(&path, &mut buffer).unwrap(), long);
+        // The buffer is reused for a shorter file.
+        std::fs::write(&path, "short").unwrap();
+        assert_eq!(read_into(&path, &mut buffer).unwrap(), "short");
     }
 
     #[test]
@@ -731,6 +847,21 @@ mod tests {
 #[cfg(test)]
 mod bench {
     use super::*;
+
+    /// The `/proc` part alone, without NVML (the GPUs are left alone).
+    /// `cargo test -p hwpulse-providers --release bench_proc -- --ignored --nocapture`
+    #[test]
+    #[ignore = "reads the real /proc; for measuring"]
+    fn bench_proc() {
+        let mut scanner = ProcessScanner::new(SysRoot::host());
+        scanner.nvidia.clear();
+        let rows = scanner.scan(&HashMap::new()).len();
+        let started = Instant::now();
+        for _ in 0..10 {
+            scanner.scan(&HashMap::new());
+        }
+        println!("{rows} processes: {:?} per scan", started.elapsed() / 10);
+    }
 
     /// `cargo test -p hwpulse-providers --release bench_real -- --ignored --nocapture`
     #[test]

@@ -8,10 +8,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
-use hwpulse_core::{Category, MetricDescriptor, Tier, Unit, Value};
+use hwpulse_core::{Category, MetricDescriptor, Tier, Unit};
 
 use crate::sysfs::{CachedFile, read_trimmed};
-use crate::{ProviderError, Readings, SysRoot, any_wanted, descriptor, is_wanted};
+use crate::{ProviderError, Readings, SysRoot, TextValue, any_wanted, descriptor, is_wanted};
 
 /// Virtual interfaces that only add noise (containers, bridges, loopback).
 fn is_interesting(name: &str) -> bool {
@@ -249,6 +249,7 @@ impl crate::Provider for NetworkTrafficProvider {
 struct Link {
     name: String,
     state: (usize, CachedFile),
+    state_text: TextValue,
     speed: Option<(usize, CachedFile)>,
     signal: Option<usize>,
 }
@@ -318,6 +319,7 @@ impl NetworkLinkProvider {
             links.push(Link {
                 name: name.clone(),
                 state: (state, state_file),
+                state_text: TextValue::default(),
                 speed,
                 signal,
             });
@@ -376,7 +378,7 @@ impl crate::Provider for NetworkLinkProvider {
     fn read(&mut self, wanted: &[bool], out: &mut Readings) -> Result<(), ProviderError> {
         let wireless = match &mut self.wireless {
             Some(file) if self.links.iter().any(|l| is_wanted(wanted, l.signal)) => {
-                Some(file.read_str()?.to_owned())
+                Some(file.read_str()?)
             }
             _ => None,
         };
@@ -394,7 +396,7 @@ impl crate::Provider for NetworkLinkProvider {
                     "unknown" => "Activo",
                     other => other,
                 };
-                out.push(*index, Value::Text(text.into()));
+                out.push(*index, link.state_text.get(text));
             }
             if let Some((index, file)) = &mut link.speed
                 && up
@@ -404,7 +406,7 @@ impl crate::Provider for NetworkLinkProvider {
             {
                 out.number(*index, speed);
             }
-            if let (Some(index), Some(text)) = (link.signal, &wireless)
+            if let (Some(index), Some(text)) = (link.signal, wireless)
                 && is_wanted(wanted, Some(index))
                 && let Some((_, level)) = wireless_levels(text).find(|(n, _)| *n == link.name)
             {

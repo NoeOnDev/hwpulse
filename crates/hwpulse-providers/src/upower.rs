@@ -19,7 +19,7 @@ use zbus::fdo::PropertiesProxy;
 use zbus::names::InterfaceName;
 use zbus::{OwnedObjectPath, OwnedVariant};
 
-use crate::{ProviderError, Readings, descriptor, is_wanted};
+use crate::{ProviderError, Readings, TextValue, descriptor, is_wanted};
 
 const DEVICE_INTERFACE: &str = "org.freedesktop.UPower.Device";
 const RECONNECT_DELAY: Duration = Duration::from_secs(30);
@@ -47,7 +47,7 @@ pub struct UpowerProvider {
     seen_generation: u64,
     metrics: Vec<MetricDescriptor>,
     /// For each metric: UPower object path and field.
-    slots: Vec<(String, Field)>,
+    slots: Vec<(String, Field, TextValue)>,
 }
 
 /// State shared with the background task.
@@ -161,7 +161,7 @@ impl UpowerProvider {
                     Tier::Event,
                 ) {
                     self.metrics.push(m);
-                    self.slots.push((path.clone(), field));
+                    self.slots.push((path.clone(), field, TextValue::default()));
                 }
             }
         }
@@ -204,14 +204,14 @@ impl crate::Provider for UpowerProvider {
 
     fn read(&mut self, wanted: &[bool], out: &mut Readings) -> Result<(), ProviderError> {
         let shared = lock(&self.shared);
-        for (index, (path, field)) in self.slots.iter().enumerate() {
+        for (index, (path, field, text)) in self.slots.iter_mut().enumerate() {
             if !is_wanted(wanted, Some(index)) {
                 continue;
             }
             if let Some(value) = shared
                 .devices
                 .get(path)
-                .and_then(|d| field_value(d, *field))
+                .and_then(|d| field_value(d, *field, text))
             {
                 out.push(index, value);
             }
@@ -324,12 +324,12 @@ fn metric_specs(device: &Device) -> Vec<Spec> {
     Vec::new()
 }
 
-fn field_value(device: &Device, field: Field) -> Option<Value> {
+fn field_value(device: &Device, field: Field, text: &mut TextValue) -> Option<Value> {
     let number = |v: f64| Some(Value::Number(v));
     let positive_seconds = |s: i64| (s > 0).then_some(Value::Number(s as f64));
     match field {
         Field::Percentage => number(device.percentage),
-        Field::State => Some(Value::Text(state_name(device.state).into())),
+        Field::State => Some(text.get(state_name(device.state))),
         Field::Energy => number(device.energy),
         Field::EnergyFull => number(device.energy_full),
         Field::EnergyFullDesign => number(device.energy_full_design),
@@ -620,7 +620,7 @@ mod tests {
         let mut device = battery();
         device.energy_full = 73.72;
         device.energy_full_design = 70.07;
-        let health = field_value(&device, Field::Health)
+        let health = field_value(&device, Field::Health, &mut TextValue::default())
             .and_then(|v| v.as_number())
             .unwrap();
         assert!((health - 105.2).abs() < 0.1, "{health}");

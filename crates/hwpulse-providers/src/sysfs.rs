@@ -89,12 +89,27 @@ impl CachedFile {
         })
     }
 
-    /// Reads the file as one integer.
+    /// Reads the file as one integer. Sysfs hands a whole attribute over in
+    /// one read, so a short value costs one `pread` and no allocation; a
+    /// value that fills the small buffer is read whole instead.
     pub(crate) fn read_i64(&mut self) -> Result<i64, ProviderError> {
-        let path = self.path.clone();
-        let text = self.read_str()?;
-        text.trim().parse().map_err(|_| ProviderError::Io {
-            path,
+        let mut small = [0_u8; 64];
+        let n = self
+            .file
+            .read_at(&mut small, 0)
+            .map_err(|source| ProviderError::Io {
+                path: self.path.clone(),
+                source,
+            })?;
+        let parsed = if n < small.len() {
+            std::str::from_utf8(&small[..n])
+                .ok()
+                .and_then(|text| text.trim().parse().ok())
+        } else {
+            self.read_str()?.trim().parse().ok()
+        };
+        parsed.ok_or_else(|| ProviderError::Io {
+            path: self.path.clone(),
             source: io::Error::new(io::ErrorKind::InvalidData, "not an integer"),
         })
     }
@@ -136,11 +151,11 @@ pub(crate) fn list_dir(dir: &Path, keep: impl Fn(&str) -> bool) -> Vec<(String, 
 
 /// Compares names so that embedded numbers sort numerically.
 pub(crate) fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
-    let split = |s: &str| {
+    fn split(s: &str) -> (&str, u64) {
         let digits_start = s.trim_end_matches(|c: char| c.is_ascii_digit()).len();
         let (prefix, digits) = s.split_at(digits_start);
-        (prefix.to_owned(), digits.parse::<u64>().unwrap_or(0))
-    };
+        (prefix, digits.parse::<u64>().unwrap_or(0))
+    }
     split(a).cmp(&split(b)).then_with(|| a.cmp(b))
 }
 

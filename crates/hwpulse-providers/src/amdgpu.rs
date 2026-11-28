@@ -16,11 +16,11 @@
 
 use std::time::Instant;
 
-use hwpulse_core::{Category, MetricDescriptor, Tier, Unit, Value};
+use hwpulse_core::{Category, MetricDescriptor, Tier, Unit};
 
 use crate::runtime_pm::{Access, RuntimePm};
 use crate::sysfs::{CachedFile, list_dir, parse_sensor_file, read_trimmed};
-use crate::{ProviderError, Readings, SysRoot, descriptor, is_wanted};
+use crate::{ProviderError, Readings, SysRoot, TextValue, descriptor, is_wanted};
 
 const AMD_VENDOR: &str = "0x1002";
 
@@ -44,6 +44,7 @@ struct Gpu {
     usage: Option<usize>,
     /// It was in use at the last read.
     busy: bool,
+    state_text: TextValue,
 }
 
 /// AMD GPU metrics.
@@ -125,6 +126,7 @@ impl AmdGpuProvider {
                 fields,
                 usage,
                 busy: false,
+                state_text: TextValue::default(),
             });
         }
         if metrics.is_empty() {
@@ -283,7 +285,7 @@ impl crate::Provider for AmdGpuProvider {
                 } else {
                     "active"
                 };
-                out.push(*index, Value::Text(text.into()));
+                out.push(*index, gpu.state_text.get(text));
             }
             match access {
                 // Any other read would wake the GPU up.
@@ -400,7 +402,7 @@ mod tests {
             .unwrap();
         let values = read_all(&mut provider);
         assert_eq!(values.len(), 1, "only the power state: {values:?}");
-        assert_eq!(values[0].1, Value::Text("suspended".into()));
+        assert_eq!(values[0].1, hwpulse_core::Value::Text("suspended".into()));
     }
 
     /// A GPU that may suspend on its own, with `busy` % of use.
