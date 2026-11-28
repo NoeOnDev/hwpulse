@@ -20,3 +20,4 @@ Cada decisión importante se documenta en un archivo numerado con su contexto, l
 | [0014](0014-ui-coherence.md) | Coherencia de la interfaz: colores de aviso, gráficas lentas y procesos | Aceptada |
 | [0015](0015-chart-design.md) | Diseño de las gráficas de la app | Aceptada |
 | [0016](0016-process-applications.md) | A qué aplicación pertenece cada proceso | Aceptada |
+| [0018](0018-display-mode-from-compositor.md) | La resolución en uso se pregunta al compositor | Aceptada |

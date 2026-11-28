@@ -25,6 +25,7 @@ mod igpu;
 mod logitech;
 mod logitech_settings;
 mod memory;
+mod mutter;
 mod network;
 mod nvidia;
 mod nvme;
@@ -165,7 +166,9 @@ pub struct DiscoveryOptions {
     pub root: SysRoot,
     /// Use NVML for NVIDIA GPUs.
     pub nvidia: bool,
-    /// Use UPower for batteries and peripherals (needs a Tokio runtime).
+    /// Use the desktop's D-Bus services (needs a Tokio runtime): UPower
+    /// for batteries and peripherals, UDisks2, BlueZ, fwupd and PipeWire,
+    /// and the compositor for the mode each monitor is in.
     pub upower: bool,
     /// Use the optional privileged service (needs a Tokio runtime).
     pub privileged: bool,
@@ -231,7 +234,12 @@ pub fn discover(options: &DiscoveryOptions) -> Discovered {
     let drm = hotplug
         .as_ref()
         .map_or_else(Default::default, |h| Arc::clone(&h.drm));
-    add(boxed(DisplayProvider::discover(root, drm)), "display");
+    let display = if options.upower {
+        DisplayProvider::discover_with_compositor(root, drm, Arc::clone(&options.changes))
+    } else {
+        DisplayProvider::discover(root, drm)
+    };
+    add(boxed(display), "display");
     add(
         boxed(DevicesProvider::discover(root, hotplug.map(|h| h.usb))),
         "devices",

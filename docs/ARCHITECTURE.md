@@ -48,7 +48,7 @@ Cada fuente de datos implementa el trait `Provider` de `hwpulse-providers`:
 | `refresh()` | Recoge dispositivos conectados en caliente; devuelve `true` si cambió la lista de métricas |
 | `release()` | Libera recursos caros cuando nadie lo mira (NVML) |
 
-Las fuentes basadas en eventos (BlueZ, fwupd, PipeWire) usan `snapshot.rs`: una tarea (o un hilo, para PipeWire, que tiene su propio bucle) publica la lista completa de métricas con sus valores cada vez que algo cambia, y el proveedor solo sirve la última. El daemon reconstruye su índice solo cuando cambia la lista, no cuando cambian los valores.
+Las fuentes basadas en eventos (BlueZ, fwupd, PipeWire) usan `snapshot.rs`: una tarea (o un hilo, para PipeWire, que tiene su propio bucle) publica la lista completa de métricas con sus valores cada vez que algo cambia, y el proveedor solo sirve la última. El daemon reconstruye su índice solo cuando cambia la lista, no cuando cambian los valores. La resolución en uso de cada monitor llega igual, por eventos, desde el compositor (`mutter.rs`, [ADR 0018](adr/0018-display-mode-from-compositor.md)): el proveedor de pantallas vuelve a leer sus conectores cuando Mutter avisa de un cambio.
 
 Todas las rutas se resuelven contra un `SysRoot`: `/` en producción, `fixtures/<equipo>/` en las pruebas o con `hwpulsed --sysroot`.
 

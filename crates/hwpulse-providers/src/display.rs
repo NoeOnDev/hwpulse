@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Connected monitors from DRM connectors and their EDID (name, maker,
-//! preferred mode, size), plus the built-in panel's backlight. Connectors
-//! are re-scanned when udev reports a display change.
+//! preferred mode, size), plus the built-in panel's backlight. The mode
+//! in use comes from the compositor when it can be asked (see
+//! [`crate::mutter`]). Connectors are re-scanned when udev reports a
+//! display change or the compositor a new layout.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use hwpulse_core::{Category, MetricDescriptor, Tier, Unit, Value, sanitize_segment};
 
+use crate::mutter::{Output, Watch, pair};
 use crate::sysfs::{CachedFile, list_dir, read_trimmed};
 use crate::{ProviderError, Readings, SysRoot, descriptor, is_wanted};
 
@@ -70,12 +73,35 @@ pub(crate) fn parse_edid(bytes: &[u8]) -> Option<Edid> {
     })
 }
 
+/// "5120×1440 a 143.98 Hz": the rate with decimals only when it has them.
+fn mode_text((width, height, hz): (u32, u32, f64)) -> String {
+    if (hz - hz.round()).abs() < 0.01 {
+        format!("{width}×{height} a {hz:.0} Hz")
+    } else {
+        format!("{width}×{height} a {hz:.2} Hz")
+    }
+}
+
+fn same_mode(a: (u32, u32, f64), b: (u32, u32, f64)) -> bool {
+    a.0 == b.0 && a.1 == b.1 && (a.2 - b.2).abs() < 0.5
+}
+
+/// A connected DRM connector.
+struct Connector {
+    /// `eDP-1`, `HDMI-A-1`.
+    name: String,
+    internal: bool,
+    edid: Option<Edid>,
+}
+
 /// Connected outputs and the panel backlight.
 #[derive(Debug)]
 pub struct DisplayProvider {
     root: SysRoot,
     hotplug: Arc<AtomicU64>,
     seen_hotplug: u64,
+    /// The compositor's view, for the mode in use.
+    modes: Option<Watch>,
     metrics: Vec<MetricDescriptor>,
     values: Vec<Option<Value>>,
     backlight: Option<(usize, CachedFile, f64)>,
@@ -87,52 +113,98 @@ impl DisplayProvider {
         root: &SysRoot,
         hotplug: Arc<AtomicU64>,
     ) -> Result<Option<Self>, ProviderError> {
+        Ok(Self::build(root, hotplug, None))
+    }
+
+    /// Like [`DisplayProvider::discover`], also asking the compositor for
+    /// the mode each monitor is in (needs a Tokio runtime). `changes` is
+    /// notified when that mode changes.
+    pub fn discover_with_compositor(
+        root: &SysRoot,
+        hotplug: Arc<AtomicU64>,
+        changes: Arc<tokio::sync::Notify>,
+    ) -> Result<Option<Self>, ProviderError> {
+        let modes = Watch::spawn(Arc::clone(&hotplug), changes);
+        Ok(Self::build(root, hotplug, Some(modes)))
+    }
+
+    fn build(root: &SysRoot, hotplug: Arc<AtomicU64>, modes: Option<Watch>) -> Option<Self> {
         let mut provider = Self {
             root: root.clone(),
             seen_hotplug: hotplug.load(Ordering::Relaxed),
             hotplug,
+            modes,
             metrics: Vec::new(),
             values: Vec::new(),
             backlight: None,
         };
         provider.scan();
-        if provider.metrics.is_empty() {
-            return Ok(None);
-        }
-        Ok(Some(provider))
+        (!provider.metrics.is_empty()).then_some(provider)
     }
 
     fn scan(&mut self) {
         self.metrics.clear();
         self.values.clear();
-        let connectors = list_dir(&self.root.path("/sys/class/drm"), |n| {
+        let connectors: Vec<Connector> = list_dir(&self.root.path("/sys/class/drm"), |n| {
             n.starts_with("card") && n.contains('-')
-        });
-        for (name, dir) in connectors {
-            if read_trimmed(&dir.join("status")).as_deref() != Some("connected") {
-                continue;
-            }
+        })
+        .into_iter()
+        .filter(|(_, dir)| read_trimmed(&dir.join("status")).as_deref() == Some("connected"))
+        .map(|(name, dir)| {
             // card1-eDP-1 → eDP-1
-            let connector = name
+            let name = name
                 .split_once('-')
                 .map_or(name.as_str(), |(_, c)| c)
                 .to_owned();
-            let id = sanitize_segment(&connector);
-            let internal = connector.starts_with("eDP") || connector.starts_with("LVDS");
-            let edid = std::fs::read(dir.join("edid"))
-                .ok()
-                .and_then(|b| parse_edid(&b));
-            let title = if internal {
+            Connector {
+                internal: name.starts_with("eDP") || name.starts_with("LVDS"),
+                edid: std::fs::read(dir.join("edid"))
+                    .ok()
+                    .and_then(|b| parse_edid(&b)),
+                name,
+            }
+        })
+        .collect();
+        let monitors = self.modes.as_ref().map_or_default(Watch::monitors);
+        let outputs: Vec<Output<'_>> = connectors
+            .iter()
+            .map(|c| Output {
+                connector: &c.name,
+                internal: c.internal,
+                maker: c.edid.as_ref().map(|e| e.maker.as_str()),
+                name: c.edid.as_ref().and_then(|e| e.name.as_deref()),
+            })
+            .collect();
+        let paired = pair(&outputs, &monitors);
+
+        for (connector, monitor) in connectors.iter().zip(paired) {
+            let Connector {
+                name,
+                internal,
+                edid,
+            } = connector;
+            let id = sanitize_segment(name);
+            let title = if *internal {
                 "Pantalla del portátil".to_owned()
             } else {
                 edid.as_ref()
                     .and_then(|e| e.name.clone())
-                    .unwrap_or_else(|| format!("Monitor {connector}"))
+                    .unwrap_or_else(|| format!("Monitor {name}"))
             };
-            let mut facts = vec![("connector", "conexión", connector.clone())];
-            if let Some(edid) = &edid {
-                if let Some((w, h, hz)) = edid.preferred {
-                    facts.push(("mode", "resolución nativa", format!("{w}×{h} a {hz:.0} Hz")));
+            let mut facts = vec![("connector", "conexión", name.clone())];
+            let monitor = monitor.map(|index| &monitors[index]);
+            let current = monitor.and_then(|m| m.current);
+            if monitor.is_some() {
+                let text = current.map_or_else(|| "Desactivada".to_owned(), mode_text);
+                facts.push(("current", "resolución en uso", text));
+            }
+            if let Some(edid) = edid {
+                // What the monitor asks for, which is not always what it
+                // can do best; left out when it is the mode in use.
+                if let Some(preferred) = edid.preferred
+                    && !current.is_some_and(|mode| same_mode(mode, preferred))
+                {
+                    facts.push(("mode", "modo preferido", mode_text(preferred)));
                 }
                 if let Some(inches) = edid.diagonal_inches {
                     facts.push(("size", "tamaño", format!("{inches:.1}\"")));
@@ -188,6 +260,11 @@ impl crate::Provider for DisplayProvider {
 
     fn metrics(&self) -> &[MetricDescriptor] {
         &self.metrics
+    }
+
+    fn is_ready(&self) -> bool {
+        // The mode in use is part of the first answer to a client.
+        self.modes.as_ref().is_none_or(Watch::settled)
     }
 
     fn refresh(&mut self) -> bool {
@@ -258,6 +335,42 @@ mod tests {
         assert_eq!((w, h), (3840, 1080));
         assert!((hz - 60.0).abs() < 0.5, "{hz}");
         assert!((parsed.diagonal_inches.unwrap() - 49.1).abs() < 0.2);
+    }
+
+    #[test]
+    fn mode_texts() {
+        assert_eq!(mode_text((5120, 1440, 143.984)), "5120×1440 a 143.98 Hz");
+        assert_eq!(mode_text((3840, 1080, 119.969)), "3840×1080 a 119.97 Hz");
+        assert_eq!(mode_text((1920, 1080, 60.007)), "1920×1080 a 60 Hz");
+        assert!(same_mode((1920, 1080, 60.007), (1920, 1080, 59.95)));
+        assert!(!same_mode((5120, 1440, 143.984), (3840, 1080, 119.969)));
+        assert!(!same_mode((3840, 1080, 119.969), (3840, 1080, 59.98)));
+    }
+
+    /// `cargo test -p hwpulse-providers real_monitors -- --ignored --nocapture`
+    #[tokio::test]
+    #[ignore = "asks the real compositor; for checking on a desktop"]
+    async fn real_monitors() {
+        use crate::Provider;
+        let changes = Arc::new(tokio::sync::Notify::new());
+        let mut provider = DisplayProvider::discover_with_compositor(
+            &SysRoot::host(),
+            Arc::default(),
+            Arc::clone(&changes),
+        )
+        .unwrap()
+        .expect("no connected monitor");
+        let answered = async {
+            while !provider.is_ready() {
+                changes.notified().await;
+            }
+        };
+        let waited = tokio::time::timeout(std::time::Duration::from_secs(5), answered).await;
+        assert!(waited.is_ok(), "the compositor watcher never settled");
+        provider.refresh();
+        for (metric, value) in provider.metrics.iter().zip(&provider.values) {
+            println!("{:<28} {:<44} {value:?}", metric.id.as_str(), metric.label);
+        }
     }
 
     #[test]

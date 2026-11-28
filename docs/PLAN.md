@@ -124,7 +124,7 @@ Modificadores: **con batería** todo sube un nivel; **con la pantalla bloqueada*
 | `logitech` | HID++ por `hidraw` (regla udev de solaar) | event / bajo demanda | No |
 | `net` | `/proc/net/dev`, NetworkManager | bar + event | No |
 | `audio` | PipeWire (o el protocolo de Pulse como alternativa) | event | No |
-| `display` | DRM `/sys/class/drm`, brillo | event | No |
+| `display` | DRM `/sys/class/drm`, brillo; Mutter para la resolución en uso | event | No |
 | `usb` / `pci` | udev | event | No |
 | `fw` | fwupd | once | No |
 | `system` | DMI público (`/sys/class/dmi/id`), Secure Boot, PRIME, kernel | once | No |
