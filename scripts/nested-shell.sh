@@ -8,6 +8,14 @@
 #   - Its own dconf database, data, config and state directories (in a
 #     temporary directory removed on exit): enabling the extension or
 #     changing its preferences there does not touch the real settings.
+#   - Its own runtime directory (XDG_RUNTIME_DIR, also removed on exit).
+#     The services the private bus starts put sockets and mounts there
+#     under fixed names; in the real one they would replace the session's
+#     and delete them when the nested shell closes. That happened to the
+#     accessibility bus (at-spi/bus_<display>): every app opened afterwards
+#     could not reach it. Only sound is still the session's (PipeWire and
+#     its PulseAudio socket), so the daemon's audio metrics and the shell's
+#     volume control keep working.
 #   - A copy of the extension from the repository, which takes precedence
 #     over the packaged one, and the development app for "Abrir HwPulse"
 #     and the menu rows.
@@ -82,7 +90,28 @@ fi
 cargo build --quiet -p hwpulsed -p hwpulse-app --manifest-path "$repo_root/Cargo.toml"
 
 work="$(mktemp -d "${TMPDIR:-/tmp}/hwpulse-nested.XXXXXX")"
-trap 'rm -rf "$work"' EXIT
+# The runtime directory goes next to the real one when there is one: a
+# short path (socket paths are limited to 107 bytes) on a tmpfs.
+real_runtime="${XDG_RUNTIME_DIR:-}"
+runtime="$(mktemp -d "${real_runtime:-${TMPDIR:-/tmp}}/hwpulse-nested.XXXXXX")"
+chmod 700 "$runtime"
+keep_logs=0
+cleanup() {
+    # The document portal and gvfs may leave FUSE mounts behind: unmount
+    # them, and never delete through a mount that stays.
+    local mount
+    for mount in "$runtime/doc" "$runtime/gvfs"; do
+        if mountpoint -q "$mount" 2>/dev/null; then
+            fusermount3 -u -z "$mount" 2>/dev/null || fusermount -u -z "$mount" 2>/dev/null || true
+        fi
+    done
+    rm -rf --one-file-system "$runtime" 2>/dev/null || true
+    [[ $keep_logs -eq 1 ]] || rm -rf "$work"
+}
+trap cleanup EXIT
+sound=()
+[[ -S "$real_runtime/pipewire-0" ]] && sound+=("PIPEWIRE_RUNTIME_DIR=$real_runtime")
+[[ -S "$real_runtime/pulse/native" ]] && sound+=("PULSE_SERVER=unix:$real_runtime/pulse/native")
 mkdir -p "$work/data/gnome-shell/extensions" "$work/data/applications" \
     "$work/data/glib-2.0/schemas" "$work/config" "$work/state"
 
@@ -104,14 +133,15 @@ status=0
 # The private bus logs every service it starts: to a file, not the
 # terminal. The script's own messages go to fd 3, the terminal.
 # The environment is set for the bus itself, not only for the shell:
-# services it starts (dconf, which saves settings) must also use the
-# temporary directories, or they would write to the real ones.
-XDG_DATA_HOME="$work/data" XDG_CONFIG_HOME="$work/config" XDG_STATE_HOME="$work/state" \
-    DCONF_PROFILE="$work/dconf-profile" \
+# services it starts (dconf, which saves settings; the accessibility bus)
+# must also use the temporary directories, or they would write to the
+# real ones.
+env XDG_DATA_HOME="$work/data" XDG_CONFIG_HOME="$work/config" XDG_STATE_HOME="$work/state" \
+    XDG_RUNTIME_DIR="$runtime" DCONF_PROFILE="$work/dconf-profile" "${sound[@]}" \
     dbus-run-session -- "$0" --inside "$work" "$size" "$sysroot" 3>&2 >"$work/bus.log" 2>&1 || status=$?
 if [[ $status -ne 0 ]]; then
     # Keep the logs to see what failed.
-    trap - EXIT
+    keep_logs=1
     echo "nested-shell: GNOME Shell exited with status $status; logs kept in $work" >&2
 fi
 exit "$status"
