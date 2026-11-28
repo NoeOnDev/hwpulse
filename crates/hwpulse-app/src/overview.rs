@@ -9,7 +9,7 @@
 use hwpulse_core::{Category, Unit, pattern_matches};
 
 use crate::client::Metric;
-use crate::page::PageKind;
+use crate::page::{PageKind, disk_icon};
 
 /// A secondary value of a card.
 #[derive(Debug, Clone)]
@@ -192,7 +192,7 @@ fn disks(metrics: &[Metric]) -> Vec<Component<'_>> {
                 .collect();
             Some(Component {
                 title: device_title("disk", device, &list),
-                icon: PageKind::Category(Category::Storage).icon(),
+                icon: disk_icon(device),
                 page: PageKind::Category(Category::Storage),
                 main: Some(main),
                 extras,

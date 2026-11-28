@@ -14,7 +14,9 @@ import Gtk from 'gi://Gtk';
 import {ExtensionPreferences} from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
 
 import {DaemonClient} from './dbus.js';
-import {ICON_DIR, formatValue, groupForPanel, panelGroupKey, resolve, shortTag, tagIcon} from './format.js';
+import {
+    ICON_DIR, fitsPanel, foldText, formatValue, groupForPanel, matches, panelGroupKey, resolve, shortTag, tagIcon,
+} from './format.js';
 
 const POSITIONS = [['left', 'Izquierda'], ['center', 'Centro'], ['right', 'Derecha']];
 const TAG_STYLES = [['icons', 'Iconos'], ['text', 'Texto (CPU, RAM, GPU…)'], ['none', 'Nada, solo los valores']];
@@ -32,7 +34,8 @@ const CATEGORY_TITLES = new Map(CATEGORIES);
 export default class HwPulsePreferences extends ExtensionPreferences {
     fillPreferencesWindow(window) {
         const settings = this.getSettings();
-        window.set_default_size(680, 780);
+        // Fits a 768 px screen under the top bar; the page scrolls.
+        window.set_default_size(680, 700);
         const page = new Adw.PreferencesPage({title: 'HwPulse', icon_name: 'utilities-system-monitor-symbolic'});
         window.add(page);
 
@@ -139,7 +142,7 @@ class Preview {
                 key = panelGroupKey(metric);
                 group = new Gtk.Box({spacing: 5});
                 if (style === 'icons') {
-                    const {name, custom} = tagIcon(metric);
+                    const {name, custom} = tagIcon(metric, this._metrics);
                     const image = custom
                         ? Gtk.Image.new_from_gicon(Gio.FileIcon.new(this._dir.resolve_relative_path(`${ICON_DIR}/${name}.svg`)))
                         : Gtk.Image.new_from_icon_name(name);
@@ -165,9 +168,12 @@ class MetricsGroup {
         this._window = window;
         this._available = [];
         this._rows = [];
+        // The button to focus after the list is rebuilt: {index, action}.
+        this._refocus = null;
         this.group = new Adw.PreferencesGroup({
             title: 'Métricas de la barra',
-            description: 'Se muestran en este orden, agrupadas por componente.',
+            description: 'Se muestran en este orden, agrupadas por componente. '
+                + 'Si no caben todas, la barra oculta las últimas.',
         });
         this._addButton = new Gtk.Button({
             child: new Adw.ButtonContent({icon_name: 'list-add-symbolic', label: 'Añadir'}),
@@ -204,6 +210,12 @@ class MetricsGroup {
             this._save([...patterns, pattern]);
     }
 
+    /** Adds `id`, or removes it if it is there. */
+    _toggle(id) {
+        const patterns = this._patterns();
+        this._save(patterns.includes(id) ? patterns.filter(p => p !== id) : [...patterns, id]);
+    }
+
     _rebuild() {
         for (const row of this._rows)
             this.group.remove(row);
@@ -221,7 +233,7 @@ class MetricsGroup {
             // The component too: "Uso total" alone does not say of what.
             const component = CATEGORY_TITLES.get(matched[0]?.category);
             const subtitle = component ? `${component} · ${pattern}` : pattern;
-            const row = new Adw.ActionRow({title, subtitle, subtitle_selectable: true});
+            const row = new Adw.ActionRow({title, subtitle});
             const button = (icon, tooltip, sensitive, action) => {
                 const b = new Gtk.Button({
                     icon_name: icon,
@@ -232,11 +244,13 @@ class MetricsGroup {
                 });
                 b.connect('clicked', action);
                 row.add_suffix(b);
+                return b;
             };
-            button('go-up-symbolic', 'Subir', index > 0, () => this._move(index, -1));
-            button('go-down-symbolic', 'Bajar', index < patterns.length - 1, () => this._move(index, 1));
-            button('user-trash-symbolic', 'Quitar', true, () =>
-                this._save(patterns.filter((_, i) => i !== index)));
+            row._buttons = {
+                up: button('go-up-symbolic', 'Subir', index > 0, () => this._move(index, -1)),
+                down: button('go-down-symbolic', 'Bajar', index < patterns.length - 1, () => this._move(index, 1)),
+                remove: button('user-trash-symbolic', 'Quitar', true, () => this._remove(index)),
+            };
             this.group.add(row);
             this._rows.push(row);
         });
@@ -245,36 +259,76 @@ class MetricsGroup {
             this.group.add(row);
             this._rows.push(row);
         }
+
+        // Rebuilding the rows drops the keyboard focus: put it back on the
+        // button that was used, in the row's new place.
+        const focus = this._refocus;
+        this._refocus = null;
+        const buttons = focus && this._rows[focus.index]?._buttons;
+        if (buttons)
+            [buttons[focus.action], buttons.up, buttons.down, buttons.remove].find(b => b.sensitive)?.grab_focus();
     }
 
     _move(index, delta) {
         const patterns = this._patterns();
         const target = index + delta;
         [patterns[index], patterns[target]] = [patterns[target], patterns[index]];
+        this._refocus = {index: target, action: delta < 0 ? 'up' : 'down'};
         this._save(patterns);
     }
 
-    /** A dialog with every metric, grouped by component, with search. */
+    _remove(index) {
+        const patterns = this._patterns().filter((_, i) => i !== index);
+        this._refocus = {index: Math.min(index, patterns.length - 1), action: 'remove'};
+        this._save(patterns);
+    }
+
+    /**
+     * A dialog with the metrics that suit the panel, grouped by component,
+     * with search. A row adds its metric or takes it out again, and the
+     * dialog stays open to pick several.
+     */
     _pick() {
         const dialog = new Adw.Dialog({title: 'Añadir a la barra', content_width: 520, content_height: 640});
         const search = new Gtk.SearchEntry({placeholder_text: 'Buscar por nombre o identificador'});
         const list = new Gtk.ListBox({css_classes: ['boxed-list'], selection_mode: Gtk.SelectionMode.NONE});
+        list.set_placeholder(new Gtk.Label({
+            label: 'Ninguna métrica coincide',
+            margin_top: 24,
+            margin_bottom: 24,
+            css_classes: ['dim-label'],
+        }));
         const order = new Map(CATEGORIES.map(([id], i) => [id, i]));
-        // Metrics already shown, also through a pattern (gpu.*.temp).
-        const chosen = new Set(resolve(this._patterns(), this._available).map(m => m.id));
-        const metrics = [...this._available].sort((a, b) =>
+        const metrics = this._available.filter(fitsPanel).sort((a, b) =>
             (order.get(a.category) ?? 99) - (order.get(b.category) ?? 99));
-        for (const metric of metrics) {
-            const row = new Adw.ActionRow({title: metric.label, subtitle: metric.id, activatable: true});
+        const rows = metrics.map(metric => {
+            const row = new Adw.ActionRow({title: metric.label, activatable: true});
             row._metric = metric;
-            if (chosen.has(metric.id))
-                row.add_suffix(new Gtk.Image({icon_name: 'object-select-symbolic', tooltip_text: 'Ya está en la barra'}));
-            row.connect('activated', () => {
-                this._add(metric.id);
-                dialog.close();
-            });
+            row._search = foldText(`${metric.label} ${metric.id}`);
+            row._check = new Gtk.Image({icon_name: 'object-select-symbolic'});
+            row.add_suffix(row._check);
+            row.connect('activated', () => this._toggle(metric.id));
             list.append(row);
-        }
+            return row;
+        });
+        // A check on what the bar shows. A metric that is there through a
+        // pattern (gpu.*.temp) cannot be taken out on its own.
+        const mark = () => {
+            const patterns = this._patterns();
+            for (const row of rows) {
+                const id = row._metric.id;
+                const own = patterns.includes(id);
+                const pattern = own ? null : patterns.find(p => matches(p, id));
+                row._check.visible = own || Boolean(pattern);
+                row._check.opacity = pattern ? 0.5 : 1;
+                row.activatable = !pattern;
+                row.subtitle = pattern ? `${id} · incluida por ${pattern}` : id;
+            }
+        };
+        mark();
+        const markId = this._settings.connect('changed::panel-metrics', mark);
+        dialog.connect('closed', () => this._settings.disconnect(markId));
+
         list.set_header_func((row, before) => {
             const category = row._metric.category;
             if (before && before._metric.category === category) {
@@ -289,26 +343,32 @@ class MetricsGroup {
                 css_classes: ['heading'],
             }));
         });
-        list.set_filter_func(row => {
-            const text = search.text.trim().toLowerCase();
-            const metric = row._metric;
-            return !text || metric.label.toLowerCase().includes(text) || metric.id.includes(text);
-        });
+        list.set_filter_func(row => row._search.includes(foldText(search.text.trim())));
         search.connect('search-changed', () => {
             list.invalidate_filter();
             list.invalidate_headers();
         });
+        // Escape closes the dialog from the search box too.
+        search.connect('stop-search', () => dialog.close());
 
-        // Patterns cover a group of metrics at once (cpu.core.*.temp).
-        const pattern = new Adw.EntryRow({title: 'Patrón con * (por ejemplo cpu.core.*.temp)', show_apply_button: true});
+        // Any id, or a pattern for a group of metrics (cpu.core.*.temp):
+        // always in view under the list, not at the end of it.
+        const pattern = new Adw.EntryRow({title: 'Identificador o patrón con * (cpu.core.*.temp)', show_apply_button: true});
         pattern.connect('apply', () => {
             const text = pattern.text.trim();
             if (text) {
                 this._add(text);
-                dialog.close();
+                pattern.text = '';
             }
         });
-        const patternList = new Gtk.ListBox({css_classes: ['boxed-list'], selection_mode: Gtk.SelectionMode.NONE});
+        const patternList = new Gtk.ListBox({
+            css_classes: ['boxed-list'],
+            selection_mode: Gtk.SelectionMode.NONE,
+            margin_top: 6,
+            margin_bottom: 12,
+            margin_start: 18,
+            margin_end: 18,
+        });
         patternList.append(pattern);
 
         const content = new Gtk.Box({
@@ -321,12 +381,11 @@ class MetricsGroup {
         });
         content.append(search);
         content.append(list);
-        content.append(new Gtk.Label({label: 'Avanzado', xalign: 0, margin_top: 12, css_classes: ['heading']}));
-        content.append(patternList);
         const view = new Adw.ToolbarView({
             content: new Gtk.ScrolledWindow({child: content, hscrollbar_policy: Gtk.PolicyType.NEVER, vexpand: true}),
         });
         view.add_top_bar(new Adw.HeaderBar());
+        view.add_bottom_bar(patternList);
         dialog.child = view;
         dialog.present(this._window);
         search.grab_focus();

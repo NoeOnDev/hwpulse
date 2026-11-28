@@ -117,14 +117,48 @@ export function shortDeviceName(name) {
 export const ICON_DIR = 'icons/hicolor/scalable/status';
 
 /**
+ * Icon of each kind of Bluetooth device, by the noun the daemon puts after
+ * its name: "Crusher ANC 2 (auriculares)".
+ */
+const KIND_ICONS = {
+    'ratón': 'input-mouse-symbolic',
+    'teclado': 'input-keyboard-symbolic',
+    'mando': 'input-gaming-symbolic',
+    'tableta': 'input-tablet-symbolic',
+    'auriculares': 'audio-headphones-symbolic',
+    'altavoz': 'audio-speakers-symbolic',
+    'teléfono': 'phone-symbolic',
+    'ordenador': 'computer-symbolic',
+};
+
+/**
+ * Icon of a peripheral with a battery. Bluetooth says what the device is
+ * (`bluetooth.device.<device>.state`); one behind a USB receiver is told by
+ * its name, and is a mouse unless the name says otherwise.
+ */
+function peripheralIcon(metric, metrics) {
+    const device = metric.id.split('.')[1];
+    const bluetooth = metrics.find(m => m.id === `bluetooth.device.${device}.state`);
+    const kind = bluetooth?.label.match(/\(([^()]+)\)$/)?.[1];
+    if (kind in KIND_ICONS)
+        return KIND_ICONS[kind];
+    if (/\bkeys?\b|keyboard|teclado/i.test(metric.label))
+        return 'input-keyboard-symbolic';
+    if (/head(set|phones?)|earbuds|\bbuds\b|auricular/i.test(metric.label))
+        return 'audio-headphones-symbolic';
+    return 'input-mouse-symbolic';
+}
+
+/**
  * Icon of the component a metric belongs to. `custom` icons ship with the
  * extension (ICON_DIR/<name>.svg); the others come from the icon theme.
  *
  * @param {object} metric `{id, label}`
+ * @param {object[]} [metrics] from ListMetrics, to tell what a peripheral is
  * @returns {{name: string, custom: boolean}}
  */
-export function tagIcon(metric) {
-    const [group, , field] = metric.id.split('.');
+export function tagIcon(metric, metrics = []) {
+    const [group, device, field] = metric.id.split('.');
     const custom = name => ({name, custom: true});
     const themed = name => ({name, custom: false});
     switch (group) {
@@ -135,16 +169,17 @@ export function tagIcon(metric) {
     case 'gpu':
         return custom('hwpulse-gpu-symbolic');
     case 'disk':
-        return themed('drive-harddisk-solidstate-symbolic');
+        // An M.2 stick for NVMe drives; the theme's drive for the others.
+        return device?.startsWith('nvme') ? custom('hwpulse-ssd-symbolic') : themed('drive-harddisk-symbolic');
     case 'hwmon':
         return custom(field?.startsWith('fan') ? 'hwpulse-fan-symbolic' : 'hwpulse-temperature-symbolic');
     case 'battery':
     case 'power':
         return themed('battery-full-symbolic');
     case 'net':
-        return themed('network-wired-symbolic');
+        return themed(device?.startsWith('wl') ? 'network-wireless-symbolic' : 'network-wired-symbolic');
     case 'peripheral':
-        return themed(/\bkeys?\b|keyboard|teclado/i.test(metric.label) ? 'input-keyboard-symbolic' : 'input-mouse-symbolic');
+        return themed(peripheralIcon(metric, metrics));
     default:
         return custom('hwpulse-pulse-symbolic');
     }
@@ -166,7 +201,9 @@ export function shortTag(metric) {
     case 'gpu':
         return device.startsWith('intel') ? 'iGPU' : 'GPU';
     case 'disk':
-        return 'SSD';
+        return device?.startsWith('nvme') ? 'SSD' : 'Disco';
+    case 'net':
+        return 'Red';
     case 'hwmon':
         return field?.startsWith('fan') ? 'Fan' : 'Temp';
     case 'battery':
@@ -278,16 +315,20 @@ export function alertClass(metric, value, thresholds) {
     return null;
 }
 
+/** Groups whose devices each get their own tag in the panel. */
+const PER_DEVICE_GROUPS = new Set(['gpu', 'disk', 'net']);
+
 /**
- * Key that groups consecutive panel metrics under one tag. GPUs also
- * group by device, so two GPUs never share a tag.
+ * Key that groups consecutive panel metrics under one tag. GPUs, disks and
+ * network interfaces also group by device, so two of them never share a
+ * tag (their values could not be told apart).
  *
  * @param {object} metric `{id, label}`
  * @returns {string}
  */
 export function panelGroupKey(metric) {
     const [group, device] = metric.id.split('.');
-    return group === 'gpu' ? `${shortTag(metric)}|${device}` : shortTag(metric);
+    return PER_DEVICE_GROUPS.has(group) ? `${shortTag(metric)}|${device}` : shortTag(metric);
 }
 
 /**
@@ -335,7 +376,7 @@ const SUMMARY_ROWS = [
     {title: 'Memoria', fields: ['memory.usage', 'memory.used']},
     {title: 'Swap', fields: ['memory.swap.usage']},
     {group: 'gpu', fields: ['usage', 'busy', 'temp', 'power', 'vram_used']},
-    {group: 'disk', fields: ['temp', 'read', 'write']},
+    {group: 'disk', fields: ['busy', 'temp', 'read', 'write']},
     {group: 'battery', fields: ['percent', 'state', 'rate', 'time_to_empty']},
     {title: 'Ventiladores', fields: ['hwmon.*.fan*']},
     {group: 'peripheral', fields: ['battery']},
@@ -385,7 +426,7 @@ function deviceRows(spec, metrics) {
             title: deviceTitle(spec.group, device, items[0], sameKind),
             items,
             state: fields.get('state') && spec.group === 'gpu' ? fields.get('state') : null,
-            icon: tagIcon(items[0]),
+            icon: tagIcon(items[0], metrics),
             bar: items[0].unit === 'percent' ? items[0] : null,
         });
     }
@@ -414,7 +455,7 @@ export function summaryRows(metrics) {
                 title: spec.title,
                 items,
                 state: null,
-                icon: tagIcon(items[0]),
+                icon: tagIcon(items[0], metrics),
                 bar: items[0].unit === 'percent' ? items[0] : null,
             });
         }
@@ -438,4 +479,81 @@ export function summaryText(metric, value) {
     if (metric.id.startsWith('disk.') && metric.unit === 'bytes_per_second')
         return `${metric.id.endsWith('.read') ? '↓' : '↑'} ${text}`;
     return text;
+}
+
+/** Style class that gives a summary value the width of its column. */
+const COLUMN_CLASSES = {
+    percent: 'hwpulse-col-percent',
+    celsius: 'hwpulse-col-temp',
+    watts: 'hwpulse-col-power',
+    megahertz: 'hwpulse-col-amount',
+    bytes: 'hwpulse-col-amount',
+    bytes_per_second: 'hwpulse-col-rate',
+    rpm: 'hwpulse-col-rpm',
+};
+
+/**
+ * Style class of a value in the menu summary, or null. Values of the same
+ * kind are as wide in every row, so the columns line up and the menu keeps
+ * its width while the numbers change.
+ *
+ * @param {object} metric `{unit}`
+ * @returns {string|null}
+ */
+export function columnClass(metric) {
+    return COLUMN_CLASSES[metric.unit] ?? null;
+}
+
+/** Values without a unit that are still short enough for the panel. */
+const SHORT_TEXT = ['cpu.load.*', '*.state', '*.online'];
+
+/**
+ * Whether a metric is worth offering for the panel: a number with a unit,
+ * or a short state. Names, models, versions and counters are left out of
+ * the picker (they can still be added by id).
+ *
+ * @param {object} metric `{id, unit}`
+ * @returns {boolean}
+ */
+export function fitsPanel(metric) {
+    if (metric.unit !== 'none' && metric.unit !== 'count')
+        return true;
+    return SHORT_TEXT.some(pattern => matches(pattern, metric.id));
+}
+
+/**
+ * Text ready to compare in a search: lower case and without accents, so
+ * "nucleo" finds "Núcleo".
+ *
+ * @param {string} text
+ * @returns {string}
+ */
+export function foldText(text) {
+    return text.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
+}
+
+/**
+ * How many leading groups of the panel fit in `available` pixels. Groups
+ * are dropped from the end, never the first one, and a "+N" marker takes
+ * their place.
+ *
+ * @param {number[]} widths width of each group, in panel order
+ * @param {number} spacing pixels between two children of the panel box
+ * @param {number} marker width of the "+N" marker
+ * @param {number} available pixels for the groups and the marker
+ * @returns {number} groups to show, at least 1 (0 when there are none)
+ */
+export function groupsThatFit(widths, spacing, marker, available) {
+    const total = widths.reduce((sum, width) => sum + width, 0) + spacing * Math.max(widths.length - 1, 0);
+    if (total <= available)
+        return widths.length;
+    let used = marker;
+    let shown = 0;
+    for (const width of widths) {
+        if (used + width + spacing > available)
+            break;
+        used += width + spacing;
+        shown++;
+    }
+    return Math.min(Math.max(shown, 1), widths.length);
 }

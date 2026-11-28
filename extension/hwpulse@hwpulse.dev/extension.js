@@ -7,13 +7,15 @@
 // runs inside the compositor and any heavy work would stall the desktop.
 // It subscribes to the panel metrics while enabled and to the summary only
 // while the menu is open. The menu shows one row per component with its key
-// values; clicking a row opens that page of the app, where the details live. GNOME disables extensions on the lock screen, so
-// locking cancels every subscription.
+// values; clicking a row opens that page of the app, where the details
+// live. GNOME disables extensions on the lock screen, so locking cancels
+// every subscription.
 
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
+import Meta from 'gi://Meta';
 import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
@@ -23,12 +25,21 @@ import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
 import {DaemonClient} from './dbus.js';
 import {
-    ICON_DIR, alertClass, colourThresholds, tagIcon, formatValue, gpuStateOf, groupForPanel, panelGroupKey, resolve, shortTag, summaryRows, summaryText,
+    ICON_DIR, alertClass, colourThresholds, columnClass, tagIcon, formatValue, gpuStateOf, groupForPanel, groupsThatFit,
+    panelGroupKey, resolve, shortTag, summaryRows, summaryText,
 } from './format.js';
 
 const APP_ID = 'dev.hwpulse.HwPulse.desktop';
 const SUMMARY_INTERVAL_MS = 1000;
 const ALERT_CLASSES = ['hwpulse-warning', 'hwpulse-critical', 'hwpulse-dim'];
+const BAR_CLASSES = {'hwpulse-warning': 'hwpulse-bar-warning', 'hwpulse-critical': 'hwpulse-bar-critical'};
+// How long the last values stay, dimmed, after the daemon leaves the bus:
+// systemd restarts it 5 s after a crash, and an upgrade restarts it at once.
+const STALE_GRACE_S = 8;
+const STALE_OPACITY = 128;
+// Room that must be left over before a group hidden for lack of space comes
+// back, so a value that changes width does not make it blink.
+const FIT_MARGIN_PX = 24;
 
 function setAlert(actor, className) {
     for (const name of ALERT_CLASSES) {
@@ -37,6 +48,14 @@ function setAlert(actor, className) {
         else
             actor.remove_style_class_name(name);
     }
+}
+
+function valueLabel(styleClass) {
+    return new St.Label({text: '—', style_class: styleClass, y_align: Clutter.ActorAlign.CENTER});
+}
+
+function naturalWidth(actor) {
+    return actor.get_preferred_width(-1)[1];
 }
 
 const HwPulseIndicator = GObject.registerClass(
@@ -55,14 +74,31 @@ class HwPulseIndicator extends PanelMenu.Button {
         this._panelSubscription = null;
         this._summarySubscription = null;
         this._colours = colourThresholds(null);
+        this._unavailable = false;
+        this._staleId = 0;
+        this._fitId = 0;
         this._destroyed = false;
 
+        // The idle icon (no metrics chosen), the warning (no daemon), the
+        // groups of values, and "+N" for the values that do not fit.
         this._box = new St.BoxLayout({style_class: 'panel-status-menu-box hwpulse-panel'});
         this._idleIcon = new St.Icon({
             gicon: this._icon({name: 'hwpulse-pulse-symbolic', custom: true}),
             style_class: 'system-status-icon',
         });
+        this._warningIcon = new St.Icon({
+            icon_name: 'dialog-warning-symbolic',
+            style_class: 'system-status-icon',
+            visible: false,
+        });
+        this._more = new St.Label({
+            style_class: 'hwpulse-more',
+            y_align: Clutter.ActorAlign.CENTER,
+            visible: false,
+        });
         this._box.add_child(this._idleIcon);
+        this._box.add_child(this._warningIcon);
+        this._box.add_child(this._more);
         this.add_child(this._box);
 
         this._client = new DaemonClient({
@@ -72,13 +108,15 @@ class HwPulseIndicator extends PanelMenu.Button {
                 if (available)
                     this._reload();
                 else
-                    this._showUnavailable();
+                    this._onDaemonLost();
             },
         });
 
         this._settingsIds = ['panel-metrics', 'panel-interval', 'tag-style'].map(key =>
             this._settings.connect(`changed::${key}`, () => this._rebuildPanel()));
         this.menu.connect('open-state-changed', (_menu, open) => this._onMenuToggled(open));
+        // A different screen changes how much fits.
+        this._monitorsId = Main.layoutManager.connect('monitors-changed', () => this._queueFit());
 
         this._buildMenuFooter();
         this._start();
@@ -101,6 +139,9 @@ class HwPulseIndicator extends PanelMenu.Button {
             if (this._destroyed)
                 return;
             this._metrics = metrics;
+            this._clearStale();
+            this._unavailable = false;
+            this._warningIcon.visible = false;
             this._statusItem.visible = false;
             this._loadColours();
             this._rebuildPanel();
@@ -112,13 +153,44 @@ class HwPulseIndicator extends PanelMenu.Button {
         }
     }
 
+    /**
+     * The daemon left the bus. It may be restarting (an upgrade, systemd
+     * after a crash), so the last values stay for a moment, dimmed, before
+     * the panel gives up. Nothing here starts it again: stopping the
+     * daemon by hand must not be undone behind the user's back.
+     */
+    _onDaemonLost() {
+        if (this._unavailable || this._staleId)
+            return;
+        this._box.opacity = STALE_OPACITY;
+        this._staleId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, STALE_GRACE_S, () => {
+            this._staleId = 0;
+            this._showUnavailable();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _clearStale() {
+        this._box.opacity = 255;
+        if (this._staleId)
+            GLib.source_remove(this._staleId);
+        this._staleId = 0;
+    }
+
+    /** A warning in the panel; opening the menu tries the daemon again. */
     _showUnavailable(error = null) {
         if (error)
             console.warn(`HwPulse: daemon unavailable: ${error.message}`);
+        this._clearStale();
+        this._unavailable = true;
         this._client.unsubscribe(this._panelSubscription);
         this._panelSubscription = null;
+        this._client.unsubscribe(this._summarySubscription);
+        this._summarySubscription = null;
         this._clearPanel();
-        this._idleIcon.visible = true;
+        this._summarySection.removeAll();
+        this._idleIcon.visible = false;
+        this._warningIcon.visible = true;
         this._statusItem.label.text = 'El daemon de HwPulse no responde';
         this._statusItem.visible = true;
     }
@@ -129,6 +201,76 @@ class HwPulseIndicator extends PanelMenu.Button {
         this._panelGroups = [];
         this._panelItems.clear();
         this._panelStates.clear();
+        this._setHidden(0);
+    }
+
+    /** Shows "+N" in the panel and says why in the menu. */
+    _setHidden(count) {
+        this._more.text = `+${count}`;
+        this._more.visible = count > 0;
+        this._overflowItem.label.text = count === 1
+            ? 'Un valor no cabe en la barra'
+            : `${count} valores no caben en la barra`;
+        this._overflowItem.visible = count > 0;
+    }
+
+    /** Fits the panel before the next frame (once, however many values changed). */
+    _queueFit() {
+        if (this._fitId || this._destroyed)
+            return;
+        this._fitId = global.compositor.get_laters().add(Meta.LaterType.BEFORE_REDRAW, () => {
+            this._fitId = 0;
+            this._fit();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    /**
+     * Pixels the top bar gives to the box this indicator is in, or null if
+     * it is not laid out yet. Each side gets half of what the centre
+     * leaves, and the centre what both sides leave; past that the system
+     * indicators are pushed off the screen.
+     */
+    _boxRoom(box) {
+        const panel = Main.panel;
+        if (!box || panel.width === 0)
+            return null;
+        if (box === panel._centerBox)
+            return panel.width - 2 * Math.max(naturalWidth(panel._leftBox), naturalWidth(panel._rightBox));
+        return Math.floor((panel.width - naturalWidth(panel._centerBox)) / 2);
+    }
+
+    /** Hides the last groups while the panel has no room for them. */
+    _fit() {
+        const groups = this._panelGroups;
+        if (groups.length === 0)
+            return;
+        const box = this.container.get_parent();
+        const room = this._boxRoom(box);
+        if (room === null)
+            return;
+        const spacing = this._box.get_theme_node().get_length('spacing');
+        const widths = groups.map(naturalWidth);
+        const marker = naturalWidth(this._more);
+        const shown = groups.filter(group => group.visible).length;
+        // What the groups and the marker take now; the rest of the box
+        // (other indicators, this button's padding) is not ours to shrink.
+        let content = widths.slice(0, shown).reduce((sum, width) => sum + width + spacing, -spacing);
+        if (this._more.visible)
+            content += marker + spacing;
+        const available = room - (naturalWidth(box) - content);
+        let fit = groupsThatFit(widths, spacing, marker, available);
+        if (fit > shown)
+            fit = Math.max(shown, groupsThatFit(widths, spacing, marker, available - FIT_MARGIN_PX));
+        if (fit === shown)
+            return;
+        let hidden = 0;
+        groups.forEach((group, index) => {
+            group.visible = index < fit;
+            if (index >= fit)
+                hidden += group._values;
+        });
+        this._setHidden(hidden);
     }
 
     _rebuildPanel() {
@@ -138,7 +280,7 @@ class HwPulseIndicator extends PanelMenu.Button {
 
         const selected = groupForPanel(resolve(this._settings.get_strv('panel-metrics'), this._metrics));
         const tagStyle = this._settings.get_string('tag-style');
-        this._idleIcon.visible = selected.length === 0;
+        this._idleIcon.visible = selected.length === 0 && !this._unavailable;
         // The metrics of one component share one tag:
         // "CPU 9% 68°" instead of "CPU 9% CPU 68°".
         let group = null;
@@ -157,21 +299,22 @@ class HwPulseIndicator extends PanelMenu.Button {
                 const tag = this._tag(metric, tagStyle);
                 if (tag)
                     group.add_child(tag);
-                this._box.add_child(group);
+                group._values = 0;
+                this._box.insert_child_below(group, this._more);
                 this._panelGroups.push(group);
             }
-            const value = new St.Label({
-                text: '—',
-                style_class: 'hwpulse-value',
-                y_align: Clutter.ActorAlign.CENTER,
-            });
+            const value = valueLabel('hwpulse-value');
+            if (metric.unit === 'percent')
+                value.add_style_class_name('hwpulse-value-percent');
             group.add_child(value);
+            group._values++;
             const item = {metric, value, text: '—', sleep};
             sleep?.items.push(item);
             this._panelItems.set(metric.id, item);
         }
         if (selected.length === 0)
             return;
+        this._queueFit();
 
         const ids = [...new Set([...selected.map(m => m.id), ...this._panelStates.keys()])];
         const intervalMs = this._settings.get_uint('panel-interval') * 1000;
@@ -197,7 +340,7 @@ class HwPulseIndicator extends PanelMenu.Button {
             });
         }
         return new St.Icon({
-            gicon: this._icon(tagIcon(metric)),
+            gicon: this._icon(tagIcon(metric, this._metrics)),
             style_class: 'hwpulse-tag-icon',
             y_align: Clutter.ActorAlign.CENTER,
         });
@@ -232,10 +375,12 @@ class HwPulseIndicator extends PanelMenu.Button {
 
     _updatePanel(values) {
         const thresholds = this._thresholds();
+        let changed = false;
         for (const [id, sleep] of this._panelStates) {
             const suspended = values[id] === 'suspended';
             if (!(id in values) || suspended === sleep.suspended)
                 continue;
+            changed = true;
             sleep.suspended = suspended;
             sleep.items.forEach((item, index) => {
                 item.value.visible = !suspended || index === 0;
@@ -250,11 +395,15 @@ class HwPulseIndicator extends PanelMenu.Button {
             const text = formatValue(item.metric, values[id], true);
             // Only touch actors whose text changed: every change relayouts the panel.
             if (text !== item.text) {
+                changed = true;
                 item.text = text;
                 item.value.text = text;
                 setAlert(item.value, alertClass(item.metric, values[id], thresholds));
             }
         }
+        // A wider value may no longer fit; a narrower one may leave room.
+        if (changed)
+            this._queueFit();
     }
 
     _buildMenuFooter() {
@@ -268,15 +417,21 @@ class HwPulseIndicator extends PanelMenu.Button {
             overlay_scrollbars: true,
             y_expand: true,
         });
-        scroll.set_child(this._summarySection.actor);
+        // The section joins the menu first (its rows close it and take part
+        // in keyboard navigation), then its actor moves into the scroll view.
         const holder = new PopupMenu.PopupMenuSection();
-        holder.actor.add_child(scroll);
         holder.addMenuItem(this._summarySection);
+        holder.box.remove_child(this._summarySection.actor);
+        scroll.set_child(this._summarySection.actor);
+        holder.box.add_child(scroll);
         this.menu.addMenuItem(holder);
 
         this._statusItem = new PopupMenu.PopupMenuItem('', {reactive: false});
         this._statusItem.visible = false;
         this.menu.addMenuItem(this._statusItem);
+        this._overflowItem = new PopupMenu.PopupMenuItem('', {reactive: false});
+        this._overflowItem.visible = false;
+        this.menu.addMenuItem(this._overflowItem);
 
         this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
         // Shown only while the app is installed (checked each time the menu opens).
@@ -309,9 +464,16 @@ class HwPulseIndicator extends PanelMenu.Button {
         this._summarySubscription = null;
         if (!open)
             return;
-        this._openAppItem.visible = Gio.DesktopAppInfo.new(APP_ID) !== null;
+        const appInstalled = Gio.DesktopAppInfo.new(APP_ID) !== null;
+        this._openAppItem.visible = appInstalled;
 
         this._summarySection.removeAll();
+        if (this._unavailable) {
+            // Asking for the metrics starts the daemon (D-Bus activation).
+            this._statusItem.label.text = 'Conectando con el daemon de HwPulse…';
+            this._reload();
+            return;
+        }
         // Each opening starts at the top (St 46 has `vadjustment`, older `vscroll`).
         (this._scroll.vadjustment ?? this._scroll.vscroll?.adjustment)?.set_value(0);
         this._summaryValues.clear();
@@ -319,7 +481,12 @@ class HwPulseIndicator extends PanelMenu.Button {
         this._summaryBars.clear();
         const ids = [];
         for (const row of summaryRows(this._metrics)) {
-            const item = new PopupMenu.PopupBaseMenuItem({style_class: 'hwpulse-summary-row'});
+            // Without the app there is no page to open: the row only informs.
+            const item = new PopupMenu.PopupBaseMenuItem({
+                style_class: 'hwpulse-summary-row',
+                reactive: appInstalled,
+                can_focus: appInstalled,
+            });
             const page = row.items[0].category;
             item.connect('activate', () => this._openApp(page));
             item.add_child(new St.Icon({
@@ -329,28 +496,40 @@ class HwPulseIndicator extends PanelMenu.Button {
             }));
             const heading = new St.BoxLayout({
                 vertical: true,
-                x_expand: true,
                 y_align: Clutter.ActorAlign.CENTER,
                 style_class: 'hwpulse-summary-heading',
             });
-            heading.add_child(new St.Label({text: row.title, style_class: 'hwpulse-summary-title'}));
+            const title = new St.Label({text: row.title, style_class: 'hwpulse-summary-title'});
+            heading.add_child(title);
+            item.label_actor = title;
             if (row.bar) {
                 // Same width in every row, whatever the values beside it.
                 const track = new St.Widget({style_class: 'hwpulse-bar', x_align: Clutter.ActorAlign.START});
                 const fill = new St.Widget({style_class: 'hwpulse-bar-fill'});
                 track.add_child(fill);
                 heading.add_child(track);
-                this._summaryBars.set(row.bar.id, {track, fill});
+                this._summaryBars.set(row.bar.id, {track, fill, metric: row.bar, alert: null});
+            } else {
+                // As tall as a row with a bar.
+                heading.add_child(new St.Widget({style_class: 'hwpulse-bar-spacer'}));
             }
             item.add_child(heading);
-            const box = new St.BoxLayout({style_class: 'hwpulse-summary-values', x_align: Clutter.ActorAlign.END});
+            // The percentage of the bar goes next to it, in one column for
+            // every row; the other values, by kind, line up on the right.
+            const box = new St.BoxLayout({
+                style_class: 'hwpulse-summary-values',
+                x_expand: true,
+                x_align: Clutter.ActorAlign.END,
+            });
             row.items.forEach(metric => {
-                const value = new St.Label({
-                    text: '—',
-                    style_class: 'hwpulse-menu-value',
-                    y_align: Clutter.ActorAlign.CENTER,
-                });
-                box.add_child(value);
+                const value = valueLabel('hwpulse-menu-value');
+                const column = columnClass(metric);
+                if (column)
+                    value.add_style_class_name(column);
+                if (metric === row.bar)
+                    item.add_child(value);
+                else
+                    box.add_child(value);
                 const text = summaryText(metric, undefined);
                 value.visible = text !== null;
                 const entry = {metric, value, text, stateId: row.state?.id ?? null};
@@ -413,14 +592,24 @@ class HwPulseIndicator extends PanelMenu.Button {
             const suspended = entry.stateId !== null && this._summaryStates.get(entry.stateId).suspended;
             entry.value.visible = entry.text !== null && !suspended;
         }
-        for (const [id, {track, fill}] of this._summaryBars) {
+        for (const [id, bar] of this._summaryBars) {
             const value = values[id];
             if (typeof value !== 'number')
                 continue;
             // The track's width comes from the stylesheet (it is laid out
             // by the time samples arrive).
+            const {track, fill} = bar;
             const width = Math.round(track.width * Math.min(Math.max(value, 0), 100) / 100);
             fill.set_size(width, track.height);
+            // The bar takes the colour of its value's warning.
+            const alert = BAR_CLASSES[alertClass(bar.metric, value, thresholds)] ?? null;
+            if (alert !== bar.alert) {
+                if (bar.alert)
+                    fill.remove_style_class_name(bar.alert);
+                if (alert)
+                    fill.add_style_class_name(alert);
+                bar.alert = alert;
+            }
         }
     }
 
@@ -429,6 +618,13 @@ class HwPulseIndicator extends PanelMenu.Button {
         for (const id of this._settingsIds)
             this._settings.disconnect(id);
         this._settingsIds = [];
+        Main.layoutManager.disconnect(this._monitorsId);
+        if (this._staleId)
+            GLib.source_remove(this._staleId);
+        this._staleId = 0;
+        if (this._fitId)
+            global.compositor.get_laters().remove(this._fitId);
+        this._fitId = 0;
         this._client.destroy();
         this._panelItems.clear();
         this._summaryValues.clear();
@@ -459,7 +655,11 @@ export default class HwPulseExtension extends Extension {
 
     _addIndicator() {
         this._indicator = new HwPulseIndicator(this);
-        Main.panel.addToStatusArea(this.uuid, this._indicator, 0, this._settings.get_string('panel-position'));
+        // On the right, before the system indicators. On the left and in
+        // the centre, after what is already there: Activities and the
+        // clock keep their place at the start of their boxes.
+        const position = this._settings.get_string('panel-position');
+        Main.panel.addToStatusArea(this.uuid, this._indicator, position === 'right' ? 0 : -1, position);
     }
 
     _removeIndicator() {

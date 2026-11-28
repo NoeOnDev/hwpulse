@@ -14,16 +14,61 @@
 }
 
 /* Tabular digits keep equal-length values the same width; the minimum
-   width fits two digits plus a unit ("68°", "54%"), so the panel only
-   shifts when a value reaches three digits. */
+   width fits two digits plus a unit ("68°", "54%") in a bold panel font,
+   so the panel only shifts when a value reaches three digits. The percent
+   sign is wider than the degree sign. */
 .hwpulse-value {
     font-feature-settings: "tnum";
     min-width: 1.9em;
     text-align: right;
 }
 
+.hwpulse-value-percent {
+    min-width: 2.5em;
+}
+
+/* Values that did not fit in the panel: "+3". */
+.hwpulse-more {
+    font-weight: bold;
+    font-size: 0.85em;
+    min-width: 1.6em;
+}
+
+/* Menu values keep the padding of a warning pill all the time, so a value
+   that turns amber does not move its column. */
 .hwpulse-menu-value {
     font-feature-settings: "tnum";
+    text-align: right;
+    border-radius: 4px;
+    padding: 0 3px;
+}
+
+/* One width per kind of value: the columns line up from row to row and
+   the menu keeps its width while the numbers change. Each fits its
+   longest usual text ("100%", "105°", "120 W", "1023.9 MiB",
+   "↑ 999.9 MiB/s", "10000 RPM"). */
+.hwpulse-col-percent {
+    min-width: 3.1em;
+}
+
+.hwpulse-col-temp {
+    min-width: 2.2em;
+}
+
+.hwpulse-col-power {
+    min-width: 3em;
+}
+
+.hwpulse-col-amount {
+    min-width: 5.3em;
+}
+
+.hwpulse-col-rate {
+    min-width: 7.1em;
+}
+
+.hwpulse-col-rpm {
+    min-width: 5.4em;
 }
 
 /* Values near or past an alert. A tinted background instead of a text
@@ -52,7 +97,7 @@
 }
 
 .hwpulse-summary-row {
-    spacing: 18px;
+    spacing: 12px;
 }
 
 .hwpulse-summary-title {
@@ -60,7 +105,7 @@
 }
 
 .hwpulse-summary-values {
-    spacing: 14px;
+    spacing: 8px;
 }
 
 /* Component icons in the panel, a little smaller than status icons so
@@ -69,8 +114,16 @@
     icon-size: 16px;
 }
 
+/* At least as wide as its bar, so the percentage next to it starts at the
+   same place in every row. */
 .hwpulse-summary-heading {
     spacing: 4px;
+    min-width: 120px;
+}
+
+/* Takes the place of the bar in a row without one. */
+.hwpulse-bar-spacer {
+    height: 4px;
 }
 
 /* Usage bar under a menu row's title. */
@@ -84,4 +137,12 @@
 .hwpulse-bar-fill {
     border-radius: 2px;
     background-color: #3584e4;
+}
+
+.hwpulse-bar-warning {
+    background-color: #e5a50a;
+}
+
+.hwpulse-bar-critical {
+    background-color: #c01c28;
 }

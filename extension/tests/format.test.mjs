@@ -6,7 +6,8 @@ import {existsSync} from 'node:fs';
 import {test} from 'node:test';
 
 import {
-    ICON_DIR, alertClass, colourThresholds, formatValue, gpuStateOf, groupForPanel, matches, panelGroupKey, resolve, shortDeviceName, shortTag, summaryRows, summaryText, tagIcon,
+    ICON_DIR, alertClass, colourThresholds, columnClass, fitsPanel, foldText, formatValue, gpuStateOf, groupForPanel,
+    groupsThatFit, matches, panelGroupKey, resolve, shortDeviceName, shortTag, summaryRows, summaryText, tagIcon,
 } from '../hwpulse@hwpulse.dev/format.js';
 
 const metric = (id, unit, label = '') => ({id, unit, label});
@@ -57,6 +58,9 @@ test('short tags', () => {
     assert.equal(shortTag(metric('memory.swap.usage', 'percent')), 'Swap');
     assert.equal(shortTag(metric('peripheral.mx_master_4.battery', 'percent', 'Batería: MX Master 4')), 'MX Master 4');
     assert.equal(shortTag(metric('peripheral.g304.battery', 'percent', 'Batería: G304 Lightspeed Wireless Gaming Mouse')), 'G304');
+    assert.equal(shortTag(metric('disk.nvme0n1.temp', 'celsius')), 'SSD');
+    assert.equal(shortTag(metric('disk.sda.temp', 'celsius')), 'Disco');
+    assert.equal(shortTag(metric('net.eno1.rx', 'bytes_per_second')), 'Red');
 });
 
 test('colours follow the alert rules', () => {
@@ -86,6 +90,10 @@ test('panel groups split GPUs by device', () => {
     assert.equal(panelGroupKey(metric('gpu.nvidia0.usage', 'percent')), panelGroupKey(metric('gpu.nvidia0.temp', 'celsius')));
     assert.notEqual(panelGroupKey(metric('gpu.amd0.temp', 'celsius')), panelGroupKey(metric('gpu.nvidia0.temp', 'celsius')));
     assert.equal(panelGroupKey(metric('cpu.usage', 'percent')), 'CPU');
+    // Two disks or two network interfaces never share a tag either.
+    assert.equal(panelGroupKey(metric('disk.nvme0n1.temp', 'celsius')), panelGroupKey(metric('disk.nvme0n1.read', 'bytes_per_second')));
+    assert.notEqual(panelGroupKey(metric('disk.nvme0n1.temp', 'celsius')), panelGroupKey(metric('disk.nvme1n1.temp', 'celsius')));
+    assert.notEqual(panelGroupKey(metric('net.eno1.rx', 'bytes_per_second')), panelGroupKey(metric('net.wlo1.rx', 'bytes_per_second')));
     const metrics = [metric('gpu.nvidia0.state', 'none'), metric('gpu.nvidia0.temp', 'celsius')];
     assert.equal(gpuStateOf(metrics[1], metrics).id, 'gpu.nvidia0.state');
     assert.equal(gpuStateOf(metric('cpu.usage', 'percent'), metrics), null);
@@ -112,6 +120,17 @@ test('summary has one row per component', () => {
     assert.equal(rows[3].state.id, 'gpu.nvidia0.state');
     assert.equal(rows[2].state, null);
     assert.deepEqual(rows[5].items.map(m => m.id), ['hwmon.hp.fan1', 'hwmon.hp.fan2']);
+});
+
+test('a disk that reports its activity gets a bar, like the app', () => {
+    const metrics = [
+        metric('disk.nvme0n1.read', 'bytes_per_second'), metric('disk.nvme0n1.write', 'bytes_per_second'),
+        metric('disk.nvme0n1.busy', 'percent'), metric('disk.nvme0n1.temp', 'celsius'),
+    ];
+    const [row] = summaryRows(metrics);
+    assert.equal(row.bar.id, 'disk.nvme0n1.busy');
+    assert.deepEqual(row.items.map(m => m.id), ['disk.nvme0n1.busy', 'disk.nvme0n1.temp', 'disk.nvme0n1.read', 'disk.nvme0n1.write']);
+    assert.deepEqual(row.icon, {name: 'hwpulse-ssd-symbolic', custom: true});
 });
 
 test('panel keeps each group together', () => {
@@ -152,19 +171,83 @@ test('icons by component', () => {
     assert.deepEqual(tagIcon(metric('memory.swap.usage', 'percent')), {name: 'hwpulse-memory-symbolic', custom: true});
     assert.deepEqual(tagIcon(metric('hwmon.hp.fan1', 'rpm')), {name: 'hwpulse-fan-symbolic', custom: true});
     assert.deepEqual(tagIcon(metric('hwmon.acpitz.temp1', 'celsius')), {name: 'hwpulse-temperature-symbolic', custom: true});
-    assert.equal(tagIcon(metric('disk.nvme0n1.temp', 'celsius')).name, 'drive-harddisk-solidstate-symbolic');
+    // An M.2 stick for NVMe drives, the theme's drive for the others.
+    assert.deepEqual(tagIcon(metric('disk.nvme0n1.temp', 'celsius')), {name: 'hwpulse-ssd-symbolic', custom: true});
+    assert.deepEqual(tagIcon(metric('disk.sda.temp', 'celsius')), {name: 'drive-harddisk-symbolic', custom: false});
+    assert.equal(tagIcon(metric('net.wlo1.rx', 'bytes_per_second')).name, 'network-wireless-symbolic');
+    assert.equal(tagIcon(metric('net.eno1.rx', 'bytes_per_second')).name, 'network-wired-symbolic');
     assert.equal(tagIcon(metric('peripheral.mx_keys_mini.battery', 'percent', 'Batería: MX Keys Mini')).name, 'input-keyboard-symbolic');
     assert.equal(tagIcon(metric('peripheral.mx_master_4.battery', 'percent', 'Batería: MX Master 4')).name, 'input-mouse-symbolic');
+    assert.equal(tagIcon(metric('peripheral.arctis_7.battery', 'percent', 'Batería: Arctis 7 Headset')).name, 'audio-headphones-symbolic');
+});
+
+test('Bluetooth says what a peripheral is', () => {
+    const metrics = [
+        metric('peripheral.crusher_anc_2.battery', 'percent', 'Batería: Crusher ANC 2'),
+        metric('bluetooth.device.crusher_anc_2.state', 'none', 'Crusher ANC 2 (auriculares)'),
+        metric('peripheral.mx_keys_mini.battery', 'percent', 'Batería: MX Keys Mini'),
+        metric('bluetooth.device.mx_keys_mini.state', 'none', 'MX Keys Mini (teclado)'),
+        metric('peripheral.pad.battery', 'percent', 'Batería: Pad'),
+        metric('bluetooth.device.pad.state', 'none', 'Pad (mando)'),
+        metric('peripheral.thing.battery', 'percent', 'Batería: Thing'),
+        metric('bluetooth.device.thing.state', 'none', 'Thing'),
+    ];
+    const icon = id => tagIcon(metrics.find(m => m.id === id), metrics).name;
+    assert.equal(icon('peripheral.crusher_anc_2.battery'), 'audio-headphones-symbolic');
+    assert.equal(icon('peripheral.mx_keys_mini.battery'), 'input-keyboard-symbolic');
+    assert.equal(icon('peripheral.pad.battery'), 'input-gaming-symbolic');
+    // A kind Bluetooth does not give: by name, a mouse by default.
+    assert.equal(icon('peripheral.thing.battery'), 'input-mouse-symbolic');
+    // The menu row gets it too.
+    const row = summaryRows(metrics).find(r => r.title === 'Crusher ANC 2');
+    assert.equal(row.icon.name, 'audio-headphones-symbolic');
 });
 
 test('own icons are files in the icon theme layout', () => {
     // The app finds them as theme icons under icons/ (see ICON_DIR).
     assert.equal(ICON_DIR, 'icons/hicolor/scalable/status');
-    const ids = ['cpu.usage', 'memory.usage', 'gpu.nvidia0.usage', 'hwmon.hp.fan1', 'hwmon.acpitz.temp1'];
+    const ids = ['cpu.usage', 'memory.usage', 'gpu.nvidia0.usage', 'hwmon.hp.fan1', 'hwmon.acpitz.temp1', 'disk.nvme0n1.temp'];
     for (const id of ids) {
         const {name, custom} = tagIcon(metric(id, 'percent'));
         assert.ok(custom, id);
         const file = new URL(`../hwpulse@hwpulse.dev/${ICON_DIR}/${name}.svg`, import.meta.url);
         assert.ok(existsSync(file), `${name}.svg`);
     }
+});
+
+test('menu values of one kind share a column', () => {
+    assert.equal(columnClass(metric('cpu.usage', 'percent')), columnClass(metric('peripheral.g304.battery', 'percent')));
+    assert.equal(columnClass(metric('cpu.freq', 'megahertz')), columnClass(metric('gpu.nvidia0.vram_used', 'bytes')));
+    assert.notEqual(columnClass(metric('cpu.package.temp', 'celsius')), columnClass(metric('cpu.power', 'watts')));
+    assert.equal(columnClass(metric('battery.bat0.state', 'none')), null);
+});
+
+test('the picker offers numbers and short states only', () => {
+    assert.ok(fitsPanel(metric('cpu.package.temp', 'celsius')));
+    assert.ok(fitsPanel(metric('net.wlo1.signal', 'dbm')));
+    assert.ok(fitsPanel(metric('cpu.load.1', 'none')));
+    assert.ok(fitsPanel(metric('battery.bat0.state', 'none')));
+    assert.ok(fitsPanel(metric('power.adp1.online', 'none')));
+    assert.ok(!fitsPanel(metric('disk.nvme0n1.model', 'none')));
+    assert.ok(!fitsPanel(metric('firmware.tpm', 'none')));
+    assert.ok(!fitsPanel(metric('peripheral.mx_master_4.dpi', 'none')));
+    assert.ok(!fitsPanel(metric('disk.nvme0n1.smart.unsafe_shutdowns', 'count')));
+});
+
+test('search ignores case and accents', () => {
+    assert.equal(foldText('Temperatura del Núcleo 3'), 'temperatura del nucleo 3');
+    assert.ok(foldText('Batería: MX Keys Mini').includes(foldText('BATERIA')));
+});
+
+test('the panel drops its last groups when they do not fit', () => {
+    // Three groups of 100 px, 10 px apart, a 30 px "+N" marker.
+    const fit = available => groupsThatFit([100, 100, 100], 10, 30, available);
+    assert.equal(fit(320), 3);
+    assert.equal(fit(319), 2); // 100 + 10 + 100 + 10 + 30
+    assert.equal(fit(250), 2);
+    assert.equal(fit(249), 1);
+    // The first group stays even when not even it fits.
+    assert.equal(fit(50), 1);
+    assert.equal(groupsThatFit([], 10, 30, 0), 0);
+    assert.equal(groupsThatFit([100], 10, 30, 100), 1);
 });

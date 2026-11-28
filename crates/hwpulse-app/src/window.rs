@@ -410,13 +410,14 @@ impl MainWindow {
         }
         let pages = PageKind::available(&self.state.borrow().metrics);
         for (kind, title) in &pages {
+            let icon = kind.sidebar_icon(&self.state.borrow().metrics);
             let entry = gtk::Box::builder()
                 .spacing(12)
                 .margin_top(6)
                 .margin_bottom(6)
                 .margin_start(6)
                 .build();
-            entry.append(&gtk::Image::from_icon_name(kind.icon()));
+            entry.append(&gtk::Image::from_icon_name(icon));
             entry.append(&gtk::Label::builder().label(*title).xalign(0.0).build());
             // The row's name carries its group, for the headings below.
             let row = gtk::ListBoxRow::builder()

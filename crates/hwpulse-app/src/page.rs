@@ -15,6 +15,16 @@ use crate::client::{Metric, Values};
 use crate::format::value_text;
 use crate::overview::{self, Component};
 
+/// Icon of one disk: an M.2 stick for an NVMe drive, the theme's drive for
+/// the others.
+pub(crate) fn disk_icon(device: &str) -> &'static str {
+    if device.starts_with("nvme") {
+        "hwpulse-ssd-symbolic"
+    } else {
+        "drive-harddisk-symbolic"
+    }
+}
+
 /// Pages listed in the sidebar, in order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum PageKind {
@@ -34,8 +44,8 @@ impl PageKind {
         }
     }
 
-    /// Symbolic icon of the page in the sidebar. The `hwpulse-*` icons ship
-    /// with the GNOME Shell extension (see `window::add_icon_paths`).
+    /// Symbolic icon of the page. The `hwpulse-*` icons ship with the GNOME
+    /// Shell extension (see `window::add_icon_paths`).
     pub(crate) fn icon(self) -> &'static str {
         match self {
             PageKind::Overview => "view-grid-symbolic",
@@ -44,7 +54,7 @@ impl PageKind {
                 Category::Cpu => "hwpulse-cpu-symbolic",
                 Category::Memory => "hwpulse-memory-symbolic",
                 Category::Gpu => "hwpulse-gpu-symbolic",
-                Category::Storage => "drive-harddisk-solidstate-symbolic",
+                Category::Storage => "drive-harddisk-symbolic",
                 Category::Sensors => "hwpulse-temperature-symbolic",
                 Category::Power => "battery-full-symbolic",
                 Category::Network => "network-wired-symbolic",
@@ -55,6 +65,17 @@ impl PageKind {
                 Category::System => "computer-symbolic",
                 Category::HwPulse => "hwpulse-pulse-symbolic",
             },
+        }
+    }
+
+    /// The page's icon in the sidebar: [`PageKind::icon`], except that
+    /// storage shows what its first disk is.
+    pub(crate) fn sidebar_icon(self, metrics: &[Metric]) -> &'static str {
+        match self {
+            PageKind::Category(Category::Storage) => overview::devices(metrics, "disk")
+                .first()
+                .map_or(self.icon(), |device| disk_icon(device)),
+            _ => self.icon(),
         }
     }
 
@@ -1007,6 +1028,22 @@ mod tests {
             Some("net.wlo1.rx")
         );
         assert_eq!(paired_with("net.wlo1.rx", &selected), None);
+    }
+
+    #[test]
+    fn disks_show_what_they_are() {
+        assert_eq!(disk_icon("nvme0n1"), "hwpulse-ssd-symbolic");
+        assert_eq!(disk_icon("sda"), "drive-harddisk-symbolic");
+        let storage = PageKind::Category(Category::Storage);
+        let nvme = [metric(
+            "disk.nvme0n1.temp",
+            Unit::Celsius,
+            Category::Storage,
+        )];
+        assert_eq!(storage.sidebar_icon(&nvme), "hwpulse-ssd-symbolic");
+        assert_eq!(storage.sidebar_icon(&[]), "drive-harddisk-symbolic");
+        let cpu = PageKind::Category(Category::Cpu);
+        assert_eq!(cpu.sidebar_icon(&nvme), cpu.icon());
     }
 
     #[test]
