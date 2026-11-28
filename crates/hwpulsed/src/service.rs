@@ -121,8 +121,10 @@ impl Service {
     }
 
     fn get_snapshot(&self, metrics: Vec<String>) -> HashMap<String, OwnedVariant> {
-        lock(&self.state)
-            .snapshot(&metrics, Instant::now(), wall_ms())
+        let values = lock(&self.state).snapshot(&metrics, Instant::now(), wall_ms());
+        // The scheduler must see when to release what the snapshot read.
+        self.wake.notify_one();
+        values
             .into_iter()
             .map(|(id, value)| (id.to_string(), value_to_variant(&value)))
             .collect()

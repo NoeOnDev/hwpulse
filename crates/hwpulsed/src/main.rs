@@ -10,6 +10,7 @@ mod config;
 mod notify;
 mod power;
 mod processes;
+mod screen;
 mod service;
 mod state;
 
@@ -41,6 +42,8 @@ const ALERTS_OWNER: &str = "@alerts";
 
 /// Longest wait for asynchronous providers before serving clients.
 const DISCOVERY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+/// Longest wait for the notification server to take an alert.
+const NOTIFY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
 const USAGE: &str = "\
 Usage: hwpulsed [--sysroot DIR]
@@ -148,11 +151,7 @@ async fn run(args: Args) -> anyhow::Result<()> {
         "hwpulsed ready on {DAEMON_BUS_NAME}"
     );
 
-    tokio::spawn(forget_departed_clients(
-        connection.clone(),
-        Arc::clone(&state),
-        Arc::clone(&wake),
-    ));
+    spawn_bus_watchers(&connection, &state, &wake, fixture);
 
     let mut terminate = signal(SignalKind::terminate()).context("cannot watch SIGTERM")?;
     let mut interrupt = signal(SignalKind::interrupt()).context("cannot watch SIGINT")?;
@@ -296,7 +295,13 @@ async fn check_alerts(
         tracing::warn!(%error, "cannot save alert counters");
     }
     for notice in &notices {
-        notifier.send(notice).await;
+        // A busy or hung notification server must not stop the readings.
+        if tokio::time::timeout(NOTIFY_TIMEOUT, notifier.send(notice))
+            .await
+            .is_err()
+        {
+            tracing::warn!("the notification server did not answer in time");
+        }
     }
     if (active_changed || !notices.is_empty())
         && let Err(error) = Service::alerts_changed(emitter).await
@@ -320,6 +325,24 @@ async fn wait_for_discovery(state: &Mutex<State>, changes: &Notify) {
         }
     }
     lock(state).refresh();
+}
+
+/// Follows the clients leaving the bus and, on a real session, the screen
+/// lock.
+fn spawn_bus_watchers(
+    connection: &Connection,
+    state: &Arc<Mutex<State>>,
+    wake: &Arc<Notify>,
+    fixture: bool,
+) {
+    tokio::spawn(forget_departed_clients(
+        connection.clone(),
+        Arc::clone(state),
+        Arc::clone(wake),
+    ));
+    if !fixture {
+        tokio::spawn(screen::watch(Arc::clone(state), Arc::clone(wake)));
+    }
 }
 
 /// Fails if another daemon owns the bus name already. Checked before

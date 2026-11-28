@@ -5,7 +5,7 @@
 //! Everything here is synchronous and free of D-Bus, so the scheduling rules
 //! (who is read when) are unit-tested with fake providers.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
 use hwpulse_core::{History, MetricDescriptor, MetricId, Sample, Tier, Value};
@@ -24,6 +24,43 @@ const MAX_INTERVAL: Duration = Duration::from_secs(60);
 
 /// How much longer every interval is while saving battery.
 pub(crate) const BATTERY_SLOWDOWN: u32 = 2;
+
+/// How long a provider nobody reads keeps its expensive resources (NVML)
+/// before releasing them: a page switch or a snapshot followed by a
+/// subscription would otherwise unload and reload them at once.
+const RELEASE_GRACE: Duration = Duration::from_secs(5);
+
+/// Recently departed clients remembered, to refuse a subscription that
+/// arrives after its client left (unique bus names are never reused).
+const DEPARTED_MEMORY: usize = 64;
+
+/// Consecutive reads over (or well under) its budget before a provider is
+/// read one tier slower (or back at its pace).
+const DEMOTE_AFTER: u8 = 5;
+
+/// Longest a read of a tier should take; a provider that keeps going over
+/// is read half as often (performance rule 11).
+fn read_budget(tier: Tier) -> Duration {
+    match tier {
+        Tier::Fast => Duration::from_millis(2),
+        Tier::Bar | Tier::Event => Duration::from_millis(5),
+        Tier::Medium => Duration::from_millis(10),
+        Tier::Slow => Duration::from_millis(50),
+    }
+}
+
+/// The first instant after `after` on the grid of `interval` that starts
+/// at `epoch`. Every deadline sits on one shared grid, so a 1 s and a
+/// 500 ms subscriber wake the daemon together instead of each at its own
+/// phase.
+fn next_on_grid(epoch: Instant, after: Instant, interval: Duration) -> Instant {
+    let step = interval.as_nanos().max(1);
+    let steps = after.saturating_duration_since(epoch).as_nanos() / step + 1;
+    u64::try_from(steps * step)
+        .ok()
+        .and_then(|nanos| epoch.checked_add(Duration::from_nanos(nanos)))
+        .unwrap_or(after + interval)
+}
 
 /// `interval` stretched by `slowdown`, never beyond [`MAX_INTERVAL`] unless
 /// it already was (internal subscriptions).
@@ -52,6 +89,13 @@ struct Slot {
     last_read: Option<Instant>,
     readings: Readings,
     stats: ReadStats,
+    /// When to release the provider if still nobody reads it.
+    release_at: Option<Instant>,
+    /// Consecutive reads over the tier's budget, and well under it.
+    slow_reads: u8,
+    quick_reads: u8,
+    /// Read one tier slower for being too slow.
+    demoted: bool,
 }
 
 struct Entry {
@@ -68,6 +112,9 @@ pub(crate) struct Subscription {
     pub(crate) owner: String,
     pub(crate) metrics: Vec<MetricId>,
     pub(crate) interval: Duration,
+    /// How often it is really sent: never faster than its metrics are read
+    /// (a page of slow metrics asked every 0.5 s gets them every 10 s).
+    effective: Duration,
     next_due: Instant,
     /// `false` for the daemon's own subscriptions (alerts): their metrics
     /// are read, but no `Sample` signal is sent.
@@ -92,6 +139,8 @@ pub(crate) enum RequestError {
     UnknownSubscription(u32),
     #[error("unknown metric {0}")]
     UnknownMetric(String),
+    #[error("the client left the bus")]
+    ClientGone,
 }
 
 /// The daemon's whole mutable state.
@@ -105,6 +154,13 @@ pub(crate) struct State {
     dirty: bool,
     /// Every interval is multiplied by this (1, or [`BATTERY_SLOWDOWN`]).
     slowdown: u32,
+    /// The screen is locked or blanked: clients' subscriptions are held
+    /// (the daemon's own, for alerts, go on).
+    locked: bool,
+    /// Clients that left the bus lately, most recent last.
+    departed: VecDeque<String>,
+    /// Start of the grid every deadline sits on.
+    epoch: Option<Instant>,
 }
 
 impl State {
@@ -120,6 +176,10 @@ impl State {
                 last_read: None,
                 readings: Readings::default(),
                 stats: ReadStats::default(),
+                release_at: None,
+                slow_reads: 0,
+                quick_reads: 0,
+                demoted: false,
             })
             .collect();
         let mut state = Self {
@@ -130,6 +190,9 @@ impl State {
             next_subscription: 1,
             dirty: true,
             slowdown: 1,
+            locked: false,
+            departed: VecDeque::new(),
+            epoch: None,
         };
         state.refresh();
         state.rebuild();
@@ -218,16 +281,24 @@ impl State {
         if metrics.is_empty() {
             return Err(RequestError::NoMetrics);
         }
+        // The call and the client's departure are handled concurrently:
+        // a client that left before its subscription was recorded must
+        // not leave it behind, read for nobody until the daemon restarts.
+        if self.departed.iter().any(|gone| gone == owner) {
+            return Err(RequestError::ClientGone);
+        }
         let interval =
             Duration::from_millis(u64::from(interval_ms)).clamp(MIN_INTERVAL, MAX_INTERVAL);
         let id = self.next_subscription;
         self.next_subscription = self.next_subscription.wrapping_add(1).max(1);
+        self.epoch.get_or_insert(now);
         self.subscriptions.insert(
             id,
             Subscription {
                 owner: owner.to_owned(),
                 metrics,
                 interval,
+                effective: interval,
                 next_due: now,
                 emit: true,
             },
@@ -250,13 +321,16 @@ impl State {
         if !metrics.is_empty() {
             let id = self.next_subscription;
             self.next_subscription = self.next_subscription.wrapping_add(1).max(1);
+            let interval =
+                Duration::from_millis(u64::from(interval_ms)).clamp(MIN_INTERVAL, MAX_INTERVAL);
+            self.epoch.get_or_insert(now);
             self.subscriptions.insert(
                 id,
                 Subscription {
                     owner: owner.to_owned(),
                     metrics,
-                    interval: Duration::from_millis(u64::from(interval_ms))
-                        .clamp(MIN_INTERVAL, MAX_INTERVAL),
+                    interval,
+                    effective: interval,
                     next_due: now,
                     emit: false,
                 },
@@ -274,6 +348,19 @@ impl State {
             self.slowdown = slowdown;
             self.dirty = true;
         }
+    }
+
+    /// Holds clients' subscriptions while the screen is locked or blanked:
+    /// nobody sees them. The alert rules keep being read.
+    pub(crate) fn set_locked(&mut self, locked: bool) {
+        if self.locked != locked {
+            self.locked = locked;
+            self.dirty = true;
+        }
+    }
+
+    pub(crate) fn is_locked(&self) -> bool {
+        self.locked
     }
 
     /// Last value of a metric and when it was read (wall clock, ms).
@@ -295,6 +382,10 @@ impl State {
 
     /// Drops every subscription of a client that left the bus.
     pub(crate) fn remove_owner(&mut self, owner: &str) -> usize {
+        if self.departed.len() == DEPARTED_MEMORY {
+            self.departed.pop_front();
+        }
+        self.departed.push_back(owner.to_owned());
         let before = self.subscriptions.len();
         self.subscriptions.retain(|_, s| s.owner != owner);
         let removed = before - self.subscriptions.len();
@@ -310,7 +401,8 @@ impl State {
             slot.wanted.fill(false);
             slot.interval = None;
         }
-        for subscription in self.subscriptions.values() {
+        let held = |s: &Subscription| s.emit && self.locked;
+        for subscription in self.subscriptions.values().filter(|s| !held(s)) {
             let interval = scaled(subscription.interval, self.slowdown);
             for id in &subscription.metrics {
                 let Some(&index) = self.by_id.get(id) else {
@@ -325,23 +417,43 @@ impl State {
         for slot in &mut self.slots {
             match slot.interval {
                 Some(interval) => {
-                    // Subscribers cannot go below the tier's minimum.
-                    let interval = interval.max(slot.provider.tier().min_interval());
+                    // Subscribers cannot go below the tier's minimum, and a
+                    // provider too slow for its tier is read half as often.
+                    let mut interval = interval.max(slot.provider.tier().min_interval());
+                    if slot.demoted {
+                        interval *= 2;
+                    }
                     slot.interval = Some(interval);
+                    slot.release_at = None;
                     slot.next_due = Some(match (slot.next_due, slot.last_read) {
                         // A deadline set for a slower subscriber must not
                         // hold back a faster one that has just arrived.
                         (Some(due), Some(read)) => due.min((read + interval).max(now)),
                         (Some(due), None) => due,
-                        (None, _) => now,
+                        // Read moments ago (a snapshot just before the
+                        // subscription): not again right away.
+                        (None, Some(read)) => (read + interval).max(now),
+                        (None, None) => now,
                     });
                 }
                 None => {
                     if slot.next_due.take().is_some() {
-                        slot.provider.release();
+                        slot.release_at = Some(now + RELEASE_GRACE);
                     }
                 }
             }
+        }
+        // A subscription is sent no faster than the fastest of its metrics
+        // is read: more often would repeat the same values.
+        for subscription in self.subscriptions.values_mut() {
+            let own = scaled(subscription.interval, self.slowdown);
+            let fastest = subscription
+                .metrics
+                .iter()
+                .filter_map(|id| self.by_id.get(id))
+                .filter_map(|&index| self.slots[self.entries[index].slot].interval)
+                .min();
+            subscription.effective = fastest.map_or(own, |read| own.max(read));
         }
         self.dirty = false;
     }
@@ -353,24 +465,29 @@ impl State {
         if self.dirty {
             self.plan(now);
         }
+        let epoch = *self.epoch.get_or_insert(now);
         let horizon = now + COALESCE;
         for slot_index in 0..self.slots.len() {
-            let slot = &self.slots[slot_index];
+            let slot = &mut self.slots[slot_index];
+            if slot.interval.is_none() && slot.release_at.is_some_and(|at| at <= horizon) {
+                slot.release_at = None;
+                slot.provider.release();
+            }
             if let (Some(due), Some(interval)) = (slot.next_due, slot.interval)
                 && due <= horizon
             {
                 self.read_slot(slot_index, now, wall_ms);
-                self.slots[slot_index].next_due = Some(now + interval);
+                self.slots[slot_index].next_due = Some(next_on_grid(epoch, due.max(now), interval));
             }
         }
 
         let mut emissions = Vec::new();
-        let slowdown = self.slowdown;
+        let locked = self.locked;
         for (&id, subscription) in &mut self.subscriptions {
-            if !subscription.emit || subscription.next_due > horizon {
+            if !subscription.emit || locked || subscription.next_due > horizon {
                 continue;
             }
-            let values = subscription
+            let values: Vec<(MetricId, Value)> = subscription
                 .metrics
                 .iter()
                 .filter_map(|metric| {
@@ -381,27 +498,30 @@ impl State {
                         .map(|(_, v)| (metric.clone(), v.clone()))
                 })
                 .collect();
-            emissions.push(Emission {
-                owner: subscription.owner.clone(),
-                subscription: id,
-                timestamp_ms: wall_ms,
-                values,
-            });
-            let interval = scaled(subscription.interval, slowdown);
-            subscription.next_due += interval;
-            if subscription.next_due <= now {
-                subscription.next_due = now + interval;
+            // Nothing to say (a disconnected peripheral): no signal.
+            if !values.is_empty() {
+                emissions.push(Emission {
+                    owner: subscription.owner.clone(),
+                    subscription: id,
+                    timestamp_ms: wall_ms,
+                    values,
+                });
             }
+            subscription.next_due = next_on_grid(
+                epoch,
+                subscription.next_due.max(now),
+                subscription.effective,
+            );
         }
 
         let next = self
             .slots
             .iter()
-            .filter_map(|s| s.next_due)
+            .filter_map(|s| s.next_due.or(s.release_at))
             .chain(
                 self.subscriptions
                     .values()
-                    .filter(|s| s.emit)
+                    .filter(|s| s.emit && !locked)
                     .map(|s| s.next_due),
             )
             .min();
@@ -418,6 +538,29 @@ impl State {
         slot.stats.total += cost;
         slot.stats.max = slot.stats.max.max(cost);
         slot.last_read = Some(now);
+        let budget = read_budget(slot.provider.tier());
+        if cost > budget {
+            slot.slow_reads = slot.slow_reads.saturating_add(1);
+            slot.quick_reads = 0;
+        } else if cost <= budget / 2 {
+            slot.quick_reads = slot.quick_reads.saturating_add(1);
+            slot.slow_reads = 0;
+        } else {
+            slot.slow_reads = 0;
+            slot.quick_reads = 0;
+        }
+        if slot.demoted != (slot.slow_reads >= DEMOTE_AFTER)
+            && (slot.slow_reads >= DEMOTE_AFTER || slot.quick_reads >= DEMOTE_AFTER)
+        {
+            slot.demoted = !slot.demoted;
+            tracing::info!(
+                provider = slot.provider.name(),
+                demoted = slot.demoted,
+                cost_us = cost.as_micros(),
+                "provider read pace changed for its cost"
+            );
+            self.dirty = true;
+        }
         if let Err(error) = result {
             slot.stats.errors += 1;
             if slot.stats.errors == 1 {
@@ -481,9 +624,11 @@ impl State {
             }
             self.read_slot(slot_index, now, wall_ms);
             self.slots[slot_index].wanted = saved;
-            // A one-off read must not keep expensive resources (NVML) loaded.
-            if self.slots[slot_index].interval.is_none() {
-                self.slots[slot_index].provider.release();
+            // A one-off read must not keep expensive resources (NVML)
+            // loaded, but a subscription often follows: release later.
+            let slot = &mut self.slots[slot_index];
+            if slot.interval.is_none() && slot.release_at.is_none() {
+                slot.release_at = Some(now + RELEASE_GRACE);
             }
         }
         requested
@@ -628,9 +773,12 @@ mod tests {
         assert_eq!(state.latest(&metric), Some((7, Value::Number(42.0))));
         // The next wake-up is the provider's read, not an emission.
         assert_eq!(next, Some(now + Duration::from_secs(10)));
-        // Replacing it with nothing stops the reads.
+        // Replacing it with nothing stops the reads; the provider is
+        // released a little later, then nothing is due at all.
         state.set_internal("@alerts", Vec::new(), 10_000, now);
         let (_, next) = state.tick(now, 8);
+        assert_eq!(next, Some(now + RELEASE_GRACE));
+        let (_, next) = state.tick(now + RELEASE_GRACE, 9);
         assert!(next.is_none());
     }
 
@@ -696,8 +844,9 @@ mod tests {
         state.subscribe(":1.9", &ids(&["a.m0"]), 1000, now).unwrap();
         state.tick(now, 0);
         assert_eq!(state.remove_owner(":1.9"), 1);
-        let (_, next) = state.tick(now + Duration::from_secs(1), 0);
-        assert!(next.is_none());
+        let later = now + Duration::from_secs(1);
+        let (_, next) = state.tick(later, 0);
+        assert_eq!(next, Some(later + RELEASE_GRACE), "only the release is due");
         assert_eq!(reads.lock().unwrap().len(), 1);
     }
 
@@ -711,8 +860,30 @@ mod tests {
         state.tick(now, 0);
         assert_eq!(*releases.lock().unwrap(), 0);
         state.unsubscribe(":1.1", id).unwrap();
+        // Not at once: a page switch subscribes again moments later.
         state.tick(now, 0);
+        assert_eq!(*releases.lock().unwrap(), 0);
+        state.tick(now + RELEASE_GRACE, 0);
         assert_eq!(*releases.lock().unwrap(), 1);
+    }
+
+    #[test]
+    fn resubscribing_within_the_grace_keeps_the_provider() {
+        let (fake, _) = Fake::new("a", Tier::Bar, 1);
+        let releases = Arc::clone(&fake.releases);
+        let mut state = State::new(vec![Box::new(fake)]);
+        let now = Instant::now();
+        let id = state.subscribe(":1.1", &ids(&["a.m0"]), 1000, now).unwrap();
+        state.tick(now, 0);
+        state.unsubscribe(":1.1", id).unwrap();
+        state.tick(now, 0);
+        let soon = now + Duration::from_secs(1);
+        state
+            .subscribe(":1.1", &ids(&["a.m0"]), 1000, soon)
+            .unwrap();
+        state.tick(soon, 0);
+        state.tick(now + RELEASE_GRACE, 0);
+        assert_eq!(*releases.lock().unwrap(), 0);
     }
 
     #[test]
@@ -720,8 +891,162 @@ mod tests {
         let (fake, _) = Fake::new("a", Tier::Bar, 1);
         let releases = Arc::clone(&fake.releases);
         let mut state = State::new(vec![Box::new(fake)]);
-        state.snapshot(&ids(&["a.m0"]), Instant::now(), 0);
+        let now = Instant::now();
+        state.snapshot(&ids(&["a.m0"]), now, 0);
+        assert_eq!(*releases.lock().unwrap(), 0);
+        let (_, next) = state.tick(now, 0);
+        assert_eq!(next, Some(now + RELEASE_GRACE));
+        state.tick(now + RELEASE_GRACE, 0);
         assert_eq!(*releases.lock().unwrap(), 1);
+    }
+
+    #[test]
+    fn snapshot_then_subscribe_reads_once() {
+        let (fake, reads) = Fake::new("a", Tier::Bar, 1);
+        let mut state = State::new(vec![Box::new(fake)]);
+        let now = Instant::now();
+        state.snapshot(&ids(&["a.m0"]), now, 0);
+        state.subscribe(":1.1", &ids(&["a.m0"]), 1000, now).unwrap();
+        // The first sample goes out at once with the snapshot's value…
+        let (emissions, _) = state.tick(now, 0);
+        assert_eq!(emissions.len(), 1);
+        assert_eq!(reads.lock().unwrap().len(), 1, "no second read");
+        // …and the next read comes one interval after the snapshot.
+        state.tick(now + Duration::from_secs(1), 1000);
+        assert_eq!(reads.lock().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn locked_screen_holds_clients_but_not_alerts() {
+        let (fake, reads) = Fake::new("a", Tier::Bar, 2);
+        let mut state = State::new(vec![Box::new(fake)]);
+        let now = Instant::now();
+        state.subscribe(":1.5", &ids(&["a.m0"]), 1000, now).unwrap();
+        state.set_internal("@alerts", vec![MetricId::new("a.m1").unwrap()], 10_000, now);
+        state.set_locked(true);
+        let (emissions, next) = state.tick(now, 0);
+        assert!(emissions.is_empty());
+        assert_eq!(reads.lock().unwrap().as_slice(), [vec![false, true]]);
+        assert_eq!(next, Some(now + Duration::from_secs(10)), "alerts only");
+        state.set_locked(false);
+        let later = now + Duration::from_secs(3);
+        let (emissions, _) = state.tick(later, 3000);
+        assert_eq!(emissions.len(), 1, "back as soon as it unlocks");
+    }
+
+    #[test]
+    fn a_client_that_left_cannot_subscribe_afterwards() {
+        let (fake, reads) = Fake::new("a", Tier::Bar, 1);
+        let mut state = State::new(vec![Box::new(fake)]);
+        let now = Instant::now();
+        // Its departure was handled before its Subscribe call.
+        assert_eq!(state.remove_owner(":1.42"), 0);
+        assert!(matches!(
+            state.subscribe(":1.42", &ids(&["a.m0"]), 1000, now),
+            Err(RequestError::ClientGone)
+        ));
+        let (_, next) = state.tick(now, 0);
+        assert!(next.is_none());
+        assert!(reads.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn subscribers_share_one_grid() {
+        let (fake, _) = Fake::new("a", Tier::Fast, 1);
+        let mut state = State::new(vec![Box::new(fake)]);
+        let start = Instant::now();
+        state
+            .subscribe(":1.1", &ids(&["a.m0"]), 1000, start)
+            .unwrap();
+        state.tick(start, 0);
+        // A second client 400 ms later: its next sample lands on the same
+        // second as the first client's, not 400 ms after it.
+        let later = start + Duration::from_millis(400);
+        state
+            .subscribe(":1.2", &ids(&["a.m0"]), 1000, later)
+            .unwrap();
+        let (emissions, next) = state.tick(later, 400);
+        assert_eq!(emissions.len(), 1);
+        assert_eq!(next, Some(start + Duration::from_secs(1)));
+        let (emissions, _) = state.tick(start + Duration::from_secs(1), 1000);
+        assert_eq!(emissions.len(), 2, "both in one wake-up");
+    }
+
+    #[test]
+    fn samples_are_no_faster_than_their_metrics() {
+        let (fake, _) = Fake::new("slow", Tier::Slow, 1);
+        let mut state = State::new(vec![Box::new(fake)]);
+        let start = Instant::now();
+        state
+            .subscribe(":1.5", &ids(&["slow.m0"]), 500, start)
+            .unwrap();
+        let mut emitted = 0;
+        let mut now = start;
+        for _ in 0..40 {
+            // 10 s of 250 ms ticks.
+            emitted += state.tick(now, 0).0.len();
+            now += Duration::from_millis(250);
+        }
+        assert_eq!(emitted, 1, "every 10 s, not 20 identical samples");
+    }
+
+    /// A provider whose every read takes `cost`.
+    struct Slow {
+        metrics: Vec<MetricDescriptor>,
+        cost: Arc<Mutex<Duration>>,
+        reads: Arc<Mutex<u32>>,
+    }
+
+    impl Provider for Slow {
+        fn name(&self) -> &'static str {
+            "slow"
+        }
+        fn tier(&self) -> Tier {
+            Tier::Fast
+        }
+        fn metrics(&self) -> &[MetricDescriptor] {
+            &self.metrics
+        }
+        fn read(&mut self, _: &[bool], out: &mut Readings) -> Result<(), ProviderError> {
+            std::thread::sleep(*self.cost.lock().unwrap());
+            *self.reads.lock().unwrap() += 1;
+            out.number(0, 1.0);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_provider_too_slow_for_its_tier_is_read_half_as_often() {
+        let (fake, _) = Fake::new("x", Tier::Fast, 1);
+        let cost = Arc::new(Mutex::new(Duration::from_millis(3)));
+        let reads = Arc::new(Mutex::new(0));
+        let slow = Slow {
+            metrics: fake.metrics.clone(),
+            cost: Arc::clone(&cost),
+            reads: Arc::clone(&reads),
+        };
+        let mut state = State::new(vec![Box::new(slow)]);
+        let mut now = Instant::now();
+        state.subscribe(":1.1", &ids(&["x.m0"]), 250, now).unwrap();
+        let quarter = Duration::from_millis(250);
+        // Reads in `ticks` ticks of 250 ms.
+        let mut run = |ticks: u32| {
+            let before = *reads.lock().unwrap();
+            for _ in 0..ticks {
+                state.tick(now, 0);
+                now += quarter;
+            }
+            *reads.lock().unwrap() - before
+        };
+        // Over its 2 ms budget: after five reads at its pace (and the one
+        // already planned), half as many.
+        assert_eq!(run(u32::from(DEMOTE_AFTER)), u32::from(DEMOTE_AFTER));
+        run(2);
+        assert_eq!(run(8), 4);
+        // Quick again: back to its pace after five quick reads.
+        *cost.lock().unwrap() = Duration::ZERO;
+        run(12);
+        assert_eq!(run(8), 8);
     }
 
     #[test]

@@ -21,6 +21,9 @@ RestartSec=5
 # Never compete with what the user is doing (docs/adr/0004-performance-rules.md).
 Nice=10
 IOSchedulingClass=idle
+# Lets the kernel merge our timer wake-ups with others (rule 4): the
+# scheduler already batches what is due within 50 ms.
+TimerSlackNSec=50ms
 MemoryMax=64M
 
 # Hardening that works in user units without user namespaces.
