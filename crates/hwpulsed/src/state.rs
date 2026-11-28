@@ -42,8 +42,9 @@ pub(crate) struct ReadStats {
 
 struct Slot {
     provider: Box<dyn Provider>,
-    /// Global index of the provider's first metric.
-    base: usize,
+    /// Position in `State::entries` of each of the provider's metrics;
+    /// `None` for one whose id another metric already uses.
+    index: Vec<Option<usize>>,
     wanted: Vec<bool>,
     /// Effective read interval; `None` when nothing is subscribed.
     interval: Option<Duration>,
@@ -112,7 +113,7 @@ impl State {
             .into_iter()
             .map(|provider| Slot {
                 provider,
-                base: 0,
+                index: Vec::new(),
                 wanted: Vec::new(),
                 interval: None,
                 next_due: None,
@@ -157,14 +158,15 @@ impl State {
             .collect();
         self.by_id.clear();
         for (slot_index, slot) in self.slots.iter_mut().enumerate() {
-            slot.base = self.entries.len();
             let metrics = slot.provider.metrics();
             slot.wanted = vec![false; metrics.len()];
+            slot.index = vec![None; metrics.len()];
             for (local, descriptor) in metrics.iter().enumerate() {
                 if self.by_id.contains_key(&descriptor.id) {
                     tracing::warn!(id = %descriptor.id, "duplicate metric id; keeping the first");
                     continue;
                 }
+                slot.index[local] = Some(self.entries.len());
                 let (last, history) = match old.remove(&descriptor.id) {
                     Some(entry) => (entry.last, entry.history),
                     None => (None, History::new(HISTORY_CAPACITY)),
@@ -264,7 +266,8 @@ impl State {
     }
 
     /// Stretches every read and emission interval by `slowdown` (1 for
-    /// normal operation). Applies from each source's next read.
+    /// normal operation). Slower intervals apply from each source's next
+    /// read; faster ones as soon as the shorter interval has elapsed.
     pub(crate) fn set_slowdown(&mut self, slowdown: u32) {
         let slowdown = slowdown.max(1);
         if self.slowdown != slowdown {
@@ -325,9 +328,13 @@ impl State {
                     // Subscribers cannot go below the tier's minimum.
                     let interval = interval.max(slot.provider.tier().min_interval());
                     slot.interval = Some(interval);
-                    if slot.next_due.is_none() {
-                        slot.next_due = Some(now);
-                    }
+                    slot.next_due = Some(match (slot.next_due, slot.last_read) {
+                        // A deadline set for a slower subscriber must not
+                        // hold back a faster one that has just arrived.
+                        (Some(due), Some(read)) => due.min((read + interval).max(now)),
+                        (Some(due), None) => due,
+                        (None, _) => now,
+                    });
                 }
                 None => {
                     if slot.next_due.take().is_some() {
@@ -419,14 +426,16 @@ impl State {
                 tracing::debug!(provider = slot.provider.name(), %error, "read failed");
             }
         }
-        let base = slot.base;
         for (local, value) in slot.readings.iter() {
-            let Some(entry) = self.entries.get_mut(base + local) else {
+            let Some(entry) = slot
+                .index
+                .get(*local)
+                .copied()
+                .flatten()
+                .and_then(|index| self.entries.get_mut(index))
+            else {
                 continue;
             };
-            if entry.slot != slot_index {
-                continue;
-            }
             if let Some(number) = value.as_number() {
                 entry.history.push(Sample {
                     timestamp_ms: wall_ms,
@@ -751,5 +760,96 @@ mod tests {
                 .is_err()
         );
         assert!(state.history("a.nope", 10, 0).is_err());
+    }
+
+    #[test]
+    fn faster_subscriber_is_not_held_by_a_slower_deadline() {
+        let (fake, reads) = Fake::new("a", Tier::Fast, 1);
+        let mut state = State::new(vec![Box::new(fake)]);
+        let start = Instant::now();
+        state
+            .subscribe(":1.5", &ids(&["a.m0"]), 60_000, start)
+            .unwrap();
+        state.tick(start, 0);
+        assert_eq!(reads.lock().unwrap().len(), 1);
+
+        // Two seconds later a client wants the same metric every 250 ms:
+        // the provider is read at once, then at the faster pace.
+        let now = start + Duration::from_secs(2);
+        state.subscribe(":1.6", &ids(&["a.m0"]), 250, now).unwrap();
+        let (_, next) = state.tick(now, 2000);
+        assert_eq!(reads.lock().unwrap().len(), 2);
+        assert_eq!(next, Some(now + Duration::from_millis(250)));
+    }
+
+    #[test]
+    fn faster_subscriber_respects_the_time_since_the_last_read() {
+        let (fake, reads) = Fake::new("a", Tier::Fast, 1);
+        let mut state = State::new(vec![Box::new(fake)]);
+        let start = Instant::now();
+        state
+            .subscribe(":1.5", &ids(&["a.m0"]), 60_000, start)
+            .unwrap();
+        state.tick(start, 0);
+
+        // Read 100 ms ago: a 1 s subscriber gets its first read 900 ms
+        // later, not a second read right away.
+        let now = start + Duration::from_millis(100);
+        state.subscribe(":1.6", &ids(&["a.m0"]), 1000, now).unwrap();
+        state.tick(now, 100);
+        assert_eq!(reads.lock().unwrap().len(), 1);
+        state.tick(start + Duration::from_secs(1), 1000);
+        assert_eq!(reads.lock().unwrap().len(), 2);
+    }
+
+    /// A provider whose values are the metric positions, to tell them apart.
+    struct Positions(Vec<MetricDescriptor>);
+
+    impl Provider for Positions {
+        fn name(&self) -> &'static str {
+            "positions"
+        }
+        fn tier(&self) -> Tier {
+            Tier::Bar
+        }
+        fn metrics(&self) -> &[MetricDescriptor] {
+            &self.0
+        }
+        fn read(&mut self, wanted: &[bool], out: &mut Readings) -> Result<(), ProviderError> {
+            for (i, w) in wanted.iter().enumerate() {
+                if *w {
+                    out.number(i, i as f64);
+                }
+            }
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn duplicate_id_does_not_shift_the_following_metrics() {
+        let descriptor = |id: &str| MetricDescriptor {
+            id: MetricId::new(id).unwrap(),
+            label: String::new(),
+            unit: Unit::Count,
+            category: Category::Cpu,
+            tier: Tier::Bar,
+        };
+        let provider = Positions(vec![
+            descriptor("a.m0"),
+            descriptor("a.m0"),
+            descriptor("a.m1"),
+            descriptor("a.m2"),
+        ]);
+        let mut state = State::new(vec![Box::new(provider)]);
+        assert_eq!(state.descriptors().count(), 3);
+        let now = Instant::now();
+        state
+            .subscribe(":1.5", &ids(&["a.m0", "a.m1", "a.m2"]), 1000, now)
+            .unwrap();
+        state.tick(now, 1);
+        let latest = |id: &str| state.latest(&MetricId::new(id).unwrap());
+        assert_eq!(latest("a.m0"), Some((1, Value::Number(0.0))));
+        assert_eq!(latest("a.m1"), Some((1, Value::Number(2.0))));
+        assert_eq!(latest("a.m2"), Some((1, Value::Number(3.0))));
     }
 }
