@@ -251,6 +251,8 @@ enum Track {
 struct Watched {
     rule: usize,
     id: MetricId,
+    /// `rule:metric`, how it is saved when fired; made once, not per value.
+    key: String,
     label: String,
     /// Timestamp of the last value evaluated.
     seen_ms: Option<u64>,
@@ -375,13 +377,12 @@ impl Alerts {
                     .map(|i| old.swap_remove(i));
                 // Fired before the restart, or before the peripheral went
                 // away, and not recovered since: it stays fired, unrepeated.
-                let fired = self
-                    .baseline
-                    .fired
-                    .contains(&fired_key(rule, &descriptor.id));
+                let key = fired_key(rule, &descriptor.id);
+                let fired = self.baseline.fired.contains(&key);
                 let watched = kept.unwrap_or_else(|| Watched {
                     rule: index,
                     id: descriptor.id.clone(),
+                    key,
                     label: descriptor.label.clone(),
                     seen_ms: None,
                     track: if fired { Track::Fired } else { Track::Normal },
@@ -443,13 +444,12 @@ impl Alerts {
             _ => return None,
         };
         let watched = &mut self.watched[index];
-        let key = fired_key(rule, &watched.id);
         match watched.track {
             Track::Fired => {
                 if recovered {
                     watched.track = Track::Normal;
                     self.active_dirty = true;
-                    self.baseline_dirty |= self.baseline.fired.remove(&key);
+                    self.baseline_dirty |= self.baseline.fired.remove(&watched.key);
                 }
                 None
             }
@@ -471,7 +471,7 @@ impl Alerts {
                 }
                 watched.track = Track::Fired;
                 self.active_dirty = true;
-                self.baseline_dirty |= self.baseline.fired.insert(key);
+                self.baseline_dirty |= self.baseline.fired.insert(watched.key.clone());
                 watched.body = body(rule, &watched.label, value, threshold, None);
                 let quiet = watched
                     .last_fired_ms
@@ -491,8 +491,13 @@ impl Alerts {
         };
         let watched = &mut self.watched[index];
         let rule = &RULES[watched.rule];
-        let key = watched.id.to_string();
-        let previous = self.baseline.counters.insert(key, count);
+        // The key is copied only the first time the counter is seen.
+        let previous = if let Some(saved) = self.baseline.counters.get_mut(watched.id.as_str()) {
+            Some(std::mem::replace(saved, count))
+        } else {
+            self.baseline.counters.insert(watched.id.to_string(), count);
+            None
+        };
         if previous != Some(count) {
             self.baseline_dirty = true;
         }
@@ -537,7 +542,7 @@ fn fired_key(rule: &Rule, id: &MetricId) -> String {
 
 fn notice(rule: &Rule, watched: &Watched) -> Notice {
     Notice {
-        key: format!("{}:{}", rule.id, watched.id),
+        key: watched.key.clone(),
         summary: rule.summary.to_owned(),
         body: watched.body.clone(),
         urgent: rule.urgent,

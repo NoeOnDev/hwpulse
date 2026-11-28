@@ -14,21 +14,20 @@ mod screen;
 mod service;
 mod state;
 
-use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use anyhow::{Context, bail};
 use futures_util::StreamExt;
-use hwpulse_proto::{DAEMON_BUS_NAME, DAEMON_OBJECT_PATH, value_to_variant};
+use hwpulse_proto::{DAEMON_BUS_NAME, DAEMON_OBJECT_PATH};
 use hwpulse_providers::{DiscoveryOptions, SysRoot};
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::Notify;
 use tracing_subscriber::EnvFilter;
-use zbus::Connection;
 use zbus::names::BusName;
 use zbus::object_server::SignalEmitter;
+use zbus::{Connection, Message};
 
 use crate::alerts::{ALERT_INTERVAL_MS, Alerts};
 use crate::config::Paths;
@@ -132,19 +131,7 @@ async fn run(args: Args) -> anyhow::Result<()> {
         logitech,
         processes: Arc::new(processes::Processes::new(process_root)),
     };
-    let connection = zbus::connection::Builder::session()
-        .serve_at(DAEMON_OBJECT_PATH, service)
-        .name(DAEMON_BUS_NAME)
-        // One daemon per session: a second one must fail instead of taking
-        // the name and leaving the first running unseen (both would send
-        // the same alerts).
-        .allow_name_replacements(false)
-        .replace_existing_names(false)
-        .build()
-        .await
-        .with_context(|| {
-            format!("cannot own {DAEMON_BUS_NAME} on the session bus (already running?)")
-        })?;
+    let connection = serve(service).await?;
     tracing::info!(
         version = env!("CARGO_PKG_VERSION"),
         metrics = lock(&state).descriptors().count(),
@@ -158,9 +145,9 @@ async fn run(args: Args) -> anyhow::Result<()> {
     let emitter = SignalEmitter::new(&connection, DAEMON_OBJECT_PATH)?;
     let mut notifier = Notifier::new(connection.clone());
 
+    let mut samples = Vec::new();
     loop {
-        let (emissions, next) = lock(&state).tick(Instant::now(), wall_ms());
-        send_samples(&emitter, emissions).await;
+        let next = send_samples(&state, &connection, &mut samples).await;
         check_alerts(&state, &alerts, paths.as_ref(), &mut notifier, &emitter).await;
 
         let sleep = async {
@@ -209,29 +196,44 @@ async fn run(args: Args) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Sends each subscriber its values.
-async fn send_samples(emitter: &SignalEmitter<'_>, emissions: Vec<state::Emission>) {
-    for emission in emissions {
-        let values: HashMap<String, zbus::OwnedVariant> = emission
-            .values
-            .iter()
-            .map(|(id, value)| (id.to_string(), value_to_variant(value)))
-            .collect();
-        let Ok(destination) = BusName::try_from(emission.owner.as_str()) else {
-            continue;
-        };
-        let target = emitter.clone().set_destination(destination);
-        if let Err(error) = Service::sample(
-            &target,
-            emission.subscription,
-            emission.timestamp_ms,
-            values,
-        )
+/// Serves the interface under the daemon's name on the session bus.
+async fn serve(service: Service) -> anyhow::Result<Connection> {
+    zbus::connection::Builder::session()
+        .serve_at(DAEMON_OBJECT_PATH, service)
+        .name(DAEMON_BUS_NAME)
+        // One daemon per session: a second one must fail instead of taking
+        // the name and leaving the first running unseen (both would send
+        // the same alerts).
+        .allow_name_replacements(false)
+        .replace_existing_names(false)
+        .build()
         .await
-        {
-            tracing::debug!(%error, owner = emission.owner, "cannot send sample");
-        }
+        .with_context(|| {
+            format!("cannot own {DAEMON_BUS_NAME} on the session bus (already running?)")
+        })
+}
+
+/// Does the reads that are due and sends each subscriber its values, every
+/// signal in as few writes as the socket allows. Returns when the next
+/// thing is due. `samples` is a buffer kept between calls.
+async fn send_samples(
+    state: &Mutex<State>,
+    connection: &Connection,
+    samples: &mut Vec<Message>,
+) -> Option<Instant> {
+    let next = lock(state).tick(
+        Instant::now(),
+        wall_ms(),
+        |emission| match service::sample_message(&emission) {
+            Ok(message) => samples.push(message),
+            Err(error) => tracing::debug!(%error, owner = emission.owner, "cannot build sample"),
+        },
+    );
+    if let Err(error) = connection.send_all(samples).await {
+        tracing::debug!(%error, "cannot send samples");
     }
+    samples.clear();
+    next
 }
 
 /// Starts following the power source; the saver choice comes from

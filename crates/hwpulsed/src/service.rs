@@ -10,21 +10,23 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
+use hwpulse_core::Value;
 use hwpulse_proto::{
-    ActiveAlertInfo, AlertRuleInfo, MetricInfo, PeripheralSettingInfo, ProcessInfo, ProviderStats,
-    value_to_variant,
+    ActiveAlertInfo, AlertRuleInfo, DAEMON_INTERFACE, DAEMON_OBJECT_PATH, MetricInfo,
+    PeripheralSettingInfo, ProcessInfo, ProviderStats, value_to_variant,
 };
 use hwpulse_providers::{LogitechControl, SettingError, SettingKind};
+use serde::ser::{Serialize, SerializeMap, Serializer};
 use tokio::sync::Notify;
 use zbus::message::Header;
 use zbus::object_server::SignalEmitter;
-use zbus::{OwnedVariant, fdo, interface};
+use zbus::{Message, OwnedVariant, Variant, fdo, interface};
 
 use crate::alerts::{AlertError, Alerts, RULES};
 use crate::config::{DaemonSettings, Paths};
 use crate::power::PowerState;
 use crate::processes::Processes;
-use crate::state::{RequestError, State};
+use crate::state::{Current, Emission, RequestError, State};
 
 pub(crate) struct Service {
     pub(crate) state: Arc<Mutex<State>>,
@@ -59,6 +61,41 @@ fn sender(header: &Header<'_>) -> fdo::Result<String> {
         .sender()
         .map(ToString::to_string)
         .ok_or_else(|| fdo::Error::Failed("message has no sender".into()))
+}
+
+/// Builds the `Sample` signal for one subscriber. Its values are written
+/// straight from the state into the message: no map, no copied ids or texts
+/// (PLAN rule 8).
+pub(crate) fn sample_message(emission: &Emission<'_>) -> zbus::Result<Message> {
+    Message::signal(DAEMON_OBJECT_PATH, DAEMON_INTERFACE, "Sample")
+        .destination(emission.owner)
+        .build(&(
+            emission.subscription,
+            emission.timestamp_ms,
+            SampleValues(emission.values),
+        ))
+}
+
+/// A subscription's current values as the `a{sv}` of the `Sample` signal.
+struct SampleValues<'a>(Current<'a>);
+
+impl zbus::Type for SampleValues<'_> {
+    const SIGNATURE: &'static zbus::Signature =
+        <HashMap<String, OwnedVariant> as zbus::Type>::SIGNATURE;
+}
+
+impl Serialize for SampleValues<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut map = serializer.serialize_map(None)?;
+        for (id, value) in self.0.iter() {
+            let variant = match value {
+                Value::Number(n) => Variant::from(*n),
+                Value::Text(text) => Variant::from(&**text),
+            };
+            map.serialize_entry(id.as_str(), &variant)?;
+        }
+        map.end()
+    }
 }
 
 impl From<RequestError> for fdo::Error {
@@ -338,7 +375,9 @@ impl Service {
     #[zbus(signal)]
     pub(crate) async fn alerts_changed(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
 
-    /// Values of a subscription, sent only to its owner.
+    /// Values of a subscription, sent only to its owner. Declared here for
+    /// introspection; the scheduler loop builds it with [`sample_message`],
+    /// straight from the state.
     #[zbus(signal)]
     pub(crate) async fn sample(
         emitter: &SignalEmitter<'_>,

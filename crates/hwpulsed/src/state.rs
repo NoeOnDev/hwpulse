@@ -129,13 +129,36 @@ pub(crate) struct Subscription {
     emit: bool,
 }
 
-/// Values to send to one subscriber.
-#[derive(Debug)]
-pub(crate) struct Emission {
-    pub(crate) owner: String,
+/// Values to send to one subscriber, borrowed from the state while its
+/// signal is built: nothing is copied on the way out (PLAN rule 8).
+pub(crate) struct Emission<'a> {
+    pub(crate) owner: &'a str,
     pub(crate) subscription: u32,
     pub(crate) timestamp_ms: u64,
-    pub(crate) values: Vec<(MetricId, Value)>,
+    pub(crate) values: Current<'a>,
+}
+
+/// The values of a subscription's metrics that the latest read of their
+/// provider produced. A value it did not give again (a sleeping GPU is not
+/// asked) is not current, and sending it would draw it as live.
+#[derive(Clone, Copy)]
+pub(crate) struct Current<'a> {
+    metrics: &'a [MetricId],
+    entries: &'a [Entry],
+    by_id: &'a HashMap<MetricId, usize>,
+    slots: &'a [Slot],
+}
+
+impl<'a> Current<'a> {
+    pub(crate) fn iter(self) -> impl Iterator<Item = (&'a MetricId, &'a Value)> {
+        self.metrics.iter().filter_map(move |metric| {
+            let entry = &self.entries[*self.by_id.get(metric)?];
+            if entry.read != self.slots[entry.slot].reads_done {
+                return None;
+            }
+            entry.last.as_ref().map(|(_, value)| (metric, value))
+        })
+    }
 }
 
 /// Errors returned to D-Bus clients.
@@ -473,10 +496,15 @@ impl State {
         self.dirty = false;
     }
 
-    /// Performs every read and emission due at `now` and returns them with
-    /// the next instant something will be due (`None`: nothing to do until
-    /// a client subscribes).
-    pub(crate) fn tick(&mut self, now: Instant, wall_ms: u64) -> (Vec<Emission>, Option<Instant>) {
+    /// Performs every read due at `now`, hands every emission due to `emit`
+    /// and returns the next instant something will be due (`None`: nothing
+    /// to do until a client subscribes).
+    pub(crate) fn tick(
+        &mut self,
+        now: Instant,
+        wall_ms: u64,
+        mut emit: impl FnMut(Emission<'_>),
+    ) -> Option<Instant> {
         if self.dirty {
             self.plan(now);
         }
@@ -496,33 +524,21 @@ impl State {
             }
         }
 
-        let mut emissions = Vec::new();
         let locked = self.locked;
         for (&id, subscription) in &mut self.subscriptions {
             if !subscription.emit || locked || subscription.next_due > horizon {
                 continue;
             }
-            // Only what the provider's latest read produced: a value it did
-            // not give again (a sleeping GPU is not asked) is not current,
-            // and sending it would draw it as live.
-            let values: Vec<(MetricId, Value)> = subscription
-                .metrics
-                .iter()
-                .filter_map(|metric| {
-                    let entry = &self.entries[*self.by_id.get(metric)?];
-                    if entry.read != self.slots[entry.slot].reads_done {
-                        return None;
-                    }
-                    entry
-                        .last
-                        .as_ref()
-                        .map(|(_, v)| (metric.clone(), v.clone()))
-                })
-                .collect();
+            let values = Current {
+                metrics: &subscription.metrics,
+                entries: &self.entries,
+                by_id: &self.by_id,
+                slots: &self.slots,
+            };
             // Nothing to say (a disconnected peripheral): no signal.
-            if !values.is_empty() {
-                emissions.push(Emission {
-                    owner: subscription.owner.clone(),
+            if values.iter().next().is_some() {
+                emit(Emission {
+                    owner: &subscription.owner,
                     subscription: id,
                     timestamp_ms: wall_ms,
                     values,
@@ -535,8 +551,7 @@ impl State {
             );
         }
 
-        let next = self
-            .slots
+        self.slots
             .iter()
             .filter_map(|s| s.next_due.or(s.release_at))
             .chain(
@@ -545,8 +560,7 @@ impl State {
                     .filter(|s| s.emit && !locked)
                     .map(|s| s.next_due),
             )
-            .min();
-        (emissions, next)
+            .min()
     }
 
     fn read_slot(&mut self, slot_index: usize, now: Instant, wall_ms: u64) {
@@ -705,6 +719,32 @@ mod tests {
 
     use super::*;
 
+    /// An emission copied out of the state, for assertions.
+    #[derive(Debug)]
+    struct Sent {
+        owner: String,
+        subscription: u32,
+        values: Vec<(MetricId, Value)>,
+    }
+
+    impl State {
+        fn collect_tick(&mut self, now: Instant, wall_ms: u64) -> (Vec<Sent>, Option<Instant>) {
+            let mut sent = Vec::new();
+            let next = self.tick(now, wall_ms, |emission| {
+                sent.push(Sent {
+                    owner: emission.owner.to_owned(),
+                    subscription: emission.subscription,
+                    values: emission
+                        .values
+                        .iter()
+                        .map(|(id, value)| (id.clone(), value.clone()))
+                        .collect(),
+                });
+            });
+            (sent, next)
+        }
+    }
+
     /// A provider that counts reads and returns a fixed value.
     struct Fake {
         tier: Tier,
@@ -769,7 +809,7 @@ mod tests {
     fn nothing_is_read_without_subscribers() {
         let (fake, reads) = Fake::new("a", Tier::Bar, 2);
         let mut state = State::new(vec![Box::new(fake)]);
-        let (emissions, next) = state.tick(Instant::now(), 0);
+        let (emissions, next) = state.collect_tick(Instant::now(), 0);
         assert!(emissions.is_empty());
         assert!(next.is_none(), "an idle daemon must not schedule wake-ups");
         assert!(reads.lock().unwrap().is_empty());
@@ -781,7 +821,7 @@ mod tests {
         let mut state = State::new(vec![Box::new(fake)]);
         let now = Instant::now();
         let id = state.subscribe(":1.5", &ids(&["a.m1"]), 1000, now).unwrap();
-        let (emissions, next) = state.tick(now, 1);
+        let (emissions, next) = state.collect_tick(now, 1);
         assert_eq!(reads.lock().unwrap().as_slice(), [vec![false, true, false]]);
         assert_eq!(emissions.len(), 1);
         assert_eq!(emissions[0].owner, ":1.5");
@@ -794,13 +834,46 @@ mod tests {
     }
 
     #[test]
+    fn sample_signal_is_what_clients_decode() {
+        // What the interface's declared signal (and the clients) use.
+        type Declared = (u32, u64, HashMap<String, zbus::OwnedVariant>);
+        let (fake, _) = Fake::new("a", Tier::Bar, 3);
+        let mut state = State::new(vec![Box::new(fake)]);
+        let now = Instant::now();
+        let id = state
+            .subscribe(":1.5", &ids(&["a.m0", "a.m2"]), 1000, now)
+            .unwrap();
+        let mut messages = Vec::new();
+        state.tick(now, 1234, |emission| {
+            messages.push(crate::service::sample_message(&emission).unwrap());
+        });
+        let [message] = messages.as_slice() else {
+            panic!("one sample expected, got {}", messages.len());
+        };
+        let header = message.header();
+        assert_eq!(header.member().unwrap().as_str(), "Sample");
+        assert_eq!(header.destination().unwrap().as_str(), ":1.5");
+        let body = message.body();
+        assert_eq!(body.signature(), <Declared as zbus::Type>::SIGNATURE);
+        let (subscription, timestamp_ms, values): Declared = body.deserialize().unwrap();
+        assert_eq!((subscription, timestamp_ms), (id, 1234));
+        assert_eq!(values.len(), 2);
+        for metric in ["a.m0", "a.m2"] {
+            assert_eq!(
+                hwpulse_proto::value_from_variant(&values[metric]),
+                Some(Value::Number(42.0))
+            );
+        }
+    }
+
+    #[test]
     fn internal_subscriptions_read_without_emitting() {
         let (fake, reads) = Fake::new("a", Tier::Bar, 2);
         let mut state = State::new(vec![Box::new(fake)]);
         let now = Instant::now();
         let metric = MetricId::new("a.m1").unwrap();
         state.set_internal("@alerts", vec![metric.clone()], 10_000, now);
-        let (emissions, next) = state.tick(now, 7);
+        let (emissions, next) = state.collect_tick(now, 7);
         assert!(emissions.is_empty());
         assert_eq!(reads.lock().unwrap().as_slice(), [vec![false, true]]);
         // Read at the scheduler's start: 0 ms on its monotonic clock.
@@ -810,9 +883,9 @@ mod tests {
         // Replacing it with nothing stops the reads; the provider is
         // released a little later, then nothing is due at all.
         state.set_internal("@alerts", Vec::new(), 10_000, now);
-        let (_, next) = state.tick(now, 8);
+        let (_, next) = state.collect_tick(now, 8);
         assert_eq!(next, Some(now + RELEASE_GRACE));
-        let (_, next) = state.tick(now + RELEASE_GRACE, 9);
+        let (_, next) = state.collect_tick(now + RELEASE_GRACE, 9);
         assert!(next.is_none());
     }
 
@@ -829,7 +902,7 @@ mod tests {
         let mut now = start;
         for _ in 0..40 {
             // 10 s of 250 ms ticks.
-            emitted += state.tick(now, 0).0.len();
+            emitted += state.collect_tick(now, 0).0.len();
             now += Duration::from_millis(250);
         }
         assert_eq!(reads.lock().unwrap().len(), 5, "one read every 2 s");
@@ -839,7 +912,7 @@ mod tests {
         state.set_slowdown(1);
         let before = reads.lock().unwrap().len();
         for _ in 0..40 {
-            state.tick(now, 0);
+            state.collect_tick(now, 0);
             now += Duration::from_millis(250);
         }
         let reads_after = reads.lock().unwrap().len() - before;
@@ -860,7 +933,7 @@ mod tests {
         let mut now = start;
         for _ in 0..40 {
             // 10 s of 250 ms ticks.
-            state.tick(now, 0);
+            state.collect_tick(now, 0);
             now += Duration::from_millis(250);
         }
         assert_eq!(
@@ -876,10 +949,10 @@ mod tests {
         let mut state = State::new(vec![Box::new(fake)]);
         let now = Instant::now();
         state.subscribe(":1.9", &ids(&["a.m0"]), 1000, now).unwrap();
-        state.tick(now, 0);
+        state.collect_tick(now, 0);
         assert_eq!(state.remove_owner(":1.9"), 1);
         let later = now + Duration::from_secs(1);
-        let (_, next) = state.tick(later, 0);
+        let (_, next) = state.collect_tick(later, 0);
         assert_eq!(next, Some(later + RELEASE_GRACE), "only the release is due");
         assert_eq!(reads.lock().unwrap().len(), 1);
     }
@@ -891,13 +964,13 @@ mod tests {
         let mut state = State::new(vec![Box::new(fake)]);
         let now = Instant::now();
         let id = state.subscribe(":1.1", &ids(&["a.m0"]), 1000, now).unwrap();
-        state.tick(now, 0);
+        state.collect_tick(now, 0);
         assert_eq!(*releases.lock().unwrap(), 0);
         state.unsubscribe(":1.1", id).unwrap();
         // Not at once: a page switch subscribes again moments later.
-        state.tick(now, 0);
+        state.collect_tick(now, 0);
         assert_eq!(*releases.lock().unwrap(), 0);
-        state.tick(now + RELEASE_GRACE, 0);
+        state.collect_tick(now + RELEASE_GRACE, 0);
         assert_eq!(*releases.lock().unwrap(), 1);
     }
 
@@ -908,15 +981,15 @@ mod tests {
         let mut state = State::new(vec![Box::new(fake)]);
         let now = Instant::now();
         let id = state.subscribe(":1.1", &ids(&["a.m0"]), 1000, now).unwrap();
-        state.tick(now, 0);
+        state.collect_tick(now, 0);
         state.unsubscribe(":1.1", id).unwrap();
-        state.tick(now, 0);
+        state.collect_tick(now, 0);
         let soon = now + Duration::from_secs(1);
         state
             .subscribe(":1.1", &ids(&["a.m0"]), 1000, soon)
             .unwrap();
-        state.tick(soon, 0);
-        state.tick(now + RELEASE_GRACE, 0);
+        state.collect_tick(soon, 0);
+        state.collect_tick(now + RELEASE_GRACE, 0);
         assert_eq!(*releases.lock().unwrap(), 0);
     }
 
@@ -928,9 +1001,9 @@ mod tests {
         let now = Instant::now();
         state.snapshot(&ids(&["a.m0"]), now, 0);
         assert_eq!(*releases.lock().unwrap(), 0);
-        let (_, next) = state.tick(now, 0);
+        let (_, next) = state.collect_tick(now, 0);
         assert_eq!(next, Some(now + RELEASE_GRACE));
-        state.tick(now + RELEASE_GRACE, 0);
+        state.collect_tick(now + RELEASE_GRACE, 0);
         assert_eq!(*releases.lock().unwrap(), 1);
     }
 
@@ -942,11 +1015,11 @@ mod tests {
         state.snapshot(&ids(&["a.m0"]), now, 0);
         state.subscribe(":1.1", &ids(&["a.m0"]), 1000, now).unwrap();
         // The first sample goes out at once with the snapshot's value…
-        let (emissions, _) = state.tick(now, 0);
+        let (emissions, _) = state.collect_tick(now, 0);
         assert_eq!(emissions.len(), 1);
         assert_eq!(reads.lock().unwrap().len(), 1, "no second read");
         // …and the next read comes one interval after the snapshot.
-        state.tick(now + Duration::from_secs(1), 1000);
+        state.collect_tick(now + Duration::from_secs(1), 1000);
         assert_eq!(reads.lock().unwrap().len(), 2);
     }
 
@@ -987,12 +1060,12 @@ mod tests {
         state
             .subscribe(":1.1", &ids(&["gpu.m0"]), 1000, now)
             .unwrap();
-        assert_eq!(state.tick(now, 0).0.len(), 1);
+        assert_eq!(state.collect_tick(now, 0).0.len(), 1);
         // The GPU fell asleep: it is not asked, so its last temperature is
         // not current and no sample goes out.
         *awake.lock().unwrap() = false;
         let later = now + Duration::from_secs(1);
-        assert!(state.tick(later, 1000).0.is_empty());
+        assert!(state.collect_tick(later, 1000).0.is_empty());
         // Its last value is still there for whoever asks for it.
         assert!(state.latest(&MetricId::new("gpu.m0").unwrap()).is_some());
     }
@@ -1005,13 +1078,13 @@ mod tests {
         state.subscribe(":1.5", &ids(&["a.m0"]), 1000, now).unwrap();
         state.set_internal("@alerts", vec![MetricId::new("a.m1").unwrap()], 10_000, now);
         state.set_locked(true);
-        let (emissions, next) = state.tick(now, 0);
+        let (emissions, next) = state.collect_tick(now, 0);
         assert!(emissions.is_empty());
         assert_eq!(reads.lock().unwrap().as_slice(), [vec![false, true]]);
         assert_eq!(next, Some(now + Duration::from_secs(10)), "alerts only");
         state.set_locked(false);
         let later = now + Duration::from_secs(3);
-        let (emissions, _) = state.tick(later, 3000);
+        let (emissions, _) = state.collect_tick(later, 3000);
         assert_eq!(emissions.len(), 1, "back as soon as it unlocks");
     }
 
@@ -1026,7 +1099,7 @@ mod tests {
             state.subscribe(":1.42", &ids(&["a.m0"]), 1000, now),
             Err(RequestError::ClientGone)
         ));
-        let (_, next) = state.tick(now, 0);
+        let (_, next) = state.collect_tick(now, 0);
         assert!(next.is_none());
         assert!(reads.lock().unwrap().is_empty());
     }
@@ -1039,17 +1112,17 @@ mod tests {
         state
             .subscribe(":1.1", &ids(&["a.m0"]), 1000, start)
             .unwrap();
-        state.tick(start, 0);
+        state.collect_tick(start, 0);
         // A second client 400 ms later: its next sample lands on the same
         // second as the first client's, not 400 ms after it.
         let later = start + Duration::from_millis(400);
         state
             .subscribe(":1.2", &ids(&["a.m0"]), 1000, later)
             .unwrap();
-        let (emissions, next) = state.tick(later, 400);
+        let (emissions, next) = state.collect_tick(later, 400);
         assert_eq!(emissions.len(), 1);
         assert_eq!(next, Some(start + Duration::from_secs(1)));
-        let (emissions, _) = state.tick(start + Duration::from_secs(1), 1000);
+        let (emissions, _) = state.collect_tick(start + Duration::from_secs(1), 1000);
         assert_eq!(emissions.len(), 2, "both in one wake-up");
     }
 
@@ -1065,7 +1138,7 @@ mod tests {
         let mut now = start;
         for _ in 0..40 {
             // 10 s of 250 ms ticks.
-            emitted += state.tick(now, 0).0.len();
+            emitted += state.collect_tick(now, 0).0.len();
             now += Duration::from_millis(250);
         }
         assert_eq!(emitted, 1, "every 10 s, not 20 identical samples");
@@ -1114,7 +1187,7 @@ mod tests {
         let mut run = |ticks: u32| {
             let before = *reads.lock().unwrap();
             for _ in 0..ticks {
-                state.tick(now, 0);
+                state.collect_tick(now, 0);
                 now += quarter;
             }
             *reads.lock().unwrap() - before
@@ -1163,7 +1236,7 @@ mod tests {
         let now = Instant::now();
         // Something reads only the first metric.
         state.subscribe(":1.1", &ids(&["a.m0"]), 1000, now).unwrap();
-        state.tick(now, 0);
+        state.collect_tick(now, 0);
         // Moments later a snapshot asks for the second: it is read too.
         let values = state.snapshot(&ids(&["a.m1"]), now, 0);
         assert_eq!(values.len(), 1);
@@ -1190,14 +1263,14 @@ mod tests {
         state
             .subscribe(":1.5", &ids(&["a.m0"]), 60_000, start)
             .unwrap();
-        state.tick(start, 0);
+        state.collect_tick(start, 0);
         assert_eq!(reads.lock().unwrap().len(), 1);
 
         // Two seconds later a client wants the same metric every 250 ms:
         // the provider is read at once, then at the faster pace.
         let now = start + Duration::from_secs(2);
         state.subscribe(":1.6", &ids(&["a.m0"]), 250, now).unwrap();
-        let (_, next) = state.tick(now, 2000);
+        let (_, next) = state.collect_tick(now, 2000);
         assert_eq!(reads.lock().unwrap().len(), 2);
         assert_eq!(next, Some(now + Duration::from_millis(250)));
     }
@@ -1210,15 +1283,15 @@ mod tests {
         state
             .subscribe(":1.5", &ids(&["a.m0"]), 60_000, start)
             .unwrap();
-        state.tick(start, 0);
+        state.collect_tick(start, 0);
 
         // Read 100 ms ago: a 1 s subscriber gets its first read 900 ms
         // later, not a second read right away.
         let now = start + Duration::from_millis(100);
         state.subscribe(":1.6", &ids(&["a.m0"]), 1000, now).unwrap();
-        state.tick(now, 100);
+        state.collect_tick(now, 100);
         assert_eq!(reads.lock().unwrap().len(), 1);
-        state.tick(start + Duration::from_secs(1), 1000);
+        state.collect_tick(start + Duration::from_secs(1), 1000);
         assert_eq!(reads.lock().unwrap().len(), 2);
     }
 
@@ -1266,7 +1339,7 @@ mod tests {
         state
             .subscribe(":1.5", &ids(&["a.m0", "a.m1", "a.m2"]), 1000, now)
             .unwrap();
-        state.tick(now, 1);
+        state.collect_tick(now, 1);
         let latest = |id: &str| state.latest(&MetricId::new(id).unwrap());
         assert_eq!(latest("a.m0"), Some((0, Value::Number(0.0))));
         assert_eq!(latest("a.m1"), Some((0, Value::Number(2.0))));
