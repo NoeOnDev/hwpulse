@@ -271,6 +271,8 @@ class HwPulseIndicator extends PanelMenu.Button {
                 hidden += group._values;
         });
         this._setHidden(hidden);
+        // What is read follows what is shown.
+        this._subscribePanel();
     }
 
     _rebuildPanel() {
@@ -315,17 +317,32 @@ class HwPulseIndicator extends PanelMenu.Button {
         if (selected.length === 0)
             return;
         this._queueFit();
+        this._subscribePanel();
+    }
 
-        const ids = [...new Set([...selected.map(m => m.id), ...this._panelStates.keys()])];
+    /**
+     * Subscribes to the values the panel shows. Groups hidden behind "+N"
+     * are left out: nobody sees them, and one of them could be the only
+     * reason a GPU is asked every second (ADR 0020).
+     */
+    _subscribePanel() {
+        this._client.unsubscribe(this._panelSubscription);
+        this._panelSubscription = null;
+        if (this._destroyed || this._unavailable)
+            return;
+        const shown = [...this._panelItems.values()]
+            .filter(item => item.value.get_parent()?.visible)
+            .map(item => item.metric.id);
+        if (shown.length === 0)
+            return;
+        const ids = [...new Set([...shown, ...this._panelStates.keys()])];
         const intervalMs = this._settings.get_uint('panel-interval') * 1000;
-        this._client.subscribe(ids, intervalMs, values => this._updatePanel(values))
-            .then(subscription => {
-                if (this._destroyed)
-                    this._client.unsubscribe(subscription);
-                else
-                    this._panelSubscription = subscription;
-            })
-            .catch(error => this._showUnavailable(error));
+        this._panelSubscription = this._client.subscribe(ids, intervalMs,
+            values => this._updatePanel(values),
+            error => {
+                if (!this._destroyed)
+                    this._showUnavailable(error);
+            });
     }
 
     /** The actor in front of a component's values, or null for none. */
@@ -391,6 +408,10 @@ class HwPulseIndicator extends PanelMenu.Button {
         }
         for (const [id, item] of this._panelItems) {
             if (item.sleep?.suspended)
+                continue;
+            // A hidden group is not subscribed: keep its last text, which
+            // its width (to fit it back) is measured with.
+            if (!(id in values) && !item.value.get_parent()?.visible)
                 continue;
             const text = formatValue(item.metric, values[id], true);
             // Only touch actors whose text changed: every change relayouts the panel.
@@ -562,14 +583,12 @@ class HwPulseIndicator extends PanelMenu.Button {
             })
             .catch(() => {});
 
-        this._client.subscribe(ids, SUMMARY_INTERVAL_MS, values => this._updateSummary(values))
-            .then(subscription => {
-                if (this._destroyed || !this.menu.isOpen)
-                    this._client.unsubscribe(subscription);
-                else
-                    this._summarySubscription = subscription;
-            })
-            .catch(error => this._showUnavailable(error));
+        this._summarySubscription = this._client.subscribe(ids, SUMMARY_INTERVAL_MS,
+            values => this._updateSummary(values),
+            error => {
+                if (!this._destroyed)
+                    this._showUnavailable(error);
+            });
     }
 
     _updateSummary(values) {

@@ -61,6 +61,8 @@ class Subscription {
         this.intervalMs = intervalMs;
         this.callback = callback;
         this.remoteId = null;
+        // A Subscribe call is on its way: no second one for the same.
+        this.pending = false;
     }
 }
 
@@ -142,14 +144,23 @@ export class DaemonClient {
     }
 
     /**
-     * Receives `callback({id: value})` every `intervalMs` for `ids`.
+     * Receives `callback({id: value})` every `intervalMs` for `ids`. The
+     * subscription is returned at once, before the daemon answers, so the
+     * caller can cancel it at any moment: one kept only once the answer
+     * arrived could not be cancelled meanwhile, and a second one would be
+     * started next to it (ADR 0020).
      *
-     * @returns {Promise<Subscription>} pass it to unsubscribe()
+     * @param {string[]} ids metric ids
+     * @param {number} intervalMs pace
+     * @param {Function} callback receives `{id: value}`
+     * @param {Function} [onError] hears why the daemon refused it
+     * @returns {Subscription} pass it to unsubscribe()
      */
-    async subscribe(ids, intervalMs, callback) {
+    subscribe(ids, intervalMs, callback, onError = null) {
         const subscription = new Subscription(ids, intervalMs, callback);
         this._subscriptions.add(subscription);
-        await this._activate(subscription);
+        // Kept on failure: it is subscribed again when the daemon returns.
+        this._activate(subscription).catch(error => onError?.(error));
         return subscription;
     }
 
@@ -180,12 +191,21 @@ export class DaemonClient {
     }
 
     async _activate(subscription) {
-        if (!this._proxy || subscription.ids.length === 0)
+        // The proxy the call goes through: after destroy() this._proxy is
+        // gone, and the late answer must still be undone on the daemon.
+        const proxy = this._proxy;
+        if (!proxy || subscription.ids.length === 0 || subscription.pending)
             return;
-        const [remoteId] = await this._proxy.SubscribeAsync(subscription.ids, subscription.intervalMs);
-        if (!this._subscriptions.has(subscription)) {
-            // Cancelled while the call was in flight.
-            this._proxy?.UnsubscribeAsync(remoteId).catch(() => {});
+        subscription.pending = true;
+        let remoteId;
+        try {
+            [remoteId] = await proxy.SubscribeAsync(subscription.ids, subscription.intervalMs);
+        } finally {
+            subscription.pending = false;
+        }
+        if (!this._subscriptions.has(subscription) || proxy !== this._proxy) {
+            // Cancelled, or the client destroyed, while the call was in flight.
+            proxy.UnsubscribeAsync(remoteId).catch(() => {});
             return;
         }
         subscription.remoteId = remoteId;
