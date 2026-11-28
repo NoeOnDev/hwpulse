@@ -49,6 +49,14 @@ test('patterns match like pattern_matches', () => {
     assert.ok(!matches('gpu.*', 'cpu.usage'));
 });
 
+test('a compiled pattern answers the same the next time', () => {
+    for (let i = 0; i < 2; i++) {
+        assert.ok(matches('disk.*.temp', 'disk.nvme0n1.temp'));
+        assert.ok(!matches('disk.*.temp', 'diskXnvme0n1Xtemp'), 'dots are literal');
+        assert.ok(!matches('disk.*.temp', 'disk.nvme0n1.temp.max'));
+    }
+});
+
 test('resolve keeps pattern order without duplicates', () => {
     const metrics = [metric('cpu.usage', 'percent'), metric('cpu.package.temp', 'celsius'), metric('gpu.nvidia0.temp', 'celsius')];
     const ids = resolve(['*.temp', 'cpu.*'], metrics).map(m => m.id);

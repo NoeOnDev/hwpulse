@@ -393,7 +393,13 @@ class HwPulseIndicator extends PanelMenu.Button {
             const rules = await this._client.listAlertRules();
             if (this._destroyed)
                 return;
-            this._colours = colourThresholds(rules);
+            // AlertsChanged also means an alert fired or recovered, which
+            // changes no colour: only a changed rule recolours (and lays
+            // out) the panel.
+            const colours = colourThresholds(rules);
+            if (JSON.stringify(colours) === JSON.stringify(this._colours))
+                return;
+            this._colours = colours;
             // Recolour the panel on the next sample even if no text changes
             // (the menu is rebuilt each time it opens).
             for (const item of this._panelItems.values())

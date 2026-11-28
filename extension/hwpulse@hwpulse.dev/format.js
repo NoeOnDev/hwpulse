@@ -219,6 +219,10 @@ export function shortTag(metric) {
     }
 }
 
+/** Compiled wildcard patterns: alertClass() runs on every sample. */
+const PATTERNS = new Map();
+const MAX_PATTERNS = 256;
+
 /**
  * Whether `id` matches `pattern`, where `*` matches any run of characters.
  *
@@ -229,8 +233,16 @@ export function shortTag(metric) {
 export function matches(pattern, id) {
     if (!pattern.includes('*'))
         return pattern === id;
-    const escaped = pattern.split('*').map(part => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&'));
-    return new RegExp(`^${escaped.join('.*')}$`).test(id);
+    let regexp = PATTERNS.get(pattern);
+    if (!regexp) {
+        // A handful of patterns (the rules' and the user's): never many.
+        if (PATTERNS.size >= MAX_PATTERNS)
+            PATTERNS.clear();
+        const escaped = pattern.split('*').map(part => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&'));
+        regexp = new RegExp(`^${escaped.join('.*')}$`);
+        PATTERNS.set(pattern, regexp);
+    }
+    return regexp.test(id);
 }
 
 /**
