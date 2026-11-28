@@ -105,7 +105,13 @@ cleanup() {
             fusermount3 -u -z "$mount" 2>/dev/null || fusermount -u -z "$mount" 2>/dev/null || true
         fi
     done
-    rm -rf --one-file-system "$runtime" 2>/dev/null || true
+    # A mount that was still busy is released a moment later: try again
+    # instead of leaving the directory behind.
+    for _ in 1 2 3 4 5; do
+        rm -rf --one-file-system "$runtime" 2>/dev/null || true
+        [[ -e "$runtime" ]] || break
+        sleep 0.2
+    done
     [[ $keep_logs -eq 1 ]] || rm -rf "$work"
 }
 trap cleanup EXIT
