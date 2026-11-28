@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use hwpulse_proto::{PrivilegedProxy, ProcessInfo};
-use hwpulse_providers::{ProcessScanner, SysRoot};
+use hwpulse_providers::{ProcessScanner, SysRoot, SystemBus};
 use tokio::sync::OnceCell;
 
 use crate::service::lock;
@@ -25,16 +25,18 @@ pub(crate) struct Processes {
     scanner: Mutex<ProcessScanner>,
     /// Bumped by every scan; a release timer only acts if it is unchanged.
     generation: Mutex<u64>,
+    bus: SystemBus,
     privileged: OnceCell<Option<PrivilegedProxy<'static>>>,
     /// Last known state of the "system processes" option; `None`: ask.
     root_enabled: Mutex<Option<bool>>,
 }
 
 impl Processes {
-    pub(crate) fn new(root: SysRoot) -> Self {
+    pub(crate) fn new(root: SysRoot, bus: SystemBus) -> Self {
         Self {
             scanner: Mutex::new(ProcessScanner::new(root)),
             generation: Mutex::new(0),
+            bus,
             privileged: OnceCell::new(),
             root_enabled: Mutex::new(None),
         }
@@ -44,7 +46,7 @@ impl Processes {
     async fn privileged(&self) -> Option<&PrivilegedProxy<'static>> {
         self.privileged
             .get_or_init(|| async {
-                let connection = zbus::Connection::system().await.ok()?;
+                let connection = self.bus.connection().await.ok()?;
                 PrivilegedProxy::new(&connection).await.ok()
             })
             .await

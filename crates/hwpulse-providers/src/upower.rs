@@ -19,7 +19,7 @@ use zbus::fdo::PropertiesProxy;
 use zbus::names::InterfaceName;
 use zbus::{OwnedObjectPath, OwnedVariant};
 
-use crate::{ProviderError, Readings, TextValue, descriptor, is_wanted};
+use crate::{ProviderError, Readings, SystemBus, TextValue, descriptor, is_wanted};
 
 const DEVICE_INTERFACE: &str = "org.freedesktop.UPower.Device";
 const RECONNECT_DELAY: Duration = Duration::from_secs(30);
@@ -105,9 +105,9 @@ const KIND_BATTERY: u32 = 2;
 impl UpowerProvider {
     /// Starts the background task. Metrics appear once UPower answered;
     /// `changes` is notified every time they change.
-    pub fn spawn(changes: Arc<Notify>) -> Self {
+    pub fn spawn(changes: Arc<Notify>, bus: SystemBus) -> Self {
         let shared = Arc::new(Mutex::new(Shared::default()));
-        let task = tokio::spawn(run(Arc::clone(&shared), changes));
+        let task = tokio::spawn(run(Arc::clone(&shared), changes, bus));
         Self {
             shared,
             task,
@@ -403,9 +403,9 @@ impl Device {
 }
 
 /// Keeps the cache in sync with UPower, reconnecting if the service restarts.
-async fn run(shared: Arc<Mutex<Shared>>, changes: Arc<Notify>) {
+async fn run(shared: Arc<Mutex<Shared>>, changes: Arc<Notify>, bus: SystemBus) {
     loop {
-        if let Err(error) = watch(&shared, &changes).await {
+        if let Err(error) = watch(&shared, &changes, &bus).await {
             tracing::warn!(%error, "UPower unavailable; retrying later");
         }
         {
@@ -422,8 +422,12 @@ async fn run(shared: Arc<Mutex<Shared>>, changes: Arc<Notify>) {
     }
 }
 
-async fn watch(shared: &Arc<Mutex<Shared>>, changes: &Arc<Notify>) -> zbus::Result<()> {
-    let connection = zbus::Connection::system().await?;
+async fn watch(
+    shared: &Arc<Mutex<Shared>>,
+    changes: &Arc<Notify>,
+    bus: &SystemBus,
+) -> zbus::Result<()> {
+    let connection = bus.connection().await?;
     let upower = UPowerProxy::new(&connection).await?;
     let mut added = upower.receive_device_added().await?;
     let mut removed = upower.receive_device_removed().await?;

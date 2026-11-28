@@ -207,6 +207,28 @@ pub struct DiscoveryOptions {
     pub privileged: bool,
     /// Notified when a provider's set of metrics changes (hot-plug).
     pub changes: Arc<tokio::sync::Notify>,
+    /// The system bus connection the watchers share.
+    pub system_bus: SystemBus,
+}
+
+/// One connection to the system bus, shared by every watcher that needs
+/// it: one socket and one client of the bus daemon, instead of one each
+/// and a new one on every retry. A connection that closed (the bus
+/// restarted) is replaced on the next call. Clones share the connection.
+#[derive(Debug, Clone, Default)]
+pub struct SystemBus(Arc<tokio::sync::Mutex<Option<zbus::Connection>>>);
+
+impl SystemBus {
+    /// The shared connection, connecting first if there is none.
+    pub async fn connection(&self) -> zbus::Result<zbus::Connection> {
+        let mut shared = self.0.lock().await;
+        if let Some(connection) = shared.as_ref().filter(|c| !c.is_closed()) {
+            return Ok(connection.clone());
+        }
+        let connection = zbus::Connection::system().await?;
+        *shared = Some(connection.clone());
+        Ok(connection)
+    }
 }
 
 /// What [`discover`] found: the providers, and handles for the few things
@@ -286,30 +308,16 @@ pub fn discover(options: &DiscoveryOptions) -> Discovered {
         add(boxed(NvidiaProvider::discover(root)), "nvidia");
     }
     if options.upower {
-        add(
-            Ok(Some(Box::new(UpowerProvider::spawn(Arc::clone(
-                &options.changes,
-            ))))),
-            "upower",
-        );
-    }
-    if options.upower {
-        // UDisks2 and BlueZ live on the system bus like UPower.
-        add(
-            Ok(Some(Box::new(SmartProvider::spawn(Arc::clone(
-                &options.changes,
-            ))))),
-            "smart",
-        );
-        let changes = &options.changes;
-        add(
-            Ok(Some(Box::new(bluetooth::spawn(Arc::clone(changes))))),
-            "bluetooth",
-        );
-        add(
-            Ok(Some(Box::new(firmware::spawn(Arc::clone(changes))))),
-            "firmware",
-        );
+        // UDisks2, BlueZ and fwupd live on the system bus like UPower.
+        let (changes, bus) = (&options.changes, &options.system_bus);
+        let upower = UpowerProvider::spawn(Arc::clone(changes), bus.clone());
+        add(Ok(Some(Box::new(upower))), "upower");
+        let smart = SmartProvider::spawn(Arc::clone(changes), bus.clone());
+        add(Ok(Some(Box::new(smart))), "smart");
+        let bluetooth = bluetooth::spawn(Arc::clone(changes), bus.clone());
+        add(Ok(Some(Box::new(bluetooth))), "bluetooth");
+        let firmware = firmware::spawn(Arc::clone(changes), bus.clone());
+        add(Ok(Some(Box::new(firmware))), "firmware");
         add(
             Ok(Some(Box::new(audio::spawn(Arc::clone(changes))))),
             "audio",
@@ -319,7 +327,8 @@ pub fn discover(options: &DiscoveryOptions) -> Discovered {
         add(Ok(Some(Box::new(provider))), "logitech");
     }
     if options.privileged {
-        let provider = PrivilegedProvider::spawn(Arc::clone(&options.changes));
+        let provider =
+            PrivilegedProvider::spawn(Arc::clone(&options.changes), options.system_bus.clone());
         add(Ok(Some(Box::new(provider))), "privileged");
     }
     if root.is_host() {

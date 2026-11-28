@@ -22,7 +22,7 @@ use zbus::fdo::{ObjectManagerProxy, PropertiesProxy};
 use zbus::names::InterfaceName;
 use zbus::{OwnedObjectPath, OwnedVariant};
 
-use crate::{ProviderError, Readings, descriptor, is_wanted};
+use crate::{ProviderError, Readings, SystemBus, descriptor, is_wanted};
 
 const SERVICE: &str = "org.freedesktop.UDisks2";
 const NVME: &str = "org.freedesktop.UDisks2.NVMe.Controller";
@@ -147,9 +147,9 @@ fn lock(shared: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
 }
 
 impl SmartProvider {
-    pub fn spawn(changes: Arc<Notify>) -> Self {
+    pub fn spawn(changes: Arc<Notify>, bus: SystemBus) -> Self {
         let shared = Arc::new(Mutex::new(Shared::default()));
-        let task = tokio::spawn(run(Arc::clone(&shared), changes));
+        let task = tokio::spawn(run(Arc::clone(&shared), changes, bus));
         Self {
             shared,
             task,
@@ -308,10 +308,10 @@ fn number(value: &OwnedVariant) -> Option<f64> {
     f64::try_from(value).ok()
 }
 
-async fn run(shared: Arc<Mutex<Shared>>, changes: Arc<Notify>) {
+async fn run(shared: Arc<Mutex<Shared>>, changes: Arc<Notify>, bus: SystemBus) {
     let mut logged = false;
     loop {
-        if let Err(error) = watch(&shared, &changes).await {
+        if let Err(error) = watch(&shared, &changes, &bus).await {
             let what = "UDisks2 unavailable; SMART data disabled for now";
             crate::log_unavailable(&mut logged, &error, what);
         }
@@ -328,8 +328,12 @@ async fn run(shared: Arc<Mutex<Shared>>, changes: Arc<Notify>) {
     }
 }
 
-async fn watch(shared: &Arc<Mutex<Shared>>, changes: &Arc<Notify>) -> zbus::Result<()> {
-    let connection = zbus::Connection::system().await?;
+async fn watch(
+    shared: &Arc<Mutex<Shared>>,
+    changes: &Arc<Notify>,
+    bus: &SystemBus,
+) -> zbus::Result<()> {
+    let connection = bus.connection().await?;
     let manager = ObjectManagerProxy::builder(&connection)
         .destination(SERVICE)
         .path("/org/freedesktop/UDisks2")
@@ -466,6 +470,7 @@ pub enum SelfTestError {
 /// Starts a short self-test on the NVMe drive `disk` (`nvme0n1`). UDisks2
 /// asks polkit, which shows the administrator password dialog; the call
 /// returns once the test has started (it then runs for a few minutes).
+/// A rare action: it uses a connection of its own, closed when done.
 pub async fn start_self_test(disk: &str) -> Result<(), SelfTestError> {
     let connection = zbus::Connection::system().await?;
     let manager = ObjectManagerProxy::builder(&connection)

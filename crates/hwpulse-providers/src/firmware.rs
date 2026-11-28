@@ -12,15 +12,16 @@ use hwpulse_core::{Category, Tier, sanitize_segment};
 use tokio::sync::Notify;
 use zbus::{MatchRule, MessageStream, OwnedVariant};
 
+use crate::SystemBus;
 use crate::snapshot::{Entry, Publisher, SnapshotProvider};
 
 const RETRY: Duration = Duration::from_secs(300);
 
-pub(crate) fn spawn(changes: Arc<Notify>) -> SnapshotProvider {
+pub(crate) fn spawn(changes: Arc<Notify>, bus: SystemBus) -> SnapshotProvider {
     SnapshotProvider::spawn("firmware", Tier::Event, changes, |publisher| async move {
         let mut logged = false;
         loop {
-            if let Err(error) = follow(&publisher).await {
+            if let Err(error) = follow(&publisher, &bus).await {
                 let what = "fwupd unavailable; firmware versions disabled for now";
                 crate::log_unavailable(&mut logged, &error, what);
                 publisher.unavailable();
@@ -30,8 +31,8 @@ pub(crate) fn spawn(changes: Arc<Notify>) -> SnapshotProvider {
     })
 }
 
-async fn follow(publisher: &Publisher) -> zbus::Result<()> {
-    let connection = zbus::Connection::system().await?;
+async fn follow(publisher: &Publisher, bus: &SystemBus) -> zbus::Result<()> {
+    let connection = bus.connection().await?;
     let fwupd = zbus::Proxy::new(
         &connection,
         "org.freedesktop.fwupd",

@@ -18,7 +18,7 @@ use hwpulse_proto::{MemoryArrayInfo, MemoryModuleInfo, PrivilegedProxy};
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
-use crate::{ProviderError, Readings, descriptor, is_wanted};
+use crate::{ProviderError, Readings, SystemBus, descriptor, is_wanted};
 
 /// A fetched value older than this is not served: after a pause it would
 /// be the power of minutes ago, shown as current.
@@ -68,10 +68,10 @@ fn lock(shared: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
 impl PrivilegedProvider {
     /// Starts the background task; `changes` is notified once the service
     /// answered (or turned out to be missing).
-    pub fn spawn(changes: Arc<Notify>) -> Self {
+    pub fn spawn(changes: Arc<Notify>, bus: SystemBus) -> Self {
         let shared = Arc::new(Mutex::new(Shared::default()));
         let wake = Arc::new(Notify::new());
-        let task = tokio::spawn(run(Arc::clone(&shared), Arc::clone(&wake), changes));
+        let task = tokio::spawn(run(Arc::clone(&shared), Arc::clone(&wake), changes, bus));
         Self {
             shared,
             wake,
@@ -371,14 +371,14 @@ impl crate::Provider for PrivilegedProvider {
     }
 }
 
-async fn run(shared: Arc<Mutex<Shared>>, wake: Arc<Notify>, changes: Arc<Notify>) {
+async fn run(shared: Arc<Mutex<Shared>>, wake: Arc<Notify>, changes: Arc<Notify>, bus: SystemBus) {
     // Calling the service starts it through D-Bus activation if installed.
     // A failure (the system bus slow at login, the package installed
     // later) is retried, less and less often.
     let mut delay = RETRY_FIRST;
     let mut logged = false;
     let proxy = loop {
-        match describe(&shared).await {
+        match describe(&shared, &bus).await {
             Ok(proxy) => break proxy,
             Err(error) => {
                 let what = "privileged service not available; its metrics are disabled for now";
@@ -409,8 +409,11 @@ async fn run(shared: Arc<Mutex<Shared>>, wake: Arc<Notify>, changes: Arc<Notify>
 }
 
 /// Connects to the service and records what it offers.
-async fn describe(shared: &Mutex<Shared>) -> zbus::Result<PrivilegedProxy<'static>> {
-    let connection = zbus::Connection::system().await?;
+async fn describe(
+    shared: &Mutex<Shared>,
+    bus: &SystemBus,
+) -> zbus::Result<PrivilegedProxy<'static>> {
+    let connection = bus.connection().await?;
     let proxy = PrivilegedProxy::new(&connection).await?;
     let (power_domains, engines, _modules) = proxy.get_capabilities().await?;
     let memory = proxy.get_memory().await.ok();

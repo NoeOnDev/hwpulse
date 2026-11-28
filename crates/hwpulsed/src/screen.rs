@@ -21,8 +21,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures_util::StreamExt;
+use hwpulse_providers::SystemBus;
 use tokio::sync::Notify;
-use zbus::Connection;
 use zbus::OwnedObjectPath;
 
 use crate::service::lock;
@@ -35,10 +35,10 @@ const USER: &str = "/org/freedesktop/login1/user/self";
 const RETRY: Duration = Duration::from_secs(60);
 
 /// Follows the lock state for as long as the daemon runs.
-pub(crate) async fn watch(state: Arc<Mutex<State>>, wake: Arc<Notify>) {
+pub(crate) async fn watch(state: Arc<Mutex<State>>, wake: Arc<Notify>, bus: SystemBus) {
     let mut logged = false;
     loop {
-        if let Err(error) = follow(&state, &wake).await {
+        if let Err(error) = follow(&state, &wake, &bus).await {
             if logged {
                 tracing::debug!(%error, "cannot follow the screen lock; screen taken as unlocked");
             } else {
@@ -51,8 +51,8 @@ pub(crate) async fn watch(state: Arc<Mutex<State>>, wake: Arc<Notify>) {
     }
 }
 
-async fn follow(state: &Mutex<State>, wake: &Notify) -> zbus::Result<()> {
-    let system = Connection::system().await?;
+async fn follow(state: &Mutex<State>, wake: &Notify, bus: &SystemBus) -> zbus::Result<()> {
+    let system = bus.connection().await?;
     let user = zbus::Proxy::new(&system, LOGIND, USER, "org.freedesktop.login1.User").await?;
     let (_, session): (String, OwnedObjectPath) = user.get_property("Display").await?;
     if session.as_str() == "/" {
@@ -93,7 +93,11 @@ mod tests {
     async fn real_lock() {
         let state = Arc::new(Mutex::new(State::new(Vec::new())));
         let wake = Arc::new(Notify::new());
-        let watching = tokio::spawn(watch(Arc::clone(&state), Arc::clone(&wake)));
+        let watching = tokio::spawn(watch(
+            Arc::clone(&state),
+            Arc::clone(&wake),
+            SystemBus::default(),
+        ));
         let deadline = tokio::time::sleep(Duration::from_secs(180));
         tokio::pin!(deadline);
         loop {

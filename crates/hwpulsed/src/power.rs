@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures_util::StreamExt;
+use hwpulse_providers::SystemBus;
 use tokio::sync::Notify;
 
 use crate::service::lock;
@@ -57,9 +58,9 @@ impl PowerState {
 }
 
 /// Follows `OnBattery` forever; `changed` fires on every change.
-pub(crate) async fn watch(power: Arc<Mutex<PowerState>>, changed: Arc<Notify>) {
+pub(crate) async fn watch(power: Arc<Mutex<PowerState>>, changed: Arc<Notify>, bus: SystemBus) {
     loop {
-        if let Err(error) = follow(&power, &changed).await {
+        if let Err(error) = follow(&power, &changed, &bus).await {
             tracing::info!(%error, "UPower unavailable; assuming mains power");
         }
         update(&power, &changed, false);
@@ -67,8 +68,8 @@ pub(crate) async fn watch(power: Arc<Mutex<PowerState>>, changed: Arc<Notify>) {
     }
 }
 
-async fn follow(power: &Mutex<PowerState>, changed: &Notify) -> zbus::Result<()> {
-    let connection = zbus::Connection::system().await?;
+async fn follow(power: &Mutex<PowerState>, changed: &Notify, bus: &SystemBus) -> zbus::Result<()> {
+    let connection = bus.connection().await?;
     let upower = zbus::Proxy::new(
         &connection,
         "org.freedesktop.UPower",
@@ -99,9 +100,13 @@ fn update(power: &Mutex<PowerState>, changed: &Notify, on_battery: bool) {
 }
 
 /// Follows the active power profile forever; `changed` fires on changes.
-pub(crate) async fn watch_profile(power: Arc<Mutex<PowerState>>, changed: Arc<Notify>) {
+pub(crate) async fn watch_profile(
+    power: Arc<Mutex<PowerState>>,
+    changed: Arc<Notify>,
+    bus: SystemBus,
+) {
     loop {
-        if let Err(error) = follow_profile(&power, &changed).await {
+        if let Err(error) = follow_profile(&power, &changed, &bus).await {
             tracing::info!(%error, "power profiles unavailable; ignoring them");
         }
         update_profile(&power, &changed, "");
@@ -109,8 +114,12 @@ pub(crate) async fn watch_profile(power: Arc<Mutex<PowerState>>, changed: Arc<No
     }
 }
 
-async fn follow_profile(power: &Mutex<PowerState>, changed: &Notify) -> zbus::Result<()> {
-    let connection = zbus::Connection::system().await?;
+async fn follow_profile(
+    power: &Mutex<PowerState>,
+    changed: &Notify,
+    bus: &SystemBus,
+) -> zbus::Result<()> {
+    let connection = bus.connection().await?;
     let mut last_error = zbus::Error::Failure("no power profiles service".into());
     for (name, path, interface) in PROFILES {
         let proxy = match zbus::Proxy::new(&connection, name, path, interface).await {

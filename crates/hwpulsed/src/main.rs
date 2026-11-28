@@ -21,7 +21,7 @@ use std::time::Instant;
 use anyhow::{Context, bail};
 use futures_util::StreamExt;
 use hwpulse_proto::{DAEMON_BUS_NAME, DAEMON_OBJECT_PATH};
-use hwpulse_providers::{DiscoveryOptions, SysRoot};
+use hwpulse_providers::{DiscoveryOptions, SysRoot, SystemBus};
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::Notify;
 use tracing_subscriber::EnvFilter;
@@ -108,7 +108,9 @@ async fn run(args: Args) -> anyhow::Result<()> {
         upower: !fixture,
         privileged: !fixture,
         changes: Arc::clone(&changes),
+        system_bus: SystemBus::default(),
     };
+    let system_bus = options.system_bus.clone();
     let process_root = options.root.clone();
     let discovered = hwpulse_providers::discover(&options);
     let logitech = discovered.logitech;
@@ -118,7 +120,7 @@ async fn run(args: Args) -> anyhow::Result<()> {
 
     let (paths, alerts) = start_alerts(fixture, &state);
     let rules_changed = Arc::new(Notify::new());
-    let (power, power_changed) = start_power(fixture, paths.as_ref());
+    let (power, power_changed) = start_power(fixture, paths.as_ref(), &system_bus);
 
     let service = Service {
         state: Arc::clone(&state),
@@ -129,7 +131,7 @@ async fn run(args: Args) -> anyhow::Result<()> {
         power: Arc::clone(&power),
         power_changed: Arc::clone(&power_changed),
         logitech,
-        processes: Arc::new(processes::Processes::new(process_root)),
+        processes: Arc::new(processes::Processes::new(process_root, system_bus.clone())),
     };
     let connection = serve(service).await?;
     tracing::info!(
@@ -138,7 +140,7 @@ async fn run(args: Args) -> anyhow::Result<()> {
         "hwpulsed ready on {DAEMON_BUS_NAME}"
     );
 
-    let bus_closed = spawn_bus_watchers(&connection, &state, &wake, fixture);
+    let bus_closed = spawn_bus_watchers(&connection, &system_bus, &state, &wake, fixture);
 
     let mut terminate = signal(SignalKind::terminate()).context("cannot watch SIGTERM")?;
     let mut interrupt = signal(SignalKind::interrupt()).context("cannot watch SIGINT")?;
@@ -238,7 +240,11 @@ async fn send_samples(
 
 /// Starts following the power source; the saver choice comes from
 /// `daemon.toml` (default: enabled).
-fn start_power(fixture: bool, paths: Option<&Paths>) -> (Arc<Mutex<PowerState>>, Arc<Notify>) {
+fn start_power(
+    fixture: bool,
+    paths: Option<&Paths>,
+    bus: &SystemBus,
+) -> (Arc<Mutex<PowerState>>, Arc<Notify>) {
     let power = Arc::new(Mutex::new(PowerState {
         on_battery: false,
         power_saver: false,
@@ -248,10 +254,15 @@ fn start_power(fixture: bool, paths: Option<&Paths>) -> (Arc<Mutex<PowerState>>,
     }));
     let changed = Arc::new(Notify::new());
     if !fixture {
-        tokio::spawn(power::watch(Arc::clone(&power), Arc::clone(&changed)));
+        tokio::spawn(power::watch(
+            Arc::clone(&power),
+            Arc::clone(&changed),
+            bus.clone(),
+        ));
         tokio::spawn(power::watch_profile(
             Arc::clone(&power),
             Arc::clone(&changed),
+            bus.clone(),
         ));
     }
     (power, changed)
@@ -337,6 +348,7 @@ async fn wait_for_discovery(state: &Mutex<State>, changes: &Notify) {
 /// lock.
 fn spawn_bus_watchers(
     connection: &Connection,
+    system_bus: &SystemBus,
     state: &Arc<Mutex<State>>,
     wake: &Arc<Notify>,
     fixture: bool,
@@ -349,7 +361,11 @@ fn spawn_bus_watchers(
         Arc::clone(&bus_closed),
     ));
     if !fixture {
-        tokio::spawn(screen::watch(Arc::clone(state), Arc::clone(wake)));
+        tokio::spawn(screen::watch(
+            Arc::clone(state),
+            Arc::clone(wake),
+            system_bus.clone(),
+        ));
     }
     bus_closed
 }
