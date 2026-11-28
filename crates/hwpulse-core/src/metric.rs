@@ -151,10 +151,11 @@ fn format_bytes(value: f64, suffix: &str) -> String {
 }
 
 fn format_duration(seconds: f64) -> String {
-    if seconds < 60.0 {
+    // Rounded before splitting: 7180 s is "2 h 0 min", not "1 h 60 min".
+    if seconds.round() < 60.0 {
         return format!("{seconds:.0} s");
     }
-    let minutes = seconds / 60.0;
+    let minutes = (seconds / 60.0).round();
     if minutes < 60.0 {
         return format!("{minutes:.0} min");
     }
@@ -351,6 +352,10 @@ mod tests {
         assert_eq!(Unit::BytesPerSecond.format(1536.0), "1.5 KiB/s");
         assert_eq!(Unit::Bytes.format(512.0), "512 B");
         assert_eq!(Unit::Seconds.format(5400.0), "1 h 30 min");
+        // Rounded before splitting into hours and minutes.
+        assert_eq!(Unit::Seconds.format(7180.0), "2 h 0 min");
+        assert_eq!(Unit::Seconds.format(3580.0), "1 h 0 min");
+        assert_eq!(Unit::Seconds.format(59.6), "1 min");
         assert_eq!(Unit::Count.format(26.0), "26");
         assert_eq!(Unit::Watts.format(19.58), "19.6 W");
         assert_eq!(Unit::Megahertz.format(800.0), "800 MHz");
