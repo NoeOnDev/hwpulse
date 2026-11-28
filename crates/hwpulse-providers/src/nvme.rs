@@ -2,12 +2,13 @@
 
 //! NVMe temperatures from hwmon, read without keeping the SSD awake.
 //!
-//! Reading an NVMe hwmon temperature sends a command to the drive, which
-//! pulls it out of its APST low-power state (measured: ~790 µs per read on
-//! the reference machine). So temperatures are only re-read when
-//! `/proc/diskstats` shows the drive did I/O since the last read (it is
-//! awake anyway), or when the cached value is older than [`MAX_STALE`].
-//! Otherwise the cached value is reported.
+//! Reading an NVMe hwmon temperature sends a command to the drive (one per
+//! sensor), which pulls it out of its APST low-power state (measured:
+//! ~790 µs per read on the reference machine). So a temperature is only
+//! re-read when `/proc/diskstats` shows the drive did I/O since the last
+//! read (it is awake anyway), at most once every [`MIN_GAP`], and only the
+//! sensors someone wants. Otherwise the cached value is reported, however
+//! old: an idle drive is never asked (ADR 0019).
 
 use std::time::{Duration, Instant};
 
@@ -17,8 +18,9 @@ use crate::disk::{of_disk, parse_diskstats};
 use crate::sysfs::{CachedFile, list_dir, parse_sensor_file, read_trimmed};
 use crate::{ProviderError, Readings, SysRoot, any_wanted, descriptor, is_wanted};
 
-/// Longest time a cached temperature is reported without re-reading it.
-const MAX_STALE: Duration = Duration::from_secs(300);
+/// Shortest time between two reads of a drive, whoever asks and however
+/// often (the scheduler reads at once after a new subscription).
+const MIN_GAP: Duration = Duration::from_secs(10);
 
 /// NVMe drive temperatures.
 #[derive(Debug)]
@@ -34,6 +36,8 @@ struct Drive {
     sensors: Vec<Sensor>,
     last_io: Option<u64>,
     last_read: Option<Instant>,
+    /// The drive is missing from `/proc/diskstats` and that was logged.
+    untracked: bool,
 }
 
 #[derive(Debug)]
@@ -104,6 +108,7 @@ impl NvmeTempProvider {
                     sensors,
                     last_io: None,
                     last_read: None,
+                    untracked: false,
                 });
             }
         }
@@ -132,8 +137,18 @@ impl crate::Provider for NvmeTempProvider {
     }
 
     fn read(&mut self, wanted: &[bool], out: &mut Readings) -> Result<(), ProviderError> {
+        self.read_at(Instant::now(), wanted, out)
+    }
+}
+
+impl NvmeTempProvider {
+    fn read_at(
+        &mut self,
+        now: Instant,
+        wanted: &[bool],
+        out: &mut Readings,
+    ) -> Result<(), ProviderError> {
         let text = self.diskstats.read_str()?;
-        let now = Instant::now();
         for drive in &mut self.drives {
             if !any_wanted(wanted, drive.sensors.iter().map(|s| s.index)) {
                 continue;
@@ -141,13 +156,24 @@ impl crate::Provider for NvmeTempProvider {
             let io = parse_diskstats(text)
                 .find(|(name, _)| *name == drive.block)
                 .map(|(_, c)| c.reads + c.writes);
-            let stale = drive
+            if io.is_none() && !drive.untracked {
+                drive.untracked = true;
+                tracing::info!(
+                    block = drive.block,
+                    "drive not in /proc/diskstats; its temperature is read only once"
+                );
+            }
+            let first = drive.last_read.is_none();
+            let due = drive
                 .last_read
-                .is_none_or(|t| now.duration_since(t) >= MAX_STALE);
-            let active = io.is_none() || io != drive.last_io;
-            if stale || active {
+                .is_none_or(|t| now.duration_since(t) >= MIN_GAP);
+            let active = io.is_some() && io != drive.last_io;
+            if due && (first || active) {
+                // One command per sensor: only the wanted ones.
                 for sensor in &mut drive.sensors {
-                    sensor.cached = sensor.file.read_f64().ok().map(|m| m / 1000.0);
+                    if is_wanted(wanted, Some(sensor.index)) {
+                        sensor.cached = sensor.file.read_f64().ok().map(|m| m / 1000.0);
+                    }
                 }
                 drive.last_io = io;
                 drive.last_read = Some(now);
@@ -185,7 +211,7 @@ fn namespace_name(root: &SysRoot, controller: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{ids, read_all, value_of, victus};
+    use crate::test_support::{ids, victus};
 
     #[test]
     fn discovers_reference_ssd() {
@@ -201,8 +227,9 @@ mod tests {
         );
     }
 
-    #[test]
-    fn reads_temperature_once_then_uses_cache_while_idle() {
+    /// One drive with two sensors; returns the temp dir, the hwmon and
+    /// the diskstats paths.
+    fn drive() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
         let dir = tempfile::tempdir().unwrap();
         let root = SysRoot::new(dir.path());
         let hwmon = root.path("/sys/class/hwmon/hwmon3");
@@ -211,27 +238,60 @@ mod tests {
         std::fs::write(hwmon.join("name"), "nvme\n").unwrap();
         std::fs::write(hwmon.join("temp1_label"), "Composite\n").unwrap();
         std::fs::write(hwmon.join("temp1_input"), "40000\n").unwrap();
+        std::fs::write(hwmon.join("temp2_label"), "Sensor 2\n").unwrap();
+        std::fs::write(hwmon.join("temp2_input"), "50000\n").unwrap();
         let stats = root.path("/proc/diskstats");
         std::fs::write(&stats, " 259 0 nvme0n1 10 0 100 0 10 0 100 0 0 0 0\n").unwrap();
+        (dir, hwmon, stats)
+    }
 
-        let mut provider = NvmeTempProvider::discover(&root).unwrap().unwrap();
-        assert_eq!(
-            value_of(&read_all(&mut provider), "disk.nvme0n1.temp"),
-            Some(40.0)
-        );
+    fn temperature(provider: &mut NvmeTempProvider, at: Instant, wanted: &[bool]) -> Vec<f64> {
+        let mut out = Readings::default();
+        provider.read_at(at, wanted, &mut out).unwrap();
+        out.iter().filter_map(|(_, v)| v.as_number()).collect()
+    }
 
-        // No I/O since: the new temperature must not be read (drive asleep).
+    #[test]
+    fn reads_temperature_once_then_uses_cache_while_idle() {
+        let (dir, hwmon, stats) = drive();
+        let mut provider = NvmeTempProvider::discover(&SysRoot::new(dir.path()))
+            .unwrap()
+            .unwrap();
+        let composite = [true, false];
+        let start = Instant::now();
+        assert_eq!(temperature(&mut provider, start, &composite), [40.0]);
+
+        // No I/O since, however long: the drive is never asked again.
         std::fs::write(hwmon.join("temp1_input"), "45000\n").unwrap();
-        assert_eq!(
-            value_of(&read_all(&mut provider), "disk.nvme0n1.temp"),
-            Some(40.0)
-        );
+        let hour = start + Duration::from_secs(3600);
+        assert_eq!(temperature(&mut provider, hour, &composite), [40.0]);
 
         // I/O happened: the drive is awake, so the temperature is refreshed.
         std::fs::write(&stats, " 259 0 nvme0n1 11 0 108 0 10 0 100 0 0 1 0\n").unwrap();
+        let later = hour + Duration::from_secs(10);
+        assert_eq!(temperature(&mut provider, later, &composite), [45.0]);
+    }
+
+    #[test]
+    fn asks_only_for_the_wanted_sensors_and_not_too_often() {
+        let (dir, hwmon, stats) = drive();
+        let mut provider = NvmeTempProvider::discover(&SysRoot::new(dir.path()))
+            .unwrap()
+            .unwrap();
+        let start = Instant::now();
+        assert_eq!(temperature(&mut provider, start, &[true, false]), [40.0]);
+        // Sensor 2 was not asked: it has no value of its own yet.
         assert_eq!(
-            value_of(&read_all(&mut provider), "disk.nvme0n1.temp"),
-            Some(45.0)
+            temperature(&mut provider, start, &[false, true]),
+            Vec::<f64>::new()
         );
+
+        // Busy drive, but read again only after the minimum gap.
+        std::fs::write(hwmon.join("temp1_input"), "45000\n").unwrap();
+        std::fs::write(&stats, " 259 0 nvme0n1 11 0 108 0 10 0 100 0 0 1 0\n").unwrap();
+        let soon = start + Duration::from_secs(2);
+        assert_eq!(temperature(&mut provider, soon, &[true, false]), [40.0]);
+        let later = start + Duration::from_secs(10);
+        assert_eq!(temperature(&mut provider, later, &[true, false]), [45.0]);
     }
 }
