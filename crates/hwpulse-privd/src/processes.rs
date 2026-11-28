@@ -8,7 +8,8 @@
 //! [`STATE_FILE`]. Enabling asks polkit for the administrator password;
 //! after the change the service exits so the next start applies it.
 
-use std::path::Path;
+use std::io::Read;
+use std::path::{Path, PathBuf};
 
 use rustix::thread::{CapabilitySet, CapabilitySets};
 
@@ -66,15 +67,32 @@ pub(crate) fn io_all(proc_root: &Path) -> Vec<(u32, u64, u64)> {
     let Ok(entries) = std::fs::read_dir(proc_root) else {
         return Vec::new();
     };
+    let mut path = PathBuf::new();
+    let mut buffer = [0_u8; 512];
     entries
         .filter_map(Result::ok)
         .filter_map(|entry| {
-            let pid: u32 = entry.file_name().to_str()?.parse().ok()?;
-            let text = std::fs::read_to_string(entry.path().join("io")).ok()?;
-            let (read, write) = parse_io(&text)?;
+            let name = entry.file_name();
+            let pid: u32 = name.to_str()?.parse().ok()?;
+            path.clear();
+            path.push(proc_root);
+            path.push(&name);
+            path.push("io");
+            let (read, write) = parse_io(read_small(&path, &mut buffer)?)?;
             Some((pid, read, write))
         })
         .collect()
+}
+
+/// One `read` of a small procfs file, which hands its record over whole
+/// (`open`, `read`, `close`, without the `statx`, `lseek` and second
+/// `read` of `read_to_string`). `None` if it does not fit.
+fn read_small<'a>(path: &Path, buffer: &'a mut [u8]) -> Option<&'a str> {
+    let n = std::fs::File::open(path).ok()?.read(buffer).ok()?;
+    if n == buffer.len() {
+        return None;
+    }
+    std::str::from_utf8(&buffer[..n]).ok()
 }
 
 fn parse_io(text: &str) -> Option<(u64, u64)> {

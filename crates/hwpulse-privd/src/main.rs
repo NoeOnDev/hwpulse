@@ -117,6 +117,7 @@ async fn serve(sources: Sources) -> anyhow::Result<()> {
         last_call: Arc::clone(&last_call),
         root_processes,
         restart: Arc::clone(&restart),
+        io_cache: Mutex::new(None),
     };
     let _connection = zbus::connection::Builder::system()
         .serve_at(PRIVILEGED_OBJECT_PATH, service)

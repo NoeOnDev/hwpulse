@@ -8,6 +8,8 @@
 //! windows of at least [`MIN_WINDOW`], far too coarse for that attack.
 
 use std::collections::BTreeMap;
+use std::fs::File;
+use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -18,7 +20,8 @@ pub(crate) const MIN_WINDOW: Duration = Duration::from_secs(1);
 struct Zone {
     /// Stable name exposed on D-Bus (`package`, `cores`, `uncore`, `platform`).
     name: &'static str,
-    energy: PathBuf,
+    /// `energy_uj`, opened once and re-read from offset 0.
+    energy: File,
     /// Value at which the counter wraps to 0, in µJ.
     range_uj: u64,
     previous: Option<(u64, Instant)>,
@@ -61,9 +64,12 @@ impl Rapl {
             if zones.iter().any(|z: &Zone| z.name == name) {
                 continue; // a second package: report the first only
             }
+            let Ok(energy) = File::open(dir.join("energy_uj")) else {
+                continue;
+            };
             zones.push(Zone {
                 name,
-                energy: dir.join("energy_uj"),
+                energy,
                 range_uj,
                 previous: None,
                 watts: None,
@@ -85,9 +91,7 @@ impl Rapl {
             let due = zone
                 .previous
                 .is_none_or(|(_, at)| now.duration_since(at) >= MIN_WINDOW);
-            if due
-                && let Some(energy) = read_trimmed(&zone.energy).and_then(|v| v.parse::<u64>().ok())
-            {
+            if due && let Some(energy) = read_counter(&zone.energy) {
                 if let Some((before, at)) = zone.previous {
                     let elapsed = now.duration_since(at).as_secs_f64();
                     zone.watts = Some(joules(before, energy, zone.range_uj) / elapsed);
@@ -122,6 +126,18 @@ fn zone_name(kernel: &str) -> Option<&'static str> {
         "dram" => Some("dram"),
         _ => None,
     }
+}
+
+/// Reads a counter from a file kept open: sysfs regenerates it on every
+/// read at offset 0, so one `pread` does, without `open` and `close`.
+fn read_counter(file: &File) -> Option<u64> {
+    let mut buffer = [0_u8; 32];
+    let n = file.read_at(&mut buffer, 0).ok()?;
+    std::str::from_utf8(buffer.get(..n)?)
+        .ok()?
+        .trim()
+        .parse()
+        .ok()
 }
 
 fn read_trimmed(path: &Path) -> Option<String> {

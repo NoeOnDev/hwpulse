@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use hwpulse_proto::{MemoryArrayInfo, MemoryModuleInfo};
 use tokio::sync::Notify;
@@ -36,7 +36,17 @@ pub(crate) struct Service {
     pub(crate) root_processes: bool,
     /// Fired after the option changed: exit, so the next start applies it.
     pub(crate) restart: Arc<Notify>,
+    /// The last disk I/O scan of every process, and when it was made.
+    pub(crate) io_cache: Mutex<Option<(Instant, ProcessIo)>>,
 }
+
+/// `(pid, read_bytes, write_bytes)` of every process that can be read.
+type ProcessIo = Vec<(u32, u64, u64)>;
+
+/// Calls within this time of a process I/O scan get that scan again: a
+/// client asking in a loop costs at most one scan a second, not one per
+/// call (the daemon asks every 2 s).
+const IO_CACHE: Duration = Duration::from_secs(1);
 
 /// Asks polkit whether `sender` may perform `action`; polkit shows the
 /// password dialog in the caller's session if needed.
@@ -130,7 +140,16 @@ impl Service {
         if !self.root_processes {
             return Vec::new();
         }
-        processes::io_all(Path::new("/proc"))
+        let now = Instant::now();
+        let mut cache = lock(&self.io_cache);
+        match cache.as_ref() {
+            Some((at, list)) if now.duration_since(*at) < IO_CACHE => list.clone(),
+            _ => {
+                let list = processes::io_all(Path::new("/proc"));
+                *cache = Some((now, list.clone()));
+                list
+            }
+        }
     }
 
     /// Enables (administrator password, through polkit) or disables reading
