@@ -147,6 +147,17 @@ impl Client {
     }
 
     /// Fires whenever the set of metrics changes (hot-plug).
+    /// One item each time the daemon gets a new owner on the bus (it
+    /// restarted); its departure alone yields nothing.
+    pub(crate) async fn restarts(&self) -> zbus::Result<impl Stream<Item = ()> + use<>> {
+        Ok(self
+            .proxy
+            .inner()
+            .receive_owner_changed()
+            .await?
+            .filter_map(|owner| std::future::ready(owner.map(|_| ()))))
+    }
+
     pub(crate) async fn metrics_changed(&self) -> zbus::Result<impl Stream<Item = ()> + use<>> {
         Ok(self.proxy.receive_metrics_changed().await?.map(|_| ()))
     }

@@ -266,7 +266,7 @@ pub(crate) struct Page {
     sleepers: HashMap<String, String>,
     /// Device sections (`net.wlo1` → heading and cards), hidden while the
     /// network interface is disconnected.
-    sections: HashMap<String, (gtk::Label, gtk::FlowBox)>,
+    sections: HashMap<String, (gtk::Label, gtk::FlowBox, bool)>,
     /// Overview cards and the page each one opens.
     targets: Rc<Vec<(gtk::FlowBoxChild, PageKind)>>,
     overview: Option<gtk::FlowBox>,
@@ -583,9 +583,9 @@ impl Page {
                 .build();
             self.content.append(&heading);
             self.content.append(&flow);
-            if headed {
-                self.sections.insert(key, (heading, flow));
-            }
+            // Kept even without a heading: a single interface that goes
+            // down hides its charts too.
+            self.sections.insert(key, (heading, flow, headed));
         }
         for (group, flow) in tile_groups {
             self.content.append(
@@ -710,11 +710,11 @@ impl Page {
                 set_text(&detail.value, &value_text(&detail.metric, Some(value)));
                 // A disconnected network interface hides its charts.
                 if let Some(base) = id.strip_suffix(".state")
-                    && let Some((heading, flow)) = self.sections.get(base)
+                    && let Some((heading, flow, headed)) = self.sections.get(base)
                     && let Value::Text(state) = value
                 {
                     let connected = &**state != "Desconectado";
-                    heading.set_visible(connected);
+                    heading.set_visible(connected && *headed);
                     flow.set_visible(connected);
                 }
                 // No second test while one runs.

@@ -46,10 +46,12 @@ fn main() -> glib::ExitCode {
     // A second launch (e.g. from the panel menu) reaches this instance: it
     // presents the open window, on the requested page if there is one.
     app.connect_command_line(|app, command_line| {
+        // The environment of the launch that sent the command line, not
+        // this (first) instance's.
         let page = requested_page(&command_line.arguments()).or_else(|| {
-            std::env::var("HWPULSE_PAGE")
-                .ok()
-                .and_then(|name| PageKind::from_slug(&name))
+            command_line
+                .getenv("HWPULSE_PAGE")
+                .and_then(|name| PageKind::from_slug(name.as_str()))
         });
         window::present(app, page);
         glib::ExitCode::SUCCESS

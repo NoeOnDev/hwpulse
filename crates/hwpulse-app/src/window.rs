@@ -530,6 +530,7 @@ async fn start(window: Rc<MainWindow>) {
     }
     glib::spawn_future_local(listen_samples(Rc::downgrade(&window), client.clone()));
     glib::spawn_future_local(listen_changes(Rc::downgrade(&window), client.clone()));
+    glib::spawn_future_local(listen_restarts(Rc::downgrade(&window), client.clone()));
     glib::spawn_future_local(listen_power(Rc::downgrade(&window), client));
     window.rebuild_sidebar();
     let requested = window.state.borrow_mut().requested.take();
@@ -553,6 +554,10 @@ async fn show(window: Rc<MainWindow>, kind: PageKind, title: &'static str) {
     let Some(client) = client else { return };
     if let Some(id) = previous {
         client.unsubscribe(id).await.ok();
+    }
+    // Another page was chosen meanwhile: it is that one's to show.
+    if window.state.borrow().generation != generation {
+        return;
     }
     window.state.borrow_mut().processes = None;
     if kind == PageKind::Processes {
@@ -647,7 +652,7 @@ async fn add_peripheral_settings(window: Rc<MainWindow>, page: Rc<Page>, generat
 
 /// Moves the visible page's subscription to the new refresh interval.
 async fn resubscribe(window: Rc<MainWindow>) {
-    let (client, subscription, page, generation, paused) = {
+    let (client, subscription, page, generation, paused, processes) = {
         let mut state = window.state.borrow_mut();
         state.generation += 1;
         (
@@ -656,8 +661,15 @@ async fn resubscribe(window: Rc<MainWindow>) {
             state.page.clone(),
             state.generation,
             state.paused,
+            state.processes.clone(),
         )
     };
+    // The Processes page polls instead of subscribing: the new generation
+    // stopped its loop, so it starts again.
+    if !paused && let Some(view) = processes {
+        glib::spawn_future_local(poll_processes(Rc::downgrade(&window), view, generation));
+        return;
+    }
     let Some(client) = client else { return };
     if let Some(id) = subscription {
         client.unsubscribe(id).await.ok();
@@ -847,6 +859,32 @@ async fn export(window: Rc<MainWindow>) {
             glib::g_warning!("hwpulse", "cannot export: {error}");
             window.toast("No se pudo guardar el archivo");
         }
+    }
+}
+
+/// The daemon restarted (an upgrade, systemd after a crash): its
+/// subscriptions are gone, so the page subscribes again, and the metrics
+/// are listed again.
+async fn listen_restarts(window: Weak<MainWindow>, client: Client) {
+    let Ok(mut restarts) = client.restarts().await else {
+        return;
+    };
+    while restarts.next().await.is_some() {
+        let Some(window) = window.upgrade() else {
+            break;
+        };
+        let Ok(metrics) = client.metrics().await else {
+            continue;
+        };
+        {
+            let mut state = window.state.borrow_mut();
+            state.metrics = metrics;
+            // That id belonged to the daemon that left.
+            state.subscription = None;
+        }
+        let current = window.state.borrow().current;
+        window.rebuild_sidebar();
+        window.select(current);
     }
 }
 

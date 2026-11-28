@@ -480,6 +480,10 @@ async fn watch(
     let subscription = daemon.subscribe(&ids, interval).await?;
     let mut interrupt = signal(SignalKind::interrupt())?;
     let mut terminate = signal(SignalKind::terminate())?;
+    // Samples pause with a locked screen and stretch on battery: a long
+    // silence is reported, not taken for a dead daemon.
+    let quiet = Duration::from_millis(u64::from(interval) * 4).max(Duration::from_secs(30));
+    let mut silent = false;
 
     loop {
         tokio::select! {
@@ -488,6 +492,7 @@ async fn watch(
                 if args.id != subscription {
                     continue;
                 }
+                silent = false;
                 let mut out = BufWriter::new(io::stdout().lock());
                 // Clear the screen and move to the top-left corner.
                 write!(out, "\x1b[2J\x1b[H")?;
@@ -497,8 +502,13 @@ async fn watch(
             }
             _ = interrupt.recv() => break,
             _ = terminate.recv() => break,
-            () = tokio::time::sleep(Duration::from_secs(30)) => {
-                bail!("no data from the daemon for 30 s");
+            () = tokio::time::sleep(quiet), if !silent => {
+                silent = true;
+                writeln!(
+                    io::stderr(),
+                    "Sin datos del daemon desde hace {} s (¿pantalla bloqueada?); esperando…",
+                    quiet.as_secs()
+                )?;
             }
         }
     }
