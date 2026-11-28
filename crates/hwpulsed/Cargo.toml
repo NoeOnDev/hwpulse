@@ -64,6 +64,8 @@ assets = [
     ["../../extension/hwpulse@hwpulse.dev/metadata.json", "usr/share/gnome-shell/extensions/hwpulse@hwpulse.dev/", "644"],
     ["../../extension/hwpulse@hwpulse.dev/stylesheet.css", "usr/share/gnome-shell/extensions/hwpulse@hwpulse.dev/", "644"],
     ["../../extension/hwpulse@hwpulse.dev/icons/hicolor/scalable/status/*.svg", "usr/share/gnome-shell/extensions/hwpulse@hwpulse.dev/icons/hicolor/scalable/status/", "644"],
+    ["../hwpulse-app/icons/hicolor/scalable/status/*.svg", "usr/share/icons/hicolor/scalable/status/", "644"],
+    ["../hwpulse-app/icons/CREDITS.md", "usr/share/doc/hwpulse/icons-CREDITS.md", "644"],
     ["../../extension/hwpulse@hwpulse.dev/schemas/*.gschema.xml", "usr/share/glib-2.0/schemas/", "644"],
     ["../../packaging/gsettings/dev.hwpulse.HwPulse.gschema.xml", "usr/share/glib-2.0/schemas/", "644"],
     ["../../README.md", "usr/share/doc/hwpulse/", "644"],

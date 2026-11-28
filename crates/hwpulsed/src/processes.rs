@@ -110,6 +110,8 @@ impl Processes {
                     row.write_rate.unwrap_or(-1.0),
                     row.gpu.unwrap_or(-1.0),
                     row.vram.unwrap_or(0),
+                    row.ppid,
+                    row.app.unwrap_or_default(),
                 )
             })
             .collect()

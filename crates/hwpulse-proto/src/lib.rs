@@ -88,10 +88,27 @@ pub type PeripheralSettingInfo = (
 );
 
 /// `(pid, name, user, cpu %, rss bytes, read B/s, write B/s, GPU %, VRAM
-/// bytes)` as returned by `GetProcesses`. Rates are `-1` when unknown
-/// (another user's process without the system processes option), GPU is
-/// `-1` when the process does not use it.
-pub type ProcessInfo = (u32, String, String, f64, u64, f64, f64, f64, u64);
+/// bytes, parent pid, application)` as returned by `GetProcesses`. Rates
+/// are `-1` when unknown (another user's process without the system
+/// processes option), GPU is `-1` when the process does not use it.
+///
+/// The application is the one the process's systemd unit is named after
+/// (ADR 0016): a desktop file id, sometimes with its launcher before it
+/// (`org.gnome.Nautilus`, `gnome-org.gnome.Nautilus`, `firefox_firefox`
+/// for a snap), or empty when the unit names none (a terminal tab).
+pub type ProcessInfo = (
+    u32,
+    String,
+    String,
+    f64,
+    u64,
+    f64,
+    f64,
+    f64,
+    u64,
+    u32,
+    String,
+);
 
 /// `(rule, metric, text)` as returned by `GetActiveAlerts`.
 pub type ActiveAlertInfo = (String, String, String);

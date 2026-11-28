@@ -44,6 +44,11 @@ pub struct ProcessRow {
     pub gpu: Option<f64>,
     /// VRAM in bytes; `None` when the process holds none.
     pub vram: Option<u64>,
+    /// Parent process (0 for those the kernel starts).
+    pub ppid: u32,
+    /// The application the process's systemd unit is named after (see
+    /// [`unit_app`]); `None` when the unit names none.
+    pub app: Option<String>,
 }
 
 /// Counters remembered between scans.
@@ -55,12 +60,17 @@ struct Previous {
     io: Option<(u64, u64)>,
     /// Full name when `comm` was cut short (read once per process).
     name: Option<String>,
+    /// Application of the process's unit, read on its first two scans: a
+    /// launcher moves a process to its own unit just after starting it.
+    app: Option<String>,
+    app_settled: bool,
 }
 
 /// Parsed `/proc/<pid>/stat`.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Stat {
     pub(crate) name: String,
+    pub(crate) ppid: u32,
     pub(crate) flags: u64,
     pub(crate) cpu_ticks: u64,
     pub(crate) start: u64,
@@ -78,6 +88,7 @@ pub(crate) fn parse_stat(text: &str) -> Option<Stat> {
     let field = |n: usize| fields.get(n - 3).and_then(|f| f.parse::<u64>().ok());
     Some(Stat {
         name,
+        ppid: u32::try_from(field(4)?).ok()?,
         flags: field(9)?,
         cpu_ticks: field(14)? + field(15)?,
         start: field(22)?,
@@ -93,6 +104,104 @@ pub(crate) fn parse_io(text: &str) -> Option<(u64, u64)> {
             .and_then(|v| v.trim().parse().ok())
     };
     Some((value("read_bytes:")?, value("write_bytes:")?))
+}
+
+/// The application a process belongs to according to its systemd unit,
+/// from `/proc/<pid>/cgroup`. Desktops start each application in a unit
+/// named after it, and its helper processes stay there:
+///
+/// - `app[-<launcher>]-<id>-<random>.scope` and
+///   `app[-<launcher>]-<id>[@<random>].service` (GNOME, KDE, Flatpak):
+///   `app-gnome-org.gnome.Nautilus-4242.scope` → `gnome-org.gnome.Nautilus`.
+///   The launcher is optional and looks like part of the name, so it is
+///   kept: the client tries the whole name and what follows its first `-`.
+/// - `snap.<package>.<app>-<uuid>.scope` → `<package>_<app>`, the name of
+///   the snap's desktop file.
+/// - `dbus-<bus>-<name>@<n>.service` (D-Bus activation) → `<name>`.
+/// - Any other service of the applications' slice (`app.slice`) → its
+///   name (`gnome-terminal-server.service` → `gnome-terminal-server`).
+///
+/// Nothing else names an application: other scopes (a terminal tab, a
+/// login session) and the services of the session itself. The desktop
+/// shell is one of those, and what it starts without a unit of its own
+/// stays in its unit without being part of it.
+pub(crate) fn unit_app(cgroup: &str) -> Option<String> {
+    // cgroup v2: a single "0::/path" line.
+    let path = cgroup.lines().find_map(|line| line.strip_prefix("0::"))?;
+    let unit = path.rsplit('/').next()?;
+    let (stem, scope) = match unit.strip_suffix(".scope") {
+        Some(stem) => (stem, true),
+        None => (unit.strip_suffix(".service")?, false),
+    };
+    let app = if let Some(rest) = stem.strip_prefix("app-") {
+        if scope {
+            without_random(rest)?
+        } else {
+            without_instance(rest)
+        }
+    } else if let Some(rest) = stem.strip_prefix("snap.") {
+        return snap_app(rest);
+    } else if let Some(rest) = stem.strip_prefix("dbus-") {
+        without_instance(rest.split_once('-')?.1)
+    } else if scope || !path.contains("/app.slice/") {
+        return None;
+    } else {
+        without_instance(stem)
+    };
+    let app = unescape_unit(app);
+    (!app.is_empty()).then_some(app)
+}
+
+/// `name@instance` → `name`.
+fn without_instance(name: &str) -> &str {
+    name.split_once('@').map_or(name, |(name, _)| name)
+}
+
+/// `name-random` → `name`.
+fn without_random(name: &str) -> Option<&str> {
+    name.rsplit_once('-').map(|(name, _)| name)
+}
+
+/// `firefox.firefox-<uuid>` (after `snap.`) → `firefox_firefox`.
+fn snap_app(rest: &str) -> Option<String> {
+    const UUID_LEN: usize = 36;
+    let (package, app) = rest.split_once('.')?;
+    // The instance id follows the app name after a `-` (or a `.` in
+    // older snapd).
+    let app = match app.len().checked_sub(UUID_LEN + 1) {
+        Some(cut)
+            if app.is_char_boundary(cut)
+                && matches!(app.as_bytes().get(cut), Some(b'-' | b'.'))
+                && app[cut + 1..]
+                    .bytes()
+                    .all(|b| b.is_ascii_hexdigit() || b == b'-') =>
+        {
+            &app[..cut]
+        }
+        _ => app,
+    };
+    (!package.is_empty() && !app.is_empty()).then(|| format!("{package}_{app}"))
+}
+
+/// Undoes systemd's unit name escaping: `\x2d` → `-`.
+fn unescape_unit(name: &str) -> String {
+    let bytes = name.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let escaped = (bytes[i] == b'\\' && bytes.get(i + 1) == Some(&b'x'))
+            .then(|| name.get(i + 2..i + 4))
+            .flatten()
+            .and_then(|hex| u8::from_str_radix(hex, 16).ok());
+        if let Some(byte) = escaped {
+            out.push(byte);
+            i += 4;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// Reads a small file into `buffer`, reusing its allocation.
@@ -262,6 +371,13 @@ impl ProcessScanner {
                     .and_then(|cmdline| full_name(&stat.name, &cmdline)),
                 None => None,
             };
+            let (app, app_settled) = match before {
+                Some(p) if p.app_settled => (p.app.clone(), true),
+                seen => (
+                    read_into(&dir.join("cgroup"), &mut buffer).and_then(unit_app),
+                    seen.is_some(),
+                ),
+            };
             current.insert(
                 pid,
                 Previous {
@@ -269,6 +385,8 @@ impl ProcessScanner {
                     cpu_ticks: stat.cpu_ticks,
                     io,
                     name: name.clone(),
+                    app: app.clone(),
+                    app_settled,
                 },
             );
             rows.push(ProcessRow {
@@ -285,6 +403,8 @@ impl ProcessScanner {
                 write_rate,
                 gpu: gpu.get(&pid).copied(),
                 vram: vram.get(&pid).copied(),
+                ppid: stat.ppid,
+                app,
             });
         }
         self.previous = current;
@@ -360,6 +480,7 @@ mod tests {
                     250 50 0 0 20 0 30 0 987654 123456789 5120 18446744073709551615";
         let stat = parse_stat(line).unwrap();
         assert_eq!(stat.name, "Web Content (x)");
+        assert_eq!(stat.ppid, 1);
         assert_eq!(stat.cpu_ticks, 300);
         assert_eq!(stat.start, 987_654);
         assert_eq!(stat.rss_pages, 5120);
@@ -387,6 +508,76 @@ mod tests {
             None
         );
         assert_eq!(full_name("abc", b""), None);
+    }
+
+    #[test]
+    fn applications_from_systemd_units() {
+        let app = |unit: &str| {
+            unit_app(&format!(
+                "0::/user.slice/user-1000.slice/user@1000.service/app.slice/{unit}\n"
+            ))
+        };
+        // GNOME: launcher and id, dashes of the id escaped.
+        assert_eq!(
+            app("app-gnome-org.gnome.Nautilus-4242.scope").as_deref(),
+            Some("gnome-org.gnome.Nautilus")
+        );
+        assert_eq!(
+            app(r"app-gnome-org.gnome.Evolution\x2dalarm\x2dnotify-9.scope").as_deref(),
+            Some("gnome-org.gnome.Evolution-alarm-notify")
+        );
+        // No launcher.
+        assert_eq!(
+            app("app-com.anthropic.Claude-14026.scope").as_deref(),
+            Some("com.anthropic.Claude")
+        );
+        assert_eq!(
+            app("app-flatpak-org.mozilla.firefox-77.scope").as_deref(),
+            Some("flatpak-org.mozilla.firefox")
+        );
+        // Services: an instance, D-Bus activation, a plain one.
+        assert_eq!(
+            app("app-org.gnome.Terminal@abc.service").as_deref(),
+            Some("org.gnome.Terminal")
+        );
+        assert_eq!(
+            app("dbus-:1.2-org.gnome.Nautilus@0.service").as_deref(),
+            Some("org.gnome.Nautilus")
+        );
+        assert_eq!(
+            app("app-org.gnome.Terminal.slice/gnome-terminal-server.service").as_deref(),
+            Some("gnome-terminal-server")
+        );
+        // The session's own services are not applications.
+        assert_eq!(
+            unit_app(
+                "0::/user.slice/user-1000.slice/user@1000.service/session.slice/\
+                 org.gnome.Shell@x11.service\n"
+            ),
+            None
+        );
+        assert_eq!(unit_app("0::/system.slice/cups.service\n"), None);
+        // Snaps: the name of their desktop file.
+        assert_eq!(
+            app("snap.firefox.firefox-7d0f2a3b-1111-2222-3333-444455556666.scope").as_deref(),
+            Some("firefox_firefox")
+        );
+        assert_eq!(
+            app("snap.snap-store.ubuntu-software.7d0f2a3b-1111-2222-3333-444455556666.scope")
+                .as_deref(),
+            Some("snap-store_ubuntu-software")
+        );
+        // A terminal tab, a login session, a slice: no application.
+        assert_eq!(app("vte-spawn-0a1b.scope"), None);
+        assert_eq!(
+            unit_app("0::/user.slice/user-1000.slice/session-2.scope\n"),
+            None
+        );
+        assert_eq!(unit_app("0::/user.slice\n"), None);
+        assert_eq!(unit_app("0::/\n"), None);
+        // cgroup v1 only: nothing to read.
+        assert_eq!(unit_app("12:pids:/user.slice\n"), None);
+        assert_eq!(unit_app(""), None);
     }
 
     #[test]

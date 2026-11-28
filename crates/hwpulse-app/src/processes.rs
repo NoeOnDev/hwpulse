@@ -3,7 +3,8 @@
 //! The Processes page (ADR 0012): the busiest processes, refreshed every
 //! 2 s while the page is on screen, with a search box, columns that sort
 //! when their heading is clicked, the icon of the application each
-//! process belongs to, and the switch for the system processes' disk I/O.
+//! process belongs to (ADR 0016), and the switch for the system processes'
+//! disk I/O.
 
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
@@ -75,42 +76,212 @@ fn matches_query(p: &ProcessInfo, query: &str) -> bool {
         || p.0.to_string().starts_with(query)
 }
 
-/// The names a process of an application may run under: the executable,
-/// the desktop id (`org.gnome.Nautilus` → `nautilus`) and its first word
-/// (`brave-browser` → `brave`), all in lower case.
-fn app_keys(executable: &str, desktop_id: &str) -> Vec<String> {
+/// The names a process of an application may run under, in lower case,
+/// and whether each is only a guess: the executable and the desktop id
+/// (`org.gnome.Nautilus` → `nautilus`) are its names; the first word of
+/// the id (`brave-browser` → `brave`) is a guess.
+fn app_keys(executable: &str, desktop_id: &str) -> Vec<(String, bool)> {
     let mut keys = Vec::new();
     let exe = executable
         .rsplit('/')
         .next()
         .unwrap_or(executable)
         .to_lowercase();
-    keys.push(exe);
+    keys.push((exe, false));
     let id = desktop_id.trim_end_matches(".desktop").to_lowercase();
     let last = id.rsplit('.').next().unwrap_or(&id).to_owned();
     if let Some((first, _)) = last.split_once('-') {
-        keys.push(first.to_owned());
+        keys.push((first.to_owned(), true));
     }
-    keys.push(last);
-    keys.retain(|k| !k.is_empty());
+    keys.push((last, false));
+    keys.retain(|(key, _)| !key.is_empty());
     keys
 }
 
-/// Icons of the installed applications by the names their processes use.
-fn app_icons() -> HashMap<String, gio::Icon> {
-    let mut icons = HashMap::new();
+/// How good an application's claim to a process name is; the smallest
+/// wins. A name beats a guess, and then the shortest desktop id: the
+/// application itself (`brave-browser`) rather than one of its variants
+/// (a web app installed from it, `brave-<id>-Default`).
+type Claim = (bool, usize, String);
+
+/// Icon of a well-known command-line tool, which no installed application
+/// stands for: language runtimes, their build tools, databases, shells.
+/// The `hwpulse-tool-*` icons ship with the app (see its `icons/`
+/// directory and `CREDITS.md`); the terminal comes from the icon theme.
+///
+/// The name is the first word of the process's (`npm exec …` → `npm`),
+/// and versioned binaries count (`python3.12`, `php8.4`, `php-fpm8.4`).
+fn tool_icon(name: &str) -> Option<&'static str> {
+    let name = name.split_whitespace().next()?.to_lowercase();
+    // "python3.12" → "python", "php-fpm8.4" → "php-fpm".
+    let base = name.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
+    Some(match base {
+        "python" | "pip" | "ipython" | "uvicorn" | "gunicorn" => "hwpulse-tool-python-symbolic",
+        "php" | "php-fpm" | "php-cgi" | "composer" => "hwpulse-tool-php-symbolic",
+        "node" | "nodejs" | "npm" | "npx" | "yarn" | "pnpm" => "hwpulse-tool-node-symbolic",
+        "go" | "gopls" | "gofmt" | "dlv" => "hwpulse-tool-go-symbolic",
+        "java" | "javac" | "jshell" => "hwpulse-tool-java-symbolic",
+        "cargo" | "rustc" | "rustup" | "rustfmt" | "rust-analyzer" | "clippy-driver" => {
+            "hwpulse-tool-rust-symbolic"
+        }
+        "docker" | "dockerd" | "docker-proxy" | "docker-compose" => "hwpulse-tool-docker-symbolic",
+        "mysql" | "mysqld" | "mysqld_safe" => "hwpulse-tool-mysql-symbolic",
+        "mariadb" | "mariadbd" => "hwpulse-tool-mariadb-symbolic",
+        "postgres" | "postmaster" | "psql" => "hwpulse-tool-postgresql-symbolic",
+        "ffmpeg" | "ffprobe" | "ffplay" => "hwpulse-tool-ffmpeg-symbolic",
+        "bash" | "zsh" | "sh" | "fish" | "dash" | "ksh" | "tmux" => "utilities-terminal-symbolic",
+        _ => return None,
+    })
+}
+
+/// What stands for a process in the list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Shown<'a, T> {
+    /// An installed application, and how the process relates to it.
+    App(&'a T, Belongs),
+    /// A well-known tool, by the name of its icon.
+    Tool(&'static str),
+}
+
+/// How a process relates to the application whose icon it shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Belongs {
+    /// It is the application: it runs under its name.
+    Is,
+    /// It runs under it: a helper process, or something started from it
+    /// (a compiler in an editor's terminal). Its icon is dimmed.
+    Under,
+}
+
+/// How far up its ancestors a process looks for an application.
+const MAX_ANCESTORS: usize = 16;
+
+/// The installed applications, by the ways a process is matched to one.
+/// `T` is what is kept of each (its icon).
+#[derive(Debug)]
+struct AppTable<T> {
+    /// Applications shown in the menus, by the names their processes use
+    /// (see [`app_keys`]).
+    shown: HashMap<String, (Claim, T)>,
+    /// The same for the hidden ones (helpers, interpreters, services): a
+    /// weaker hint than the process's own unit.
+    hidden: HashMap<String, (Claim, T)>,
+    /// Every application by its desktop file id, in lower case.
+    by_id: HashMap<String, T>,
+}
+
+impl<T> Default for AppTable<T> {
+    fn default() -> Self {
+        Self {
+            shown: HashMap::new(),
+            hidden: HashMap::new(),
+            by_id: HashMap::new(),
+        }
+    }
+}
+
+impl<T: Clone> AppTable<T> {
+    fn add(&mut self, executable: &str, desktop_id: &str, shown: bool, value: &T) {
+        let names = if shown {
+            &mut self.shown
+        } else {
+            &mut self.hidden
+        };
+        let id = desktop_id.trim_end_matches(".desktop").to_lowercase();
+        for (key, guess) in app_keys(executable, desktop_id) {
+            let claim = (guess, id.len(), id.clone());
+            // The best claim to a name keeps it, whatever the order the
+            // applications are listed in.
+            if names.get(&key).is_none_or(|(held, _)| claim < *held) {
+                names.insert(key, (claim, value.clone()));
+            }
+        }
+        if !id.is_empty() {
+            self.by_id.entry(id).or_insert_with(|| value.clone());
+        }
+    }
+
+    /// The application a systemd unit is named after: the daemon sends
+    /// `org.gnome.Nautilus`, or `gnome-org.gnome.Nautilus` when the unit
+    /// also names its launcher.
+    fn by_unit(&self, unit_app: &str) -> Option<&T> {
+        if unit_app.is_empty() {
+            return None;
+        }
+        let unit_app = unit_app.to_lowercase();
+        self.by_id.get(&unit_app).or_else(|| {
+            let (_launcher, id) = unit_app.split_once('-')?;
+            self.by_id.get(id)
+        })
+    }
+
+    /// What says most about a process on its own, strongest first: it is
+    /// named like an application of the menus (it *is* that application,
+    /// even when started from another one's terminal); its systemd unit
+    /// belongs to an application (its helper processes, and whatever is
+    /// run from it, under any name); it is named like a hidden application.
+    fn own<'a>(&'a self, name: &str, unit_app: &str) -> Option<(&'a T, Belongs)> {
+        let name = name.to_lowercase();
+        let named = |names: &'a HashMap<String, (Claim, T)>| {
+            names.get(&name).map(|(_, app)| (app, Belongs::Is))
+        };
+        named(&self.shown)
+            .or_else(|| self.by_unit(unit_app).map(|app| (app, Belongs::Under)))
+            .or_else(|| named(&self.hidden))
+    }
+
+    /// What stands for process `pid`. What the process *is* comes before
+    /// whose it is: an application of the menus by its name, then a
+    /// well-known tool (`php` started by an editor is PHP), and only then
+    /// the application it runs under.
+    fn shown(&self, pid: u32, processes: &HashMap<u32, &ProcessInfo>) -> Option<Shown<'_, T>> {
+        let process = processes.get(&pid)?;
+        if let Some((_, app)) = self.shown.get(&process.1.to_lowercase()) {
+            return Some(Shown::App(app, Belongs::Is));
+        }
+        tool_icon(&process.1).map(Shown::Tool).or_else(|| {
+            self.resolve(pid, processes)
+                .map(|(app, belongs)| Shown::App(app, belongs))
+        })
+    }
+
+    /// The application of process `pid`: its own, or that of the closest
+    /// ancestor in the same unit. That covers what the unit does not: the
+    /// helpers of a browser started from a terminal tab, which have their
+    /// own names and share the tab's unit.
+    fn resolve(&self, pid: u32, processes: &HashMap<u32, &ProcessInfo>) -> Option<(&T, Belongs)> {
+        let mut process = processes.get(&pid)?;
+        for generation in 0..MAX_ANCESTORS {
+            if let Some((app, belongs)) = self.own(&process.1, &process.10) {
+                let belongs = if generation == 0 {
+                    belongs
+                } else {
+                    Belongs::Under
+                };
+                return Some((app, belongs));
+            }
+            let parent = processes.get(&process.9)?;
+            if parent.0 == process.0 || parent.10 != process.10 {
+                return None;
+            }
+            process = parent;
+        }
+        None
+    }
+}
+
+/// The installed applications that have an icon.
+fn app_table() -> AppTable<gio::Icon> {
+    let mut table = AppTable::default();
     for info in gio::AppInfo::all() {
         let Some(icon) = info.icon() else { continue };
         let executable = info
             .executable()
             .map_or_else(String::new, |path| path.to_string_lossy().into_owned());
         let id = info.id().map_or_else(String::new, |s| s.to_string());
-        for key in app_keys(&executable, &id) {
-            // The first application to claim a name keeps it.
-            icons.entry(key).or_insert_with(|| icon.clone());
-        }
+        table.add(&executable, &id, info.should_show(), &icon);
     }
-    icons
+    table
 }
 
 pub(crate) struct ProcessesView {
@@ -126,7 +297,7 @@ pub(crate) struct ProcessesView {
     descending: Cell<bool>,
     last: RefCell<Vec<ProcessInfo>>,
     /// Built on first use: listing the applications takes a few ms.
-    app_icons: OnceCell<HashMap<String, gio::Icon>>,
+    apps: OnceCell<AppTable<gio::Icon>>,
     client: Client,
     toasts: adw::ToastOverlay,
 }
@@ -230,7 +401,7 @@ impl ProcessesView {
             sort_column: Cell::new(DEFAULT_SORT),
             descending: Cell::new(true),
             last: RefCell::new(Vec::new()),
-            app_icons: OnceCell::new(),
+            apps: OnceCell::new(),
             client,
             toasts,
         });
@@ -347,20 +518,17 @@ impl ProcessesView {
         }
     }
 
-    fn icon_for(&self, name: &str) -> Option<gio::Icon> {
-        self.app_icons
-            .get_or_init(app_icons)
-            .get(&name.to_lowercase())
-            .cloned()
-    }
-
     /// Filters and sorts the last list and fills the rows.
     fn render(&self) {
         let query = self.search.text().trim().to_lowercase();
         let column = self.sort_column.get();
-        let mut list: Vec<ProcessInfo> = self
-            .last
-            .borrow()
+        let all = self.last.borrow();
+        // Every process, not only the ones that match: an icon may come
+        // from an ancestor that is not listed.
+        let by_pid: HashMap<u32, &ProcessInfo> = all.iter().map(|p| (p.0, p)).collect();
+        let apps = self.apps.get_or_init(app_table);
+        let theme = gtk::IconTheme::for_display(&self.root.display());
+        let mut list: Vec<ProcessInfo> = all
             .iter()
             .filter(|p| matches_query(p, &query))
             .cloned()
@@ -375,19 +543,29 @@ impl ProcessesView {
         });
         for (index, labels) in self.cells.iter().enumerate() {
             let icon = &self.icons[index];
-            let Some((pid, name, user, cpu, rss, read, write, gpu, vram)) = list.get(index) else {
+            let Some((pid, name, user, cpu, rss, read, write, gpu, vram, ..)) = list.get(index)
+            else {
                 icon.set_visible(false);
                 for label in labels {
                     label.set_visible(false);
                 }
                 continue;
             };
-            // Dimmed when generic, so the applications stand out.
-            if let Some(gicon) = self.icon_for(name) {
-                icon.set_from_gicon(&gicon);
+            // Full colour for what the process is (an application or a
+            // known tool); dimmed for the application it only runs under
+            // and for the generic icon.
+            let shown = apps
+                .shown(*pid, &by_pid)
+                // A tool icon that is not installed is no icon.
+                .filter(|shown| !matches!(shown, Shown::Tool(name) if !theme.has_icon(name)));
+            match shown {
+                Some(Shown::App(gicon, _)) => icon.set_from_gicon(gicon),
+                Some(Shown::Tool(name)) => icon.set_icon_name(Some(name)),
+                None => icon.set_icon_name(Some(GENERIC_ICON)),
+            }
+            if matches!(shown, Some(Shown::App(_, Belongs::Is) | Shown::Tool(_))) {
                 icon.remove_css_class("dim-label");
             } else {
-                icon.set_icon_name(Some(GENERIC_ICON));
                 icon.add_css_class("dim-label");
             }
             icon.set_visible(true);
@@ -432,7 +610,118 @@ mod tests {
     use super::*;
 
     fn process(pid: u32, name: &str, user: &str, cpu: f64) -> ProcessInfo {
-        (pid, name.into(), user.into(), cpu, 0, -1.0, -1.0, -1.0, 0)
+        (
+            pid,
+            name.into(),
+            user.into(),
+            cpu,
+            0,
+            -1.0,
+            -1.0,
+            -1.0,
+            0,
+            1,
+            String::new(),
+        )
+    }
+
+    /// `(pid, name, parent, unit application)`.
+    fn family(list: &[(u32, &str, u32, &str)]) -> Vec<ProcessInfo> {
+        list.iter()
+            .map(|&(pid, name, ppid, app)| {
+                let mut p = process(pid, name, "noe", 0.0);
+                p.9 = ppid;
+                p.10 = app.into();
+                p
+            })
+            .collect()
+    }
+
+    fn table() -> AppTable<&'static str> {
+        let mut table = AppTable::default();
+        table.add("/usr/bin/firefox", "firefox.desktop", true, &"firefox");
+        table.add("/usr/bin/code", "code.desktop", true, &"code");
+        table.add("nautilus", "org.gnome.Nautilus.desktop", true, &"files");
+        table.add(
+            "/usr/bin/python3.12",
+            "python3.12.desktop",
+            false,
+            &"python",
+        );
+        table.add("gnome-shell", "org.gnome.Shell.desktop", false, &"shell");
+        table.add(
+            "/snap/bin/spotify",
+            "spotify_spotify.desktop",
+            true,
+            &"spotify",
+        );
+        table
+    }
+
+    #[test]
+    fn icons_by_name_unit_and_ancestor() {
+        let table = table();
+        let list = family(&[
+            (1, "systemd", 0, ""),
+            (10, "gnome-shell", 1, "org.gnome.Shell"),
+            // Started by the desktop: one unit for the application.
+            (20, "nautilus", 1, "gnome-org.gnome.Nautilus"),
+            (30, "firefox", 1, "gnome-firefox"),
+            (31, "Web Content", 30, "gnome-firefox"),
+            // A script run by an application: the unit, not the interpreter.
+            (40, "code", 1, "gnome-code"),
+            (41, "python3.12", 40, "gnome-code"),
+            // The same browser started from VS Code's terminal is itself.
+            (42, "firefox", 40, "gnome-code"),
+            // A snap whose process is not named like its desktop file.
+            (50, "spotify-bin", 1, "spotify_spotify"),
+            // A terminal tab: its unit names no application.
+            (60, "gnome-terminal-", 1, "gnome-terminal-server"),
+            (61, "bash", 60, ""),
+            (62, "firefox", 61, ""),
+            (63, "Isolated Web Co", 62, ""),
+            (64, "python3.12", 61, ""),
+            (65, "vim", 61, ""),
+        ]);
+        let by_pid: HashMap<u32, &ProcessInfo> = list.iter().map(|p| (p.0, p)).collect();
+        let icon = |pid: u32| {
+            table
+                .resolve(pid, &by_pid)
+                .map(|(app, belongs)| (*app, belongs))
+        };
+        let (is, under) = (Belongs::Is, Belongs::Under);
+        assert_eq!(icon(10), Some(("shell", under)));
+        assert_eq!(icon(20), Some(("files", is)));
+        assert_eq!(icon(30), Some(("firefox", is)));
+        assert_eq!(icon(31), Some(("firefox", under)), "a helper, by its unit");
+        assert_eq!(
+            icon(41),
+            Some(("code", under)),
+            "the unit before a hidden name"
+        );
+        assert_eq!(
+            icon(42),
+            Some(("firefox", is)),
+            "a shown name before the unit"
+        );
+        assert_eq!(icon(50), Some(("spotify", under)));
+        assert_eq!(icon(62), Some(("firefox", is)));
+        assert_eq!(
+            icon(63),
+            Some(("firefox", under)),
+            "a helper, by its parent"
+        );
+        assert_eq!(
+            icon(64),
+            Some(("python", is)),
+            "a hidden name, with no unit"
+        );
+        // Nothing to go by: the shell and the editor of a terminal tab do
+        // not take the icon of another unit's process.
+        assert_eq!(icon(61), None);
+        assert_eq!(icon(65), None);
+        assert_eq!(icon(1), None);
+        assert_eq!(icon(999), None);
     }
 
     #[test]
@@ -466,14 +755,113 @@ mod tests {
     }
 
     #[test]
+    fn well_known_tools() {
+        assert_eq!(tool_icon("python3"), Some("hwpulse-tool-python-symbolic"));
+        assert_eq!(
+            tool_icon("python3.12"),
+            Some("hwpulse-tool-python-symbolic")
+        );
+        assert_eq!(tool_icon("php"), Some("hwpulse-tool-php-symbolic"));
+        assert_eq!(tool_icon("php-fpm8.4"), Some("hwpulse-tool-php-symbolic"));
+        assert_eq!(
+            tool_icon("npm exec @playw"),
+            Some("hwpulse-tool-node-symbolic")
+        );
+        assert_eq!(tool_icon("gopls"), Some("hwpulse-tool-go-symbolic"));
+        assert_eq!(tool_icon("mysqld"), Some("hwpulse-tool-mysql-symbolic"));
+        assert_eq!(tool_icon("dockerd"), Some("hwpulse-tool-docker-symbolic"));
+        assert_eq!(tool_icon("zsh"), Some("utilities-terminal-symbolic"));
+        // Not these: another project (containerd), a name that only
+        // starts alike, nothing at all.
+        assert_eq!(tool_icon("containerd"), None);
+        assert_eq!(tool_icon("phpstorm"), None);
+        assert_eq!(tool_icon("gnome-shell"), None);
+        assert_eq!(tool_icon(""), None);
+    }
+
+    #[test]
+    fn what_a_process_is_comes_before_whose_it_is() {
+        let mut table = table();
+        table.add("/usr/bin/docker", "docker.desktop", true, &"docker desktop");
+        let list = family(&[
+            (40, "code", 1, "gnome-code"),
+            // Tools started by an application: themselves, not its helpers.
+            (41, "php", 40, "gnome-code"),
+            (42, "gopls", 40, "gnome-code"),
+            // No identity of its own: the application it runs under.
+            (43, "MainThread", 40, "gnome-code"),
+            // An application named like a tool keeps its own icon.
+            (50, "docker", 1, "gnome-docker"),
+            // A shell is a tool; what it runs does not inherit from it.
+            (60, "bash", 1, ""),
+            (61, "sleep", 60, ""),
+        ]);
+        let by_pid: HashMap<u32, &ProcessInfo> = list.iter().map(|p| (p.0, p)).collect();
+        let shown = |pid: u32| table.shown(pid, &by_pid);
+        assert_eq!(shown(40), Some(Shown::App(&"code", Belongs::Is)));
+        assert_eq!(shown(41), Some(Shown::Tool("hwpulse-tool-php-symbolic")));
+        assert_eq!(shown(42), Some(Shown::Tool("hwpulse-tool-go-symbolic")));
+        assert_eq!(shown(43), Some(Shown::App(&"code", Belongs::Under)));
+        assert_eq!(shown(50), Some(Shown::App(&"docker desktop", Belongs::Is)));
+        assert_eq!(shown(60), Some(Shown::Tool("utilities-terminal-symbolic")));
+        assert_eq!(shown(61), None);
+    }
+
+    #[test]
     fn application_names() {
+        let keys = |executable: &str, id: &str| app_keys(executable, id);
         assert_eq!(
-            app_keys("/usr/bin/brave-browser-stable", "brave-browser.desktop"),
-            ["brave-browser-stable", "brave", "brave-browser"]
+            keys("/usr/bin/brave-browser-stable", "brave-browser.desktop"),
+            [
+                ("brave-browser-stable".to_owned(), false),
+                ("brave".to_owned(), true),
+                ("brave-browser".to_owned(), false)
+            ]
         );
         assert_eq!(
-            app_keys("nautilus", "org.gnome.Nautilus.desktop"),
-            ["nautilus", "nautilus"]
+            keys("nautilus", "org.gnome.Nautilus.desktop"),
+            [
+                ("nautilus".to_owned(), false),
+                ("nautilus".to_owned(), false)
+            ]
         );
+    }
+
+    #[test]
+    fn the_best_claim_to_a_name_wins() {
+        // Whatever the order: a web app installed from the browser also
+        // guesses "brave", and a variant shares the executable.
+        for reversed in [false, true] {
+            let mut entries = [
+                (
+                    "/opt/brave/brave-browser",
+                    "brave-kippjfof-Default.desktop",
+                    "web app",
+                ),
+                (
+                    "/usr/bin/brave-browser-stable",
+                    "brave-browser.desktop",
+                    "brave",
+                ),
+                ("gnome-software", "org.gnome.Software.desktop", "software"),
+                (
+                    "gnome-software",
+                    "gnome-software-local-file.desktop",
+                    "variant",
+                ),
+            ];
+            if reversed {
+                entries.reverse();
+            }
+            let mut table = AppTable::default();
+            for (executable, id, value) in entries {
+                table.add(executable, id, true, &value);
+            }
+            let named = |name: &str| table.own(name, "").map(|(app, _)| *app);
+            assert_eq!(named("brave"), Some("brave"));
+            assert_eq!(named("gnome-software"), Some("software"));
+            // An exact name is not displaced by a guess.
+            assert_eq!(named("brave-browser"), Some("brave"));
+        }
     }
 }

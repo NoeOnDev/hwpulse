@@ -20,6 +20,9 @@ extension_dir="${XDG_DATA_HOME:-$HOME/.local/share}/gnome-shell/extensions/$uuid
 apps_dir="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 desktop_file="$apps_dir/dev.hwpulse.HwPulse.desktop"
 schemas_dir="${XDG_DATA_HOME:-$HOME/.local/share}/glib-2.0/schemas"
+# The app's own icons (tools of the process list), in the user's icon theme.
+icons_src="$repo_root/crates/hwpulse-app/icons/hicolor/scalable/status"
+icons_dir="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/scalable/status"
 app_schema="dev.hwpulse.HwPulse.gschema.xml"
 
 if [[ "${1:-}" == "--uninstall" ]]; then
@@ -28,7 +31,7 @@ if [[ "${1:-}" == "--uninstall" ]]; then
     systemctl --user stop hwpulsed.service 2>/dev/null || true
     rm -f "$bin_dir/hwpulsed" "$bin_dir/hwpulse" "$bin_dir/hwpulse-app" "$desktop_file" \
         "$unit_dir/hwpulsed.service" "$dbus_dir/dev.hwpulse.Daemon.service" "$extension_dir" \
-        "$schemas_dir/$app_schema"
+        "$schemas_dir/$app_schema" "$icons_dir"/hwpulse-tool-*-symbolic.svg
     [[ -d "$schemas_dir" ]] && glib-compile-schemas "$schemas_dir"
     systemctl --user daemon-reload
     echo "HwPulse development build removed."
@@ -53,6 +56,8 @@ glib-compile-schemas "$extension_src/schemas"
 mkdir -p "$schemas_dir"
 install -m 0644 "$repo_root/packaging/gsettings/$app_schema" "$schemas_dir/"
 glib-compile-schemas "$schemas_dir"
+mkdir -p "$icons_dir"
+install -m 0644 "$icons_src"/*.svg "$icons_dir/"
 mkdir -p "$(dirname "$extension_dir")"
 if [[ -e "$extension_dir" && ! -L "$extension_dir" ]]; then
     echo "$extension_dir exists and is not a link to this repository; leaving it alone." >&2

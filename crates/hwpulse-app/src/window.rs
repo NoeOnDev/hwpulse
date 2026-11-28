@@ -89,10 +89,11 @@ fn add_icon_paths(display: &gdk::Display) {
         .map(|dir| dir.join(extension))
         .collect();
     if cfg!(debug_assertions) {
-        candidates.push(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../extension/hwpulse@hwpulse.dev/icons"),
-        );
+        let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        candidates.push(manifest.join("../../extension/hwpulse@hwpulse.dev/icons"));
+        // The app's own icons (well-known tools of the process list),
+        // installed in the system's icon theme otherwise.
+        candidates.push(manifest.join("icons"));
     }
     for dir in candidates.into_iter().filter(|d| d.is_dir()) {
         theme.add_search_path(dir);

@@ -17,3 +17,6 @@ Cada decisión importante se documenta en un archivo numerado con su contexto, l
 | [0011](0011-peripheral-settings.md) | Cambiar ajustes de los periféricos Logitech | Aceptada |
 | [0012](0012-processes.md) | Vista de procesos y E/S de los procesos del sistema | Aceptada |
 | [0013](0013-power-saver-profile.md) | El perfil "Ahorro de energía" también activa el modo batería | Aceptada |
+| [0014](0014-ui-coherence.md) | Coherencia de la interfaz: colores de aviso, gráficas lentas y procesos | Aceptada |
+| [0015](0015-chart-design.md) | Diseño de las gráficas de la app | Aceptada |
+| [0016](0016-process-applications.md) | A qué aplicación pertenece cada proceso | Aceptada |

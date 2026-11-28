@@ -368,7 +368,7 @@ async fn top(
         "{:>7} {:<16} {:<10} {:>7} {:>10} {:>11} {:>11} {:>5} {:>10}",
         "PID", "NAME", "USER", "CPU", "MEMORY", "READ", "WRITE", "GPU", "VRAM"
     )?;
-    for (pid, name, user, cpu, rss, read, write, gpu, vram) in rows.into_iter().take(count) {
+    for (pid, name, user, cpu, rss, read, write, gpu, vram, _, _) in rows.into_iter().take(count) {
         let gpu = if gpu < 0.0 {
             "—".to_owned()
         } else {
