@@ -77,7 +77,7 @@ Estas reglas salen de mediciones reales en este equipo (coste por lectura: `core
 1. **Nunca lanzar procesos** (`nvidia-smi`, `smartctl`, `sensors`…). Solo archivos, librerías y D-Bus.
 2. **Abrir cada archivo de `/sys` y `/proc` una sola vez** y releerlo desde el principio en cada ciclo.
 3. **Usar eventos antes que consultar**: UPower, BlueZ, NetworkManager, PipeWire, fwupd, UDisks2 y udev.
-4. **Una sola alarma por nivel**, con `timerfd` y *timer slack* para que el kernel la agrupe con otras.
+4. **Una sola alarma por nivel**, con `timerfd` y *timer slack* para que el kernel la agrupe con otras. Todos los plazos caen en una misma rejilla, para que suscripciones distintas compartan despertar.
 5. **Leer solo lo suscrito**: si nadie mira una métrica, no se lee.
 6. **No despertar dispositivos** ([ADR 0019](adr/0019-hardware-left-alone.md)):
    - GPU y demás dispositivos con *runtime PM*: nada mientras duermen (`suspended`, `suspending`, `resuming`); despiertos e inactivos, como mucho una lectura por periodo de autosuspensión, para que puedan dormirse.
@@ -89,7 +89,7 @@ Estas reglas salen de mediciones reales en este equipo (coste por lectura: `core
 8. **Sin reservas de memoria por ciclo** en el camino caliente; búferes reutilizados.
 9. **Un mensaje D-Bus por ciclo y cliente**, con todos los valores juntos.
 10. **Prioridad baja** en systemd: `Nice=10`, `IOSchedulingClass=idle`, `MemoryMax`.
-11. **Auto-medición**: cada proveedor registra cuánto tarda en leer. Si supera su presupuesto, el planificador lo baja de nivel y la app lo muestra.
+11. **Auto-medición**: cada proveedor registra cuánto tarda en leer. Si supera su presupuesto cinco lecturas seguidas, el planificador lo lee a la mitad de ritmo hasta que vuelve a ser rápido, y lo anota en el registro.
 
 **Presupuesto del daemon:** menos del 0,5 % de un núcleo de media con la barra activa, y menos de 12 MB de RAM sin NVML (eran 10 MB hasta el [ADR 0006](adr/0006-alerts.md)).
 
@@ -104,7 +104,7 @@ Estas reglas salen de mediciones reales en este equipo (coste por lectura: `core
 | `event` | — | Señales D-Bus y udev |
 | `once` | — | Inventario al arrancar y al conectar dispositivos |
 
-Modificadores: **con batería** todo sube un nivel; **con la pantalla bloqueada** se pausan los niveles `fast` y `bar`.
+Modificadores: **con batería** todo sube un nivel; **con la pantalla bloqueada** se retienen todas las suscripciones de los clientes y solo se leen las alertas ([ADR 0020](adr/0020-no-reads-nobody-needs.md)).
 
 ## Fuentes de datos
 
