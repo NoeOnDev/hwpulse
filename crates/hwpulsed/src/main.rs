@@ -97,6 +97,7 @@ fn main() -> anyhow::Result<()> {
 }
 
 async fn run(args: Args) -> anyhow::Result<()> {
+    ensure_not_running().await?;
     let changes = Arc::new(Notify::new());
     let fixture = args.sysroot.is_some();
     let options = DiscoveryOptions {
@@ -319,6 +320,26 @@ async fn wait_for_discovery(state: &Mutex<State>, changes: &Notify) {
         }
     }
     lock(state).refresh();
+}
+
+/// Fails if another daemon owns the bus name already. Checked before
+/// touching any device: a second daemon must stop here, not after reading
+/// every device, or a restart loop (systemd retries a failed start) would
+/// query the hardware, Logitech devices included, every few seconds (ADR
+/// 0019). The name is still claimed atomically later; this only spares the
+/// discovery.
+async fn ensure_not_running() -> anyhow::Result<()> {
+    let connection = Connection::session()
+        .await
+        .context("cannot connect to the session bus")?;
+    let bus = zbus::fdo::DBusProxy::new(&connection).await?;
+    if bus
+        .name_has_owner(BusName::try_from(DAEMON_BUS_NAME)?)
+        .await?
+    {
+        anyhow::bail!("{DAEMON_BUS_NAME} is already owned on the session bus (already running?)");
+    }
+    Ok(())
 }
 
 /// Cancels the subscriptions of clients that disconnect from the bus, so a

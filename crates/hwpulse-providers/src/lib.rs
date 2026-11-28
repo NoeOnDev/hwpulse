@@ -65,6 +65,38 @@ pub use sysfs::SysRoot;
 pub use system::SystemProvider;
 pub use upower::UpowerProvider;
 
+/// Logs that a watched service is unavailable: at info the first time,
+/// then at debug, so a service that stays away (no fwupd, no PipeWire)
+/// does not add a journal line, which reaches the SSD, every retry.
+pub(crate) fn log_unavailable(already: &mut bool, error: &dyn std::fmt::Display, what: &str) {
+    if *already {
+        tracing::debug!(%error, "{what}");
+    } else {
+        tracing::info!(%error, "{what}");
+        *already = true;
+    }
+}
+
+/// Calls a method of a desktop service without starting it. Where a
+/// service is not running, HwPulse must not be the reason it runs:
+/// bluetoothd would power the Bluetooth adapter on, fwupd would probe every
+/// device, udisksd would start polling SMART (ADR 0019). A service that is
+/// not there answers `ServiceUnknown`, and the watcher retries later.
+pub(crate) async fn call_no_start<B, R>(
+    proxy: &zbus::Proxy<'_>,
+    method: &str,
+    body: &B,
+) -> zbus::Result<R>
+where
+    B: zbus::export::serde::ser::Serialize + zbus::DynamicType,
+    R: for<'d> zbus::wire::DynamicDeserialize<'d>,
+{
+    proxy
+        .call_with_flags(method, zbus::proxy::MethodFlags::NO_AUTO_START, body)
+        .await?
+        .ok_or_else(|| zbus::Error::Failure(format!("{method}: no reply")))
+}
+
 /// A source of metrics.
 ///
 /// The daemon calls [`Provider::read`] only when at least one of the

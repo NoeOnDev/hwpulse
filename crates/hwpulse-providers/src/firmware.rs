@@ -18,9 +18,11 @@ const RETRY: Duration = Duration::from_secs(300);
 
 pub(crate) fn spawn(changes: Arc<Notify>) -> SnapshotProvider {
     SnapshotProvider::spawn("firmware", Tier::Event, changes, |publisher| async move {
+        let mut logged = false;
         loop {
             if let Err(error) = follow(&publisher).await {
-                tracing::info!(%error, "fwupd unavailable; firmware versions disabled for now");
+                let what = "fwupd unavailable; firmware versions disabled for now";
+                crate::log_unavailable(&mut logged, &error, what);
                 publisher.unavailable();
             }
             tokio::time::sleep(RETRY).await;
@@ -44,7 +46,8 @@ async fn follow(publisher: &Publisher) -> zbus::Result<()> {
         .build()?;
     let mut signals = MessageStream::for_match_rule(rule, &connection, None).await?;
     loop {
-        let devices: Vec<HashMap<String, OwnedVariant>> = fwupd.call("GetDevices", &()).await?;
+        let devices: Vec<HashMap<String, OwnedVariant>> =
+            crate::call_no_start(&fwupd, "GetDevices", &()).await?;
         publisher.publish(entries(&devices));
         // DeviceAdded/Removed/Changed: firmware updated or device plugged.
         if signals.next().await.is_none() {

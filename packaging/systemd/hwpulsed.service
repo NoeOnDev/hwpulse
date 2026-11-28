@@ -6,6 +6,10 @@
 Description=HwPulse hardware monitor
 PartOf=graphical-session.target
 After=graphical-session.target
+# A daemon that keeps failing at start must not be retried for good: each
+# start reads the hardware (ADR 0019). Three starts in five minutes at most.
+StartLimitIntervalSec=5min
+StartLimitBurst=3
 
 [Service]
 Type=dbus

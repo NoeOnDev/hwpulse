@@ -309,9 +309,11 @@ fn number(value: &OwnedVariant) -> Option<f64> {
 }
 
 async fn run(shared: Arc<Mutex<Shared>>, changes: Arc<Notify>) {
+    let mut logged = false;
     loop {
         if let Err(error) = watch(&shared, &changes).await {
-            tracing::info!(%error, "UDisks2 unavailable; SMART data disabled for now");
+            let what = "UDisks2 unavailable; SMART data disabled for now";
+            crate::log_unavailable(&mut logged, &error, what);
         }
         {
             let mut state = lock(&shared);
@@ -414,7 +416,8 @@ async fn scan(
     connection: &zbus::Connection,
     manager: &ObjectManagerProxy<'_>,
 ) -> zbus::Result<BTreeMap<String, Drive>> {
-    let objects = manager.get_managed_objects().await?;
+    let objects: ManagedObjects =
+        crate::call_no_start(manager.inner(), "GetManagedObjects", &()).await?;
     let mut drives = BTreeMap::new();
     for (drive_path, name) in nvme_blocks(&objects) {
         let Some(drive_interfaces) = objects.get(&drive_path) else {

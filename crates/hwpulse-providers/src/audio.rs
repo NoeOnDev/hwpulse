@@ -72,9 +72,11 @@ pub(crate) fn spawn(changes: Arc<Notify>) -> SnapshotProvider {
         .name("hwpulse-audio".into())
         .spawn(move || {
             pw::init();
+            let mut logged = false;
             loop {
                 if let Err(error) = run(&publisher) {
-                    tracing::info!(%error, "PipeWire unavailable; audio metrics disabled for now");
+                    let what = "PipeWire unavailable; audio metrics disabled for now";
+                    crate::log_unavailable(&mut logged, &error, what);
                 }
                 publisher.unavailable();
                 std::thread::sleep(RETRY);

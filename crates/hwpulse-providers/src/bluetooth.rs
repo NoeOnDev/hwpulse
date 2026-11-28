@@ -25,9 +25,11 @@ type Properties = HashMap<String, OwnedVariant>;
 /// Starts watching BlueZ.
 pub(crate) fn spawn(changes: Arc<Notify>) -> SnapshotProvider {
     SnapshotProvider::spawn("bluetooth", Tier::Event, changes, |publisher| async move {
+        let mut logged = false;
         loop {
             if let Err(error) = follow(&publisher).await {
-                tracing::info!(%error, "BlueZ unavailable; Bluetooth metrics disabled for now");
+                let what = "BlueZ unavailable; Bluetooth metrics disabled for now";
+                crate::log_unavailable(&mut logged, &error, what);
                 publisher.unavailable();
             }
             tokio::time::sleep(RETRY).await;
@@ -52,7 +54,8 @@ async fn follow(publisher: &Publisher) -> zbus::Result<()> {
     let mut added = manager.receive_interfaces_added().await?;
     let mut removed = manager.receive_interfaces_removed().await?;
     loop {
-        let objects = manager.get_managed_objects().await?;
+        let objects: zbus::fdo::ManagedObjects =
+            crate::call_no_start(manager.inner(), "GetManagedObjects", &()).await?;
         let objects: Vec<(String, HashMap<String, Properties>)> = objects
             .into_iter()
             .map(|(path, interfaces)| {
