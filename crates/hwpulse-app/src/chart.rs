@@ -188,7 +188,25 @@ fn tick_label(unit: Unit, value: f64, top: f64) -> String {
                 format!("{ghz:.1} GHz")
             }
         }
+        // Rates start at zero and go up in powers of two: whole numbers.
+        Unit::BytesPerSecond => unit.format(value).replacen(".0 ", " ", 1),
         _ => unit.format(value),
+    }
+}
+
+/// Width reserved for the numbers of a scale, in average characters: room
+/// for its longest usual label ("512 MiB/s", "10000 RPM", "100 %"), whose
+/// spaces and dots are narrower than that average. The column keeps that
+/// width whatever the data, so a scale that changes (KiB/s to MiB/s) never
+/// makes the card wider and the page reflow, and the plots of the cards of
+/// one kind are as wide as each other.
+fn tick_chars(unit: Unit) -> i32 {
+    match unit {
+        Unit::Percent | Unit::Watts | Unit::Volts | Unit::Amperes => 5,
+        Unit::Celsius => 6,
+        Unit::Megahertz | Unit::Dbm => 7,
+        Unit::Rpm | Unit::Bytes | Unit::MegabitsPerSecond | Unit::WattHours => 9,
+        _ => 8,
     }
 }
 
@@ -332,13 +350,19 @@ impl Chart {
             .build();
         for tick in &ticks {
             tick.set_xalign(0.0);
+            tick.set_width_chars(tick_chars(unit));
         }
         scale.set_start_widget(Some(&ticks[0]));
         scale.set_center_widget(Some(&ticks[1]));
         scale.set_end_widget(Some(&ticks[2]));
+        // The middle label keeps its distance from the other two however
+        // narrow the plot gets.
         let time = gtk::CenterBox::new();
+        let half = caption(&ago_label(WINDOW_SECONDS / 2));
+        half.set_margin_start(8);
+        half.set_margin_end(8);
         time.set_start_widget(Some(&caption(&ago_label(WINDOW_SECONDS))));
-        time.set_center_widget(Some(&caption(&ago_label(WINDOW_SECONDS / 2))));
+        time.set_center_widget(Some(&half));
         time.set_end_widget(Some(&caption("ahora")));
 
         let area = gtk::DrawingArea::builder()
@@ -373,8 +397,15 @@ impl Chart {
         root.attach(&area, 0, 0, 1, 1);
         root.attach(&scale, 1, 0, 1, 1);
         root.attach(&time, 0, 1, 1, 1);
+        // The readout comes and goes under the pointer, so it must not ask
+        // the card for room: a card that grows reflows the page and takes
+        // the chart from under the pointer, which hides the readout, and
+        // round again. It gets what the heading has left and cuts the rest.
         let readout = caption("");
-        readout.set_halign(gtk::Align::End);
+        readout.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        readout.set_max_width_chars(1);
+        readout.set_hexpand(true);
+        readout.set_xalign(1.0);
         readout.set_visible(false);
         let chart = Self {
             root,
@@ -780,6 +811,37 @@ mod tests {
     fn percentages_use_a_fixed_range() {
         assert_eq!(scale(Unit::Percent, None), (0.0, 100.0));
         assert_eq!(scale(Unit::Percent, Some((40.0, 45.0))), (0.0, 100.0));
+    }
+
+    #[test]
+    fn scale_labels_fit_their_column() {
+        // The column is measured in average characters and every label
+        // has a space, a dot or a slash, which are narrower: two to spare.
+        let fits = |unit: Unit, value: f64, top: f64| {
+            let label = tick_label(unit, value, top);
+            let room = usize::try_from(tick_chars(unit)).unwrap() + 2;
+            assert!(label.chars().count() <= room, "{label:?} in {room}");
+        };
+        fits(Unit::Percent, 100.0, 100.0);
+        fits(Unit::Celsius, 105.0, 105.0);
+        fits(Unit::Watts, 250.0, 250.0);
+        fits(Unit::Watts, 0.5, 1.0);
+        fits(Unit::Megahertz, 2500.0, 5000.0);
+        fits(Unit::Megahertz, 500.0, 1000.0);
+        fits(Unit::Rpm, 10000.0, 10000.0);
+        let mib = 1024.0 * 1024.0;
+        fits(Unit::Bytes, 1023.5 * mib, 1024.0 * mib);
+        fits(Unit::BytesPerSecond, 512.0 * mib, 512.0 * mib);
+    }
+
+    #[test]
+    fn rate_scales_have_no_useless_decimals() {
+        let mib = 1024.0 * 1024.0;
+        let rate = |value: f64| tick_label(Unit::BytesPerSecond, value, 512.0 * mib);
+        assert_eq!(rate(512.0 * mib), "512 MiB/s");
+        assert_eq!(rate(8.0 * 1024.0), "8 KiB/s");
+        assert_eq!(rate(1536.0), "1.5 KiB/s");
+        assert_eq!(rate(0.0), "0 B/s");
     }
 
     #[test]

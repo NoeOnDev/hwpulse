@@ -327,6 +327,11 @@ impl Page {
     fn build_overview(&mut self, metrics: &[Metric]) {
         let flow = flow_box(3, 12);
         flow.set_activate_on_single_click(true);
+        // The charts expand to sit at the bottom of their cards. That must
+        // stop at the card: left to propagate, a tall window would stretch
+        // every row and leave the cards half empty.
+        flow.set_vexpand(false);
+        flow.set_valign(gtk::Align::Start);
         let mut targets = Vec::new();
         for component in overview::components(metrics) {
             let widget = self.build_component(&component);
@@ -365,7 +370,6 @@ impl Page {
             &gtk::Label::builder()
                 .label(component.title.as_str())
                 .xalign(0.0)
-                .hexpand(true)
                 .ellipsize(gtk::pango::EllipsizeMode::End)
                 .css_classes(["heading"])
                 .build(),
@@ -879,8 +883,8 @@ fn build_card(metric: &Metric, second: Option<Metric>) -> (gtk::Box, Card) {
         Chart::new(metric.unit, metric.tier)
     };
     // The value under the pointer, next to the title: off the data.
+    // The title keeps its width; the readout takes the rest of the line.
     let heading = gtk::Box::builder().spacing(8).build();
-    title.set_hexpand(true);
     heading.append(&title);
     heading.append(chart.readout());
     inner.append(&heading);
