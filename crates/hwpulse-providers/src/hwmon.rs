@@ -3,11 +3,18 @@
 //! Generic hwmon sensors: fans, board temperatures, voltages, currents.
 //!
 //! Chips with a dedicated provider (CPU, NVMe) and power-supply chips
-//! (covered by UPower) are skipped. Many of these sensors go through ACPI or
-//! WMI and cost hundreds of microseconds per read, hence the medium tier.
+//! (covered by UPower) are skipped, and so are chips whose reads disturb
+//! the hardware. Many of these sensors go through ACPI or WMI and cost
+//! hundreds of microseconds per read, hence the medium tier. A chip of a
+//! device that suspends on its own (a PCI card, a USB device) is never read
+//! while it sleeps, and at most once per idle period while it is awake
+//! ([`crate::runtime_pm`]).
+
+use std::time::Instant;
 
 use hwpulse_core::{Category, MetricDescriptor, Tier, Unit, sanitize_segment};
 
+use crate::runtime_pm::{Access, RuntimePm};
 use crate::sysfs::{CachedFile, list_dir, parse_sensor_file, read_trimmed};
 use crate::{ProviderError, Readings, SysRoot, descriptor, is_wanted};
 
@@ -15,26 +22,60 @@ use crate::{ProviderError, Readings, SysRoot, descriptor, is_wanted};
 /// sensors would wake a runtime-suspended GPU.
 const DEDICATED: [&str; 4] = ["coretemp", "k10temp", "nvme", "amdgpu"];
 
+/// Chips whose reads disturb the hardware (ADR 0019), never offered:
+/// `drivetemp` asks the SATA drive, which on some drives restarts the
+/// spin-down timer, so the disk never stops; Wi-Fi chips send a command to
+/// their firmware, which wakes a radio in power saving; the hwmon of
+/// Intel's discrete GPUs takes a reference that resumes the card. Matched
+/// by prefix (`iwlwifi_1`, `mt7921_phy0`).
+const DISTURBING: [&str; 8] = [
+    "drivetemp",
+    "iwlwifi",
+    "mt76",
+    "mt79",
+    "ath10k",
+    "ath11k",
+    "ath12k",
+    "i915",
+];
+/// Matched exactly: `xe` as a prefix would catch other chips.
+const DISTURBING_EXACT: [&str; 1] = ["xe"];
+
+/// One chip: its sensors, and the device whose sleep they must respect.
+#[derive(Debug)]
+struct Chip {
+    /// The runtime PM of the chip's device (a PCI card, a USB device), if
+    /// it suspends on its own.
+    pm: Option<RuntimePm>,
+    /// `(metric index, file, scale, last value)`.
+    sensors: Vec<(usize, CachedFile, f64, Option<f64>)>,
+}
+
 /// Generic hwmon sensors.
 #[derive(Debug)]
 pub struct HwmonProvider {
     metrics: Vec<MetricDescriptor>,
-    sensors: Vec<(usize, CachedFile, f64)>,
+    chips: Vec<Chip>,
+}
+
+fn disturbs(chip: &str) -> bool {
+    DISTURBING.iter().any(|prefix| chip.starts_with(prefix)) || DISTURBING_EXACT.contains(&chip)
 }
 
 impl HwmonProvider {
     /// Returns `None` when no generic sensor exists.
     pub fn discover(root: &SysRoot) -> Result<Option<Self>, ProviderError> {
         let mut metrics = Vec::new();
-        let mut sensors = Vec::new();
+        let mut chips = Vec::new();
         let mut seen_chips: Vec<String> = Vec::new();
         for (_, dir) in list_dir(&root.path("/sys/class/hwmon"), |n| n.starts_with("hwmon")) {
             let Some(chip) = read_trimmed(&dir.join("name")) else {
                 continue;
             };
-            if DEDICATED.contains(&chip.as_str()) || is_power_supply(&chip) {
+            if DEDICATED.contains(&chip.as_str()) || is_power_supply(&chip) || disturbs(&chip) {
                 continue;
             }
+            let mut sensors = Vec::new();
             let mut chip_id = sanitize_segment(&chip);
             let duplicates = seen_chips.iter().filter(|c| **c == chip_id).count();
             seen_chips.push(chip_id.clone());
@@ -68,14 +109,20 @@ impl HwmonProvider {
                     Tier::Medium,
                 ) {
                     metrics.push(m);
-                    sensors.push((metrics.len() - 1, file, scale));
+                    sensors.push((metrics.len() - 1, file, scale, None));
                 }
             }
+            if !sensors.is_empty() {
+                chips.push(Chip {
+                    pm: RuntimePm::governing(&dir),
+                    sensors,
+                });
+            }
         }
-        if sensors.is_empty() {
+        if chips.is_empty() {
             return Ok(None);
         }
-        Ok(Some(Self { metrics, sensors }))
+        Ok(Some(Self { metrics, chips }))
     }
 }
 
@@ -93,11 +140,29 @@ impl crate::Provider for HwmonProvider {
     }
 
     fn read(&mut self, wanted: &[bool], out: &mut Readings) -> Result<(), ProviderError> {
-        for (index, file, scale) in &mut self.sensors {
-            if is_wanted(wanted, Some(*index))
-                && let Ok(raw) = file.read_f64()
-            {
-                out.number(*index, raw * *scale);
+        let now = Instant::now();
+        for chip in &mut self.chips {
+            if !chip.sensors.iter().any(|s| is_wanted(wanted, Some(s.0))) {
+                continue;
+            }
+            // Nothing says whether the device is in use: an idle-capable
+            // one is read once per idle period at most.
+            let access = match &mut chip.pm {
+                Some(pm) => pm.access(now, false).unwrap_or(Access::Asleep),
+                None => Access::Read,
+            };
+            for (index, file, scale, last) in &mut chip.sensors {
+                if !is_wanted(wanted, Some(*index)) {
+                    continue;
+                }
+                if access == Access::Read {
+                    *last = file.read_f64().ok().map(|raw| raw * *scale);
+                }
+                if access != Access::Asleep
+                    && let Some(value) = *last
+                {
+                    out.number(*index, value);
+                }
             }
         }
         Ok(())
@@ -167,6 +232,65 @@ mod tests {
             "{labels:?}"
         );
         assert!(labels.contains(&"Ventilador 1"), "{labels:?}");
+    }
+
+    /// A hwmon chip named `chip` with one temperature, on a PCI card whose
+    /// runtime status is `status`.
+    fn card_with_chip(chip: &str, status: &str) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        let card = dir.path().join("sys/devices/pci0000:00/0000:00:01.0");
+        let hwmon = card.join("hwmon/hwmon5");
+        std::fs::create_dir_all(card.join("power")).unwrap();
+        std::fs::create_dir_all(&hwmon).unwrap();
+        std::fs::write(card.join("power/runtime_status"), status).unwrap();
+        std::fs::write(card.join("power/control"), "auto\n").unwrap();
+        std::fs::write(hwmon.join("name"), format!("{chip}\n")).unwrap();
+        std::fs::write(hwmon.join("temp1_input"), "45000\n").unwrap();
+        let class = dir.path().join("sys/class/hwmon");
+        std::fs::create_dir_all(&class).unwrap();
+        std::os::unix::fs::symlink(&hwmon, class.join("hwmon5")).unwrap();
+        dir
+    }
+
+    #[test]
+    fn chips_that_disturb_the_hardware_are_left_out() {
+        for chip in [
+            "drivetemp",
+            "iwlwifi_1",
+            "mt7921_phy0",
+            "ath11k_hwmon",
+            "xe",
+        ] {
+            let dir = card_with_chip(chip, "active\n");
+            assert!(
+                HwmonProvider::discover(&SysRoot::new(dir.path()))
+                    .unwrap()
+                    .is_none(),
+                "{chip}"
+            );
+        }
+        // Not a prefix match for `xe`.
+        let dir = card_with_chip("xen_sensor", "active\n");
+        assert!(
+            HwmonProvider::discover(&SysRoot::new(dir.path()))
+                .unwrap()
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn chip_of_a_sleeping_card_is_not_read() {
+        let dir = card_with_chip("nouveau", "suspended\n");
+        let mut provider = HwmonProvider::discover(&SysRoot::new(dir.path()))
+            .unwrap()
+            .unwrap();
+        assert_eq!(read_all(&mut provider).len(), 0, "nothing read");
+        let awake = card_with_chip("nouveau", "active\n");
+        let mut provider = HwmonProvider::discover(&SysRoot::new(awake.path()))
+            .unwrap()
+            .unwrap();
+        let values = read_all(&mut provider);
+        assert_eq!(value_of(&values, "hwmon.nouveau.temp1"), Some(45.0));
     }
 
     #[test]

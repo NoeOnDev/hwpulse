@@ -13,13 +13,14 @@
 use std::collections::HashMap;
 use std::io::Read;
 use std::os::unix::fs::MetadataExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Instant;
 
 use nvml_wrapper::Nvml;
 use nvml_wrapper::enums::device::UsedGpuMemory;
 
 use crate::SysRoot;
+use crate::runtime_pm::{Access, RuntimePm};
 use crate::sysfs::{list_dir, read_trimmed};
 
 const NVIDIA_VENDOR: &str = "0x10de";
@@ -265,12 +266,29 @@ pub struct ProcessScanner {
     own_uid: u32,
     previous: HashMap<u32, Previous>,
     previous_at: Option<Instant>,
-    /// `power/runtime_status` and PCI bus id of each NVIDIA GPU.
-    nvidia: Vec<(PathBuf, String)>,
+    nvidia: Vec<NvidiaGpu>,
     nvml: Option<Nvml>,
+    /// When NVML last failed to load, to retry at most every minute.
+    nvml_failed_at: Option<Instant>,
     /// Last NVML utilization sample seen (µs), so each scan gets new ones.
     gpu_timestamp: u64,
 }
+
+/// An NVIDIA GPU as the process list sees it.
+#[derive(Debug)]
+struct NvidiaGpu {
+    /// PCI bus id.
+    bus: String,
+    pm: Option<RuntimePm>,
+    /// Some process used it at the last query.
+    busy: bool,
+    /// Use and VRAM per pid at the last query, repeated while an idle GPU
+    /// is left alone.
+    last: (HashMap<u32, f64>, HashMap<u32, u64>),
+}
+
+/// Wait before retrying after NVML failed to load.
+const NVML_RETRY: std::time::Duration = std::time::Duration::from_secs(60);
 
 impl std::fmt::Debug for ProcessScanner {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -289,7 +307,12 @@ impl ProcessScanner {
                 read_trimmed(&dir.join("vendor")).as_deref() == Some(NVIDIA_VENDOR)
                     && read_trimmed(&dir.join("class")).is_some_and(|c| c.starts_with("0x03"))
             })
-            .map(|(bus, dir)| (dir.join("power/runtime_status"), bus))
+            .map(|(bus, dir)| NvidiaGpu {
+                bus,
+                pm: RuntimePm::open(&dir),
+                busy: false,
+                last: Default::default(),
+            })
             .collect();
         Self {
             users: read_users(&root),
@@ -302,6 +325,7 @@ impl ProcessScanner {
             previous_at: None,
             nvidia,
             nvml: None,
+            nvml_failed_at: None,
             gpu_timestamp: 0,
         }
     }
@@ -413,25 +437,47 @@ impl ProcessScanner {
     }
 
     /// SM use (percent) and VRAM (bytes) per pid on awake NVIDIA GPUs.
+    /// A sleeping GPU is never asked (it would wake), and an idle one only
+    /// once per idle period ([`crate::runtime_pm`]).
     fn gpu_use(&mut self) -> (HashMap<u32, f64>, HashMap<u32, u64>) {
         let mut gpu = HashMap::new();
         let mut vram = HashMap::new();
-        let awake: Vec<String> = self
-            .nvidia
-            .iter()
-            // Never wake a sleeping GPU (ADR 0004).
-            .filter(|(status, _)| read_trimmed(status).as_deref() != Some("suspended"))
-            .map(|(_, bus)| bus.clone())
-            .collect();
-        if awake.is_empty() {
+        let now = Instant::now();
+        let mut to_read = Vec::new();
+        for (index, device) in self.nvidia.iter_mut().enumerate() {
+            let access = match &mut device.pm {
+                Some(pm) => pm.access(now, device.busy).unwrap_or(Access::Asleep),
+                None => Access::Read,
+            };
+            match access {
+                Access::Asleep => {
+                    device.busy = false;
+                    device.last = Default::default();
+                }
+                Access::Hold => {
+                    gpu.extend(device.last.0.iter().map(|(&pid, &v)| (pid, v)));
+                    for (&pid, &bytes) in &device.last.1 {
+                        *vram.entry(pid).or_insert(0) += bytes;
+                    }
+                }
+                Access::Read => to_read.push(index),
+            }
+        }
+        if to_read.is_empty() {
             return (gpu, vram);
         }
         if self.nvml.is_none() {
+            if self
+                .nvml_failed_at
+                .is_some_and(|at| at.elapsed() < NVML_RETRY)
+            {
+                return (gpu, vram);
+            }
             match Nvml::init() {
                 Ok(nvml) => self.nvml = Some(nvml),
                 Err(error) => {
                     tracing::debug!(%error, "NVML unavailable for the process list");
-                    self.nvidia.clear();
+                    self.nvml_failed_at = Some(now);
                     return (gpu, vram);
                 }
             }
@@ -440,19 +486,24 @@ impl ProcessScanner {
             return (gpu, vram);
         };
         let mut newest = self.gpu_timestamp;
-        for bus in awake {
-            let Ok(device) = nvml.device_by_pci_bus_id(bus.as_str()) else {
+        for index in to_read {
+            let device_info = &mut self.nvidia[index];
+            let Ok(device) = nvml.device_by_pci_bus_id(device_info.bus.as_str()) else {
                 continue;
             };
+            let mut used: HashMap<u32, f64> = HashMap::new();
             // No new sample since the last scan is an error: nothing to add.
             for sample in device
                 .process_utilization_stats(self.gpu_timestamp)
                 .unwrap_or_default()
             {
                 newest = newest.max(sample.timestamp);
-                let entry = gpu.entry(sample.pid).or_insert(0.0_f64);
+                let entry = used.entry(sample.pid).or_insert(0.0_f64);
                 *entry = entry.max(f64::from(sample.sm_util));
             }
+            // A process with both a graphics and a compute context is in
+            // both lists with the same memory: count it once per GPU.
+            let mut memory: HashMap<u32, u64> = HashMap::new();
             let processes = device
                 .running_graphics_processes()
                 .unwrap_or_default()
@@ -460,10 +511,20 @@ impl ProcessScanner {
                 .chain(device.running_compute_processes().unwrap_or_default());
             for process in processes {
                 if let UsedGpuMemory::Used(bytes) = process.used_gpu_memory {
-                    *vram.entry(process.pid).or_insert(0) += bytes;
+                    let entry = memory.entry(process.pid).or_insert(0);
+                    *entry = (*entry).max(bytes);
                 }
-                gpu.entry(process.pid).or_insert(0.0);
+                used.entry(process.pid).or_insert(0.0);
             }
+            device_info.busy = used.values().any(|&sm| sm > 0.0);
+            for (&pid, &sm) in &used {
+                let entry = gpu.entry(pid).or_insert(0.0_f64);
+                *entry = entry.max(sm);
+            }
+            for (&pid, &bytes) in &memory {
+                *vram.entry(pid).or_insert(0) += bytes;
+            }
+            device_info.last = (used, memory);
         }
         self.gpu_timestamp = newest;
         (gpu, vram)

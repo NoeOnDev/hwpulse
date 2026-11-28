@@ -8,12 +8,17 @@
 //! and the driver's hwmon chip for temperatures (`edge`, `junction`, `mem`),
 //! power (µW), clocks (Hz) and the fan.
 //!
-//! Every one of those reads resumes a runtime-suspended GPU, so, like the
-//! NVIDIA provider, nothing but `power/runtime_status` is read while the
-//! GPU sleeps.
+//! Every one of those reads takes a runtime-PM reference: it resumes a
+//! suspended GPU and restarts the autosuspend countdown of an awake one.
+//! So nothing but `power/runtime_status` is read while the GPU sleeps, and
+//! an idle GPU is read only once per autosuspend delay, which leaves it
+//! time to fall asleep ([`crate::runtime_pm`]).
+
+use std::time::Instant;
 
 use hwpulse_core::{Category, MetricDescriptor, Tier, Unit, Value};
 
+use crate::runtime_pm::{Access, RuntimePm};
 use crate::sysfs::{CachedFile, list_dir, parse_sensor_file, read_trimmed};
 use crate::{ProviderError, Readings, SysRoot, descriptor, is_wanted};
 
@@ -25,13 +30,20 @@ struct Field {
     index: usize,
     file: CachedFile,
     scale: f64,
+    /// Last value read, repeated while an idle GPU is left alone.
+    last: Option<f64>,
 }
 
 #[derive(Debug)]
 struct Gpu {
-    /// `power/runtime_status`, with the metric index of the state.
-    runtime: Option<(Option<usize>, CachedFile)>,
+    /// Runtime power management, with the metric index of the state.
+    runtime: Option<(Option<usize>, RuntimePm)>,
     fields: Vec<Field>,
+    /// Position in `fields` of the usage, which tells whether the GPU is
+    /// in use.
+    usage: Option<usize>,
+    /// It was in use at the last read.
+    busy: bool,
 }
 
 /// AMD GPU metrics.
@@ -88,27 +100,32 @@ impl AmdGpuProvider {
                 Some(metrics.len() - 1)
             };
 
-            let runtime =
-                CachedFile::open_optional(device.join("power/runtime_status")).map(|file| {
-                    (
-                        add("state", "Estado de energía de la GPU", Unit::None),
-                        file,
-                    )
-                });
+            let runtime = RuntimePm::open(device)
+                .map(|pm| (add("state", "Estado de energía de la GPU", Unit::None), pm));
             let mut fields = Vec::new();
+            let mut usage = None;
             for source in sources(device) {
                 let Some(file) = CachedFile::open_optional(&source.path) else {
                     continue;
                 };
                 if let Some(index) = add(source.field, source.label, source.unit) {
+                    if source.field == "usage" {
+                        usage = Some(fields.len());
+                    }
                     fields.push(Field {
                         index,
                         file,
                         scale: source.scale,
+                        last: None,
                     });
                 }
             }
-            gpus.push(Gpu { runtime, fields });
+            gpus.push(Gpu {
+                runtime,
+                fields,
+                usage,
+                busy: false,
+            });
         }
         if metrics.is_empty() {
             return Ok(None);
@@ -248,29 +265,55 @@ impl crate::Provider for AmdGpuProvider {
     }
 
     fn read(&mut self, wanted: &[bool], out: &mut Readings) -> Result<(), ProviderError> {
+        let now = Instant::now();
         for gpu in &mut self.gpus {
-            let suspended = match &mut gpu.runtime {
-                Some((state, file)) => {
-                    let suspended = file.read_equals("suspended")?;
-                    if let Some(index) = state
-                        && is_wanted(wanted, Some(*index))
-                    {
-                        let text = if suspended { "suspended" } else { "active" };
-                        out.push(*index, Value::Text(text.into()));
-                    }
-                    suspended
-                }
-                None => false,
+            let access = match &mut gpu.runtime {
+                Some((_, pm)) => pm.access(now, gpu.busy).unwrap_or_else(|error| {
+                    // One GPU's sysfs failing must not hide the others.
+                    tracing::debug!(%error, "cannot read the GPU's power state");
+                    Access::Asleep
+                }),
+                None => Access::Read,
             };
-            // Any other read would wake the GPU up.
-            if suspended {
-                continue;
+            if let Some((Some(index), _)) = &gpu.runtime
+                && is_wanted(wanted, Some(*index))
+            {
+                let text = if access == Access::Asleep {
+                    "suspended"
+                } else {
+                    "active"
+                };
+                out.push(*index, Value::Text(text.into()));
             }
-            for field in &mut gpu.fields {
-                if is_wanted(wanted, Some(field.index))
-                    && let Ok(raw) = field.file.read_f64()
-                {
-                    out.number(field.index, raw * field.scale);
+            match access {
+                // Any other read would wake the GPU up.
+                Access::Asleep => gpu.busy = false,
+                Access::Hold => {
+                    for field in &gpu.fields {
+                        if is_wanted(wanted, Some(field.index))
+                            && let Some(value) = field.last
+                        {
+                            out.number(field.index, value);
+                        }
+                    }
+                }
+                Access::Read => {
+                    for (position, field) in gpu.fields.iter_mut().enumerate() {
+                        let shown = is_wanted(wanted, Some(field.index));
+                        // The usage is read even when nobody shows it: it
+                        // says whether reading at full pace is free.
+                        if !shown && gpu.usage != Some(position) {
+                            continue;
+                        }
+                        field.last = field.file.read_f64().ok().map(|raw| raw * field.scale);
+                        if shown && let Some(value) = field.last {
+                            out.number(field.index, value);
+                        }
+                    }
+                    gpu.busy = gpu
+                        .usage
+                        .and_then(|position| gpu.fields[position].last)
+                        .is_some_and(|usage| usage > 0.0);
                 }
             }
         }
@@ -358,5 +401,46 @@ mod tests {
         let values = read_all(&mut provider);
         assert_eq!(values.len(), 1, "only the power state: {values:?}");
         assert_eq!(values[0].1, Value::Text("suspended".into()));
+    }
+
+    /// A GPU that may suspend on its own, with `busy` % of use.
+    fn hybrid(busy: u32) -> (tempfile::TempDir, std::path::PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let device = dir.path().join("sys/class/drm/card1/device");
+        std::fs::create_dir_all(device.join("power")).unwrap();
+        std::fs::write(device.join("vendor"), "0x1002\n").unwrap();
+        std::fs::write(device.join("gpu_busy_percent"), format!("{busy}\n")).unwrap();
+        std::fs::write(device.join("mem_info_vram_used"), "1000\n").unwrap();
+        std::fs::write(device.join("power/runtime_status"), "active\n").unwrap();
+        std::fs::write(device.join("power/control"), "auto\n").unwrap();
+        std::fs::write(device.join("power/autosuspend_delay_ms"), "5000\n").unwrap();
+        (dir, device)
+    }
+
+    #[test]
+    fn idle_gpu_is_left_time_to_suspend() {
+        let (dir, device) = hybrid(0);
+        let mut provider = AmdGpuProvider::discover(&SysRoot::new(dir.path()))
+            .unwrap()
+            .unwrap();
+        let first = read_all(&mut provider);
+        assert_eq!(value_of(&first, "gpu.amd0.vram_used"), Some(1000.0));
+        // A second read right after repeats the values without touching
+        // the GPU, which would restart its autosuspend countdown.
+        std::fs::write(device.join("mem_info_vram_used"), "2000\n").unwrap();
+        let second = read_all(&mut provider);
+        assert_eq!(value_of(&second, "gpu.amd0.vram_used"), Some(1000.0));
+    }
+
+    #[test]
+    fn busy_gpu_is_read_at_full_pace() {
+        let (dir, device) = hybrid(40);
+        let mut provider = AmdGpuProvider::discover(&SysRoot::new(dir.path()))
+            .unwrap()
+            .unwrap();
+        read_all(&mut provider);
+        std::fs::write(device.join("mem_info_vram_used"), "2000\n").unwrap();
+        let second = read_all(&mut provider);
+        assert_eq!(value_of(&second, "gpu.amd0.vram_used"), Some(2000.0));
     }
 }

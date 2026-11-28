@@ -32,6 +32,7 @@ mod nvme;
 mod privileged;
 mod process;
 mod processes;
+mod runtime_pm;
 mod smart;
 mod snapshot;
 mod sysfs;

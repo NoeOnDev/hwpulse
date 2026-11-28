@@ -4,11 +4,18 @@
 //!
 //! GPUs are discovered from sysfs (PCI vendor `0x10de`), not from NVML, so
 //! discovery never touches the driver. Before every read the PCI runtime-PM
-//! state is checked: if the GPU is `suspended` (PRIME on-demand, idle), NVML
-//! is not called at all, because any NVML query would power the GPU up.
+//! state is checked ([`crate::runtime_pm`], ADR 0019):
+//!
+//! - Asleep (`suspended`, or on its way in or out; PRIME on-demand): NVML
+//!   is not called at all, because any query would power the GPU up, and
+//!   it is unloaded while no GPU is awake.
+//! - Idle, on a GPU the driver may suspend (`power/control` is `auto`): it
+//!   is queried only once per idle period, so the queries never keep it
+//!   from suspending; meanwhile the last values are repeated.
+//!
 //! NVML itself is loaded lazily on the first read of an awake GPU, and
-//! unloaded as soon as no NVIDIA metric is subscribed: loading it starts a
-//! driver thread and maps ~19 MB (measured), ~15 MB of which unloading frees,
+//! unloaded as soon as no NVIDIA metric is subscribed: loading it starts a driver
+//! thread and maps ~19 MB (measured), ~15 MB of which unloading frees,
 //! while reloading takes ~5 ms.
 
 use std::time::{Duration, Instant};
@@ -17,7 +24,8 @@ use hwpulse_core::{Category, MetricDescriptor, Tier, Unit, Value};
 use nvml_wrapper::Nvml;
 use nvml_wrapper::enum_wrappers::device::{Clock, TemperatureSensor};
 
-use crate::sysfs::{CachedFile, list_dir, read_trimmed};
+use crate::runtime_pm::{Access, RuntimePm};
+use crate::sysfs::{list_dir, read_trimmed};
 use crate::{ProviderError, Readings, SysRoot, any_wanted, descriptor, is_wanted};
 
 const NVIDIA_VENDOR: &str = "0x10de";
@@ -110,9 +118,13 @@ impl std::fmt::Debug for NvidiaProvider {
 struct Gpu {
     /// PCI address such as `0000:01:00.0`.
     bus_id: String,
-    runtime_status: Option<CachedFile>,
+    pm: Option<RuntimePm>,
     /// First metric index; fields follow in [`FIELDS`] order.
     base: usize,
+    /// Last value of each field, repeated while an idle GPU is left alone.
+    last: [Option<f64>; FIELDS.len()],
+    /// It was in use at the last read.
+    busy: bool,
 }
 
 impl NvidiaProvider {
@@ -142,11 +154,12 @@ impl NvidiaProvider {
                 };
                 metrics.push(m);
             }
-            let runtime_status = CachedFile::open_optional(dir.join("power/runtime_status"));
             gpus.push(Gpu {
                 bus_id,
-                runtime_status,
+                pm: RuntimePm::open(&dir),
                 base,
+                last: [None; FIELDS.len()],
+                busy: false,
             });
         }
         if gpus.is_empty() {
@@ -159,29 +172,34 @@ impl NvidiaProvider {
             nvml_failed_at: None,
         }))
     }
+}
 
-    /// Loads NVML once, retrying at most every [`NVML_RETRY`].
-    fn nvml(&mut self) -> Option<&Nvml> {
-        if self.nvml.is_none() {
-            if self
-                .nvml_failed_at
-                .is_some_and(|t| t.elapsed() < NVML_RETRY)
-            {
-                return None;
+/// Loads NVML once, retrying at most every [`NVML_RETRY`].
+fn load_nvml<'a>(nvml: &'a mut Option<Nvml>, failed_at: &mut Option<Instant>) -> Option<&'a Nvml> {
+    if nvml.is_none() {
+        if failed_at.is_some_and(|t| t.elapsed() < NVML_RETRY) {
+            return None;
+        }
+        // NVML attaches every NVIDIA GPU here (`NO_ATTACH` leaves it
+        // seeing none), so it is only loaded while one of them is awake.
+        match Nvml::init() {
+            Ok(loaded) => {
+                tracing::debug!("NVML loaded");
+                *nvml = Some(loaded);
+                *failed_at = None;
             }
-            match Nvml::init() {
-                Ok(nvml) => {
-                    tracing::info!("NVML loaded");
-                    self.nvml = Some(nvml);
-                }
-                Err(error) => {
+            Err(error) => {
+                // Warned once; the retries every minute stay quiet.
+                if failed_at.is_none() {
                     tracing::warn!(%error, "cannot load NVML; NVIDIA metrics unavailable");
-                    self.nvml_failed_at = Some(Instant::now());
+                } else {
+                    tracing::debug!(%error, "NVML still unavailable");
                 }
+                *failed_at = Some(Instant::now());
             }
         }
-        self.nvml.as_ref()
     }
+    nvml.as_ref()
 }
 
 impl crate::Provider for NvidiaProvider {
@@ -199,72 +217,126 @@ impl crate::Provider for NvidiaProvider {
 
     fn release(&mut self) {
         if self.nvml.take().is_some() {
-            tracing::debug!("NVML unloaded: no NVIDIA metric is subscribed");
+            tracing::debug!("NVML unloaded: nothing to ask it");
         }
     }
 
     fn read(&mut self, wanted: &[bool], out: &mut Readings) -> Result<(), ProviderError> {
+        let now = Instant::now();
+        let mut awake = false;
         for gpu_index in 0..self.gpus.len() {
-            let (base, suspended) = {
+            let (base, access) = {
                 let gpu = &mut self.gpus[gpu_index];
-                let suspended = match &mut gpu.runtime_status {
-                    Some(file) => file.read_equals("suspended")?,
-                    None => false,
+                let access = match &mut gpu.pm {
+                    Some(pm) => pm.access(now, gpu.busy).unwrap_or_else(|error| {
+                        // One GPU's sysfs failing must not hide the others.
+                        tracing::debug!(%error, "cannot read the GPU's power state");
+                        Access::Asleep
+                    }),
+                    None => Access::Read,
                 };
-                (gpu.base, suspended)
+                (gpu.base, access)
             };
-            let state_index = base;
-            if is_wanted(wanted, Some(state_index)) {
-                let state = if suspended { "suspended" } else { "active" };
-                out.push(state_index, Value::Text(state.into()));
+            if access != Access::Asleep {
+                awake = true;
             }
-            // Never call NVML on a sleeping GPU: it would wake it up.
-            if suspended || !any_wanted(wanted, base + 1..base + FIELDS.len()) {
+            if is_wanted(wanted, Some(base)) {
+                let state = if access == Access::Asleep {
+                    "suspended"
+                } else {
+                    "active"
+                };
+                out.push(base, Value::Text(state.into()));
+            }
+            if !any_wanted(wanted, base + 1..base + FIELDS.len()) {
                 continue;
             }
-            let bus_id = self.gpus[gpu_index].bus_id.clone();
-            let Some(nvml) = self.nvml() else { continue };
-            let device = match nvml.device_by_pci_bus_id(bus_id.as_str()) {
-                Ok(device) => device,
-                Err(error) => {
-                    tracing::debug!(%error, bus_id, "NVML has no device for this GPU");
-                    continue;
-                }
-            };
-            for (offset, (field, ..)) in FIELDS.iter().enumerate().skip(1) {
-                let index = base + offset;
-                if !is_wanted(wanted, Some(index)) {
-                    continue;
-                }
-                let value = match field {
-                    Field::State => None,
-                    Field::Temperature => device
-                        .temperature(TemperatureSensor::Gpu)
-                        .ok()
-                        .map(f64::from),
-                    Field::Usage => device.utilization_rates().ok().map(|u| f64::from(u.gpu)),
-                    Field::MemoryBusUsage => {
-                        device.utilization_rates().ok().map(|u| f64::from(u.memory))
+            match access {
+                // Never call NVML on a sleeping GPU: it would wake it up.
+                Access::Asleep => self.gpus[gpu_index].busy = false,
+                Access::Hold => {
+                    let gpu = &self.gpus[gpu_index];
+                    for (offset, value) in gpu.last.iter().enumerate().skip(1) {
+                        if is_wanted(wanted, Some(base + offset))
+                            && let Some(value) = *value
+                        {
+                            out.number(base + offset, value);
+                        }
                     }
-                    Field::VramUsed => device.memory_info().ok().map(|m| m.used as f64),
-                    Field::VramTotal => device.memory_info().ok().map(|m| m.total as f64),
-                    Field::Power => device.power_usage().ok().map(|mw| f64::from(mw) / 1000.0),
-                    Field::PowerLimit => device
-                        .enforced_power_limit()
-                        .ok()
-                        .map(|mw| f64::from(mw) / 1000.0),
-                    Field::ClockGraphics => device.clock_info(Clock::Graphics).ok().map(f64::from),
-                    Field::ClockMemory => device.clock_info(Clock::Memory).ok().map(f64::from),
-                    Field::PerformanceState => {
-                        device.performance_state().ok().and_then(pstate_number)
-                    }
-                };
-                if let Some(value) = value {
-                    out.number(index, value);
                 }
+                Access::Read => self.read_gpu(gpu_index, wanted, out),
             }
         }
+        // Nothing awake to ask: free NVML's memory meanwhile.
+        if !awake {
+            self.release();
+        }
         Ok(())
+    }
+}
+
+impl NvidiaProvider {
+    /// Queries one awake GPU: each NVML call at most once, and the usage
+    /// always, since it says whether the GPU is in use.
+    fn read_gpu(&mut self, gpu_index: usize, wanted: &[bool], out: &mut Readings) {
+        let Self {
+            gpus,
+            nvml,
+            nvml_failed_at,
+            ..
+        } = self;
+        let Some(nvml) = load_nvml(nvml, nvml_failed_at) else {
+            return;
+        };
+        let gpu = &mut gpus[gpu_index];
+        let device = match nvml.device_by_pci_bus_id(gpu.bus_id.as_str()) {
+            Ok(device) => device,
+            Err(error) => {
+                tracing::debug!(%error, bus_id = gpu.bus_id, "NVML has no device for this GPU");
+                return;
+            }
+        };
+        let base = gpu.base;
+        let want = |field: Field| {
+            FIELDS
+                .iter()
+                .position(|(f, ..)| *f == field)
+                .is_some_and(|offset| is_wanted(wanted, Some(base + offset)))
+        };
+        let utilization = device.utilization_rates().ok();
+        let memory = (want(Field::VramUsed) || want(Field::VramTotal))
+            .then(|| device.memory_info().ok())
+            .flatten();
+        let mut last = [None; FIELDS.len()];
+        for (offset, (field, ..)) in FIELDS.iter().enumerate().skip(1) {
+            if !is_wanted(wanted, Some(base + offset)) {
+                continue;
+            }
+            last[offset] = match field {
+                Field::State => None,
+                Field::Temperature => device
+                    .temperature(TemperatureSensor::Gpu)
+                    .ok()
+                    .map(f64::from),
+                Field::Usage => utilization.as_ref().map(|u| f64::from(u.gpu)),
+                Field::MemoryBusUsage => utilization.as_ref().map(|u| f64::from(u.memory)),
+                Field::VramUsed => memory.as_ref().map(|m| m.used as f64),
+                Field::VramTotal => memory.as_ref().map(|m| m.total as f64),
+                Field::Power => device.power_usage().ok().map(|mw| f64::from(mw) / 1000.0),
+                Field::PowerLimit => device
+                    .enforced_power_limit()
+                    .ok()
+                    .map(|mw| f64::from(mw) / 1000.0),
+                Field::ClockGraphics => device.clock_info(Clock::Graphics).ok().map(f64::from),
+                Field::ClockMemory => device.clock_info(Clock::Memory).ok().map(f64::from),
+                Field::PerformanceState => device.performance_state().ok().and_then(pstate_number),
+            };
+            if let Some(value) = last[offset] {
+                out.number(base + offset, value);
+            }
+        }
+        gpu.busy = utilization.is_some_and(|u| u.gpu > 0);
+        gpu.last = last;
     }
 }
 
@@ -329,5 +401,21 @@ mod tests {
             provider.nvml.is_none(),
             "NVML must not be loaded for a sleeping GPU"
         );
+    }
+
+    /// `cargo test -p hwpulse-providers real_gpu -- --ignored --nocapture`
+    #[test]
+    #[ignore = "asks the real NVIDIA driver; for checking on a machine with one"]
+    fn real_gpu() {
+        let mut provider = NvidiaProvider::discover(&SysRoot::host())
+            .unwrap()
+            .expect("no NVIDIA GPU");
+        let wanted = vec![true; provider.metrics().len()];
+        let mut out = Readings::default();
+        provider.read(&wanted, &mut out).unwrap();
+        for (index, value) in out.iter() {
+            println!("{:<28} {value:?}", provider.metrics()[*index].id.as_str());
+        }
+        assert!(out.iter().count() > 1, "NVML answered nothing");
     }
 }
