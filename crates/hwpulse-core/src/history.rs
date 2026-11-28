@@ -13,8 +13,10 @@ pub struct Sample {
 
 /// Ring buffer that keeps the most recent samples of one metric.
 ///
-/// Memory is allocated once; pushing never allocates. History lives only in
-/// RAM so HwPulse never writes to the SSD on its own.
+/// Memory is allocated once, whole, with the first sample: a metric nobody
+/// reads, or one whose values are text, takes none. After that pushing
+/// never allocates. History lives only in RAM so HwPulse never writes to
+/// the SSD on its own.
 #[derive(Debug, Clone)]
 pub struct History {
     samples: Vec<Sample>,
@@ -29,7 +31,7 @@ impl History {
     pub fn new(capacity: usize) -> Self {
         let capacity = capacity.max(1);
         Self {
-            samples: Vec::with_capacity(capacity),
+            samples: Vec::new(),
             capacity,
             next: 0,
         }
@@ -37,6 +39,9 @@ impl History {
 
     /// Appends a sample, dropping the oldest one when full.
     pub fn push(&mut self, sample: Sample) {
+        if self.samples.capacity() == 0 {
+            self.samples.reserve_exact(self.capacity);
+        }
         if self.samples.len() < self.capacity {
             self.samples.push(sample);
         } else {
@@ -85,6 +90,27 @@ mod tests {
         history.push(sample(2));
         let times: Vec<u64> = history.iter().map(|s| s.timestamp_ms).collect();
         assert_eq!(times, [1, 2]);
+    }
+
+    #[test]
+    fn memory_comes_with_the_first_sample_and_only_then() {
+        let mut history = History::new(600);
+        assert_eq!(
+            history.samples.capacity(),
+            0,
+            "nothing for an unread metric"
+        );
+        history.push(sample(1));
+        let capacity = history.samples.capacity();
+        assert!(capacity >= 600);
+        for t in 2..=1000 {
+            history.push(sample(t));
+        }
+        assert_eq!(
+            history.samples.capacity(),
+            capacity,
+            "pushing never allocates"
+        );
     }
 
     #[test]
