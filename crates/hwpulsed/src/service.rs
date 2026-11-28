@@ -177,12 +177,18 @@ impl Service {
     }
 
     fn set_alert_rule(&self, id: String, enabled: bool, threshold: f64) -> fdo::Result<()> {
-        let settings = {
+        let (before, settings) = {
             let mut alerts = lock(&self.alerts);
+            let before = alerts.settings().clone();
             alerts.set(&id, enabled, threshold)?;
-            alerts.settings().clone()
+            (before, alerts.settings().clone())
         };
+        // Applied whether or not it can be saved: the error says so.
+        tracing::info!(rule = id, enabled, threshold, "alert rule changed");
+        self.rules_changed.notify_one();
+        // The same choice again is not written (and fsynced) again.
         if let Some(paths) = &self.paths
+            && settings != before
             && let Err(error) = paths.save_settings(&settings)
         {
             tracing::warn!(%error, "cannot save alert settings");
@@ -190,8 +196,6 @@ impl Service {
                 "the change applies until the daemon restarts but could not be saved: {error}"
             )));
         }
-        tracing::info!(rule = id, enabled, threshold, "alert rule changed");
-        self.rules_changed.notify_one();
         Ok(())
     }
 
@@ -209,7 +213,13 @@ impl Service {
     }
 
     fn set_battery_saver(&self, enabled: bool) -> fdo::Result<()> {
-        lock(&self.power).saver_enabled = enabled;
+        let changed = {
+            let mut power = lock(&self.power);
+            std::mem::replace(&mut power.saver_enabled, enabled) != enabled
+        };
+        if !changed {
+            return Ok(());
+        }
         self.power_changed.notify_one();
         tracing::info!(enabled, "battery saver changed");
         if let Some(paths) = &self.paths {

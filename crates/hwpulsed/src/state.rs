@@ -96,6 +96,8 @@ struct Slot {
     quick_reads: u8,
     /// Read one tier slower for being too slow.
     demoted: bool,
+    /// Reads done, to tell which values the last one produced.
+    reads_done: u64,
 }
 
 struct Entry {
@@ -103,6 +105,12 @@ struct Entry {
     slot: usize,
     local: usize,
     last: Option<(u64, Value)>,
+    /// The slot's read that produced `last`: a value the latest read did
+    /// not produce (a sleeping GPU is not asked) is not current.
+    read: u64,
+    /// When `last` was read, in ms of the monotonic clock since the
+    /// scheduler started (for the alerts, immune to clock changes).
+    read_ms: u64,
     history: History,
 }
 
@@ -180,6 +188,7 @@ impl State {
                 slow_reads: 0,
                 quick_reads: 0,
                 demoted: false,
+                reads_done: 0,
             })
             .collect();
         let mut state = Self {
@@ -230,9 +239,9 @@ impl State {
                     continue;
                 }
                 slot.index[local] = Some(self.entries.len());
-                let (last, history) = match old.remove(&descriptor.id) {
-                    Some(entry) => (entry.last, entry.history),
-                    None => (None, History::new(HISTORY_CAPACITY)),
+                let (last, read, read_ms, history) = match old.remove(&descriptor.id) {
+                    Some(entry) => (entry.last, entry.read, entry.read_ms, entry.history),
+                    None => (None, 0, 0, History::new(HISTORY_CAPACITY)),
                 };
                 self.by_id.insert(descriptor.id.clone(), self.entries.len());
                 self.entries.push(Entry {
@@ -240,6 +249,8 @@ impl State {
                     slot: slot_index,
                     local,
                     last,
+                    read,
+                    read_ms,
                     history,
                 });
             }
@@ -363,10 +374,14 @@ impl State {
         self.locked
     }
 
-    /// Last value of a metric and when it was read (wall clock, ms).
+    /// Last value of a metric and when it was read, in ms of the monotonic
+    /// clock since the scheduler started.
     pub(crate) fn latest(&self, id: &MetricId) -> Option<(u64, Value)> {
         let entry = &self.entries[*self.by_id.get(id)?];
-        entry.last.clone()
+        entry
+            .last
+            .as_ref()
+            .map(|(_, value)| (entry.read_ms, value.clone()))
     }
 
     pub(crate) fn unsubscribe(&mut self, owner: &str, id: u32) -> Result<(), RequestError> {
@@ -487,11 +502,17 @@ impl State {
             if !subscription.emit || locked || subscription.next_due > horizon {
                 continue;
             }
+            // Only what the provider's latest read produced: a value it did
+            // not give again (a sleeping GPU is not asked) is not current,
+            // and sending it would draw it as live.
             let values: Vec<(MetricId, Value)> = subscription
                 .metrics
                 .iter()
                 .filter_map(|metric| {
                     let entry = &self.entries[*self.by_id.get(metric)?];
+                    if entry.read != self.slots[entry.slot].reads_done {
+                        return None;
+                    }
                     entry
                         .last
                         .as_ref()
@@ -529,7 +550,12 @@ impl State {
     }
 
     fn read_slot(&mut self, slot_index: usize, now: Instant, wall_ms: u64) {
+        let epoch = *self.epoch.get_or_insert(now);
+        let read_ms =
+            u64::try_from(now.saturating_duration_since(epoch).as_millis()).unwrap_or(u64::MAX);
         let slot = &mut self.slots[slot_index];
+        slot.reads_done += 1;
+        let read = slot.reads_done;
         slot.readings.clear();
         let started = Instant::now();
         let result = slot.provider.read(&slot.wanted, &mut slot.readings);
@@ -586,6 +612,8 @@ impl State {
                 });
             }
             entry.last = Some((wall_ms, value.clone()));
+            entry.read = read;
+            entry.read_ms = read_ms;
         }
     }
 
@@ -602,14 +630,19 @@ impl State {
             .filter_map(|id| MetricId::new(id).ok())
             .filter_map(|id| self.by_id.get(&id).copied())
             .collect();
+        // Read again if the last read is old, or did not include one of the
+        // metrics asked for (the panel's read of the CPU has no threads).
         let mut stale_slots: Vec<usize> = requested
             .iter()
-            .map(|&i| self.entries[i].slot)
-            .filter(|&s| {
-                let slot = &self.slots[s];
-                slot.last_read
-                    .is_none_or(|t| now.duration_since(t) >= slot.provider.tier().min_interval())
+            .filter(|&&i| {
+                let entry = &self.entries[i];
+                let slot = &self.slots[entry.slot];
+                entry.read != slot.reads_done
+                    || slot.last_read.is_none_or(|t| {
+                        now.duration_since(t) >= slot.provider.tier().min_interval()
+                    })
             })
+            .map(|&i| self.entries[i].slot)
             .collect();
         stale_slots.sort_unstable();
         stale_slots.dedup();
@@ -770,7 +803,8 @@ mod tests {
         let (emissions, next) = state.tick(now, 7);
         assert!(emissions.is_empty());
         assert_eq!(reads.lock().unwrap().as_slice(), [vec![false, true]]);
-        assert_eq!(state.latest(&metric), Some((7, Value::Number(42.0))));
+        // Read at the scheduler's start: 0 ms on its monotonic clock.
+        assert_eq!(state.latest(&metric), Some((0, Value::Number(42.0))));
         // The next wake-up is the provider's read, not an emission.
         assert_eq!(next, Some(now + Duration::from_secs(10)));
         // Replacing it with nothing stops the reads; the provider is
@@ -914,6 +948,53 @@ mod tests {
         // …and the next read comes one interval after the snapshot.
         state.tick(now + Duration::from_secs(1), 1000);
         assert_eq!(reads.lock().unwrap().len(), 2);
+    }
+
+    /// A provider that gives a value only while `awake`.
+    struct Sleepy {
+        metrics: Vec<MetricDescriptor>,
+        awake: Arc<Mutex<bool>>,
+    }
+
+    impl Provider for Sleepy {
+        fn name(&self) -> &'static str {
+            "sleepy"
+        }
+        fn tier(&self) -> Tier {
+            Tier::Bar
+        }
+        fn metrics(&self) -> &[MetricDescriptor] {
+            &self.metrics
+        }
+        fn read(&mut self, _: &[bool], out: &mut Readings) -> Result<(), ProviderError> {
+            if *self.awake.lock().unwrap() {
+                out.number(0, 60.0);
+            }
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_value_not_read_again_is_not_sent_as_current() {
+        let (fake, _) = Fake::new("gpu", Tier::Bar, 1);
+        let awake = Arc::new(Mutex::new(true));
+        let sleepy = Sleepy {
+            metrics: fake.metrics.clone(),
+            awake: Arc::clone(&awake),
+        };
+        let mut state = State::new(vec![Box::new(sleepy)]);
+        let now = Instant::now();
+        state
+            .subscribe(":1.1", &ids(&["gpu.m0"]), 1000, now)
+            .unwrap();
+        assert_eq!(state.tick(now, 0).0.len(), 1);
+        // The GPU fell asleep: it is not asked, so its last temperature is
+        // not current and no sample goes out.
+        *awake.lock().unwrap() = false;
+        let later = now + Duration::from_secs(1);
+        assert!(state.tick(later, 1000).0.is_empty());
+        // Its last value is still there for whoever asks for it.
+        assert!(state.latest(&MetricId::new("gpu.m0").unwrap()).is_some());
     }
 
     #[test]
@@ -1076,6 +1157,20 @@ mod tests {
     }
 
     #[test]
+    fn snapshot_reads_metrics_the_last_read_left_out() {
+        let (fake, reads) = Fake::new("a", Tier::Bar, 2);
+        let mut state = State::new(vec![Box::new(fake)]);
+        let now = Instant::now();
+        // Something reads only the first metric.
+        state.subscribe(":1.1", &ids(&["a.m0"]), 1000, now).unwrap();
+        state.tick(now, 0);
+        // Moments later a snapshot asks for the second: it is read too.
+        let values = state.snapshot(&ids(&["a.m1"]), now, 0);
+        assert_eq!(values.len(), 1);
+        assert_eq!(reads.lock().unwrap().len(), 2);
+    }
+
+    #[test]
     fn invalid_requests_are_rejected() {
         let (fake, _) = Fake::new("a", Tier::Bar, 1);
         let mut state = State::new(vec![Box::new(fake)]);
@@ -1173,8 +1268,8 @@ mod tests {
             .unwrap();
         state.tick(now, 1);
         let latest = |id: &str| state.latest(&MetricId::new(id).unwrap());
-        assert_eq!(latest("a.m0"), Some((1, Value::Number(0.0))));
-        assert_eq!(latest("a.m1"), Some((1, Value::Number(2.0))));
-        assert_eq!(latest("a.m2"), Some((1, Value::Number(3.0))));
+        assert_eq!(latest("a.m0"), Some((0, Value::Number(0.0))));
+        assert_eq!(latest("a.m1"), Some((0, Value::Number(2.0))));
+        assert_eq!(latest("a.m2"), Some((0, Value::Number(3.0))));
     }
 }

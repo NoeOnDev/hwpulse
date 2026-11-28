@@ -151,7 +151,7 @@ async fn run(args: Args) -> anyhow::Result<()> {
         "hwpulsed ready on {DAEMON_BUS_NAME}"
     );
 
-    spawn_bus_watchers(&connection, &state, &wake, fixture);
+    let bus_closed = spawn_bus_watchers(&connection, &state, &wake, fixture);
 
     let mut terminate = signal(SignalKind::terminate()).context("cannot watch SIGTERM")?;
     let mut interrupt = signal(SignalKind::interrupt()).context("cannot watch SIGINT")?;
@@ -196,6 +196,10 @@ async fn run(args: Args) -> anyhow::Result<()> {
                 if let Err(error) = Service::alerts_changed(&emitter).await {
                     tracing::debug!(%error, "cannot announce alert changes");
                 }
+            }
+            () = bus_closed.notified() => {
+                tracing::info!("the session bus closed");
+                break;
             }
             _ = terminate.recv() => break,
             _ = interrupt.recv() => break,
@@ -334,15 +338,18 @@ fn spawn_bus_watchers(
     state: &Arc<Mutex<State>>,
     wake: &Arc<Notify>,
     fixture: bool,
-) {
+) -> Arc<Notify> {
+    let bus_closed = Arc::new(Notify::new());
     tokio::spawn(forget_departed_clients(
         connection.clone(),
         Arc::clone(state),
         Arc::clone(wake),
+        Arc::clone(&bus_closed),
     ));
     if !fixture {
         tokio::spawn(screen::watch(Arc::clone(state), Arc::clone(wake)));
     }
+    bus_closed
 }
 
 /// Fails if another daemon owns the bus name already. Checked before
@@ -371,6 +378,7 @@ async fn forget_departed_clients(
     connection: Connection,
     state: Arc<Mutex<State>>,
     wake: Arc<Notify>,
+    bus_closed: Arc<Notify>,
 ) {
     let result: zbus::Result<()> = async {
         let bus = zbus::fdo::DBusProxy::new(&connection).await?;
@@ -392,4 +400,7 @@ async fn forget_departed_clients(
     if let Err(error) = result {
         tracing::warn!(%error, "cannot track departing clients");
     }
+    // The stream ends with the connection: the session is over, and a
+    // daemon left behind would keep reading the alerts for nobody.
+    bus_closed.notify_one();
 }

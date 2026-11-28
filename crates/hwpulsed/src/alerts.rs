@@ -10,8 +10,13 @@
 //! Each rule fires once when its condition starts (after holding for a
 //! while, so a short spike is not reported), and is re-armed only when the
 //! value is clearly back to normal (hysteresis) and a cool-down passed.
+//! "Once" survives a daemon restart and a peripheral reconnecting: the
+//! alerts that fired are saved with the counters (ADR 0021).
+//!
+//! Times are those of the scheduler's monotonic clock, so a clock change
+//! (NTP, a manual one) neither silences nor fires an alert.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
 use hwpulse_core::{MetricDescriptor, MetricId, Unit, Value, pattern_matches};
@@ -22,6 +27,10 @@ pub(crate) const ALERT_INTERVAL_MS: u32 = 10_000;
 
 /// After a notification, the same alert stays quiet at least this long.
 const COOLDOWN_MS: u64 = 10 * 60 * 1000;
+
+/// A condition must hold over readings no further apart than this: two
+/// hot readings an hour apart do not make "hot for a minute".
+const MAX_GAP_MS: u64 = 30_000;
 
 /// What makes a rule fire.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -187,11 +196,15 @@ pub(crate) struct Settings {
     pub(crate) rules: BTreeMap<String, RuleSettings>,
 }
 
-/// Last values of the [`Condition::Increase`] counters, by metric id.
+/// What the alerts remember across restarts: the last values of the
+/// [`Condition::Increase`] counters, by metric id, and the alerts that
+/// fired and have not recovered, as `rule:metric`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Baseline {
     #[serde(default)]
     pub(crate) counters: BTreeMap<String, f64>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub(crate) fired: BTreeSet<String>,
 }
 
 /// A notification to send.
@@ -329,6 +342,10 @@ impl Alerts {
                 watched.seen_ms = None;
             }
         }
+        let prefix = format!("{}:", rule.id);
+        let before = self.baseline.fired.len();
+        self.baseline.fired.retain(|key| !key.starts_with(&prefix));
+        self.baseline_dirty |= self.baseline.fired.len() != before;
         Ok(())
     }
 
@@ -356,12 +373,18 @@ impl Alerts {
                     .iter()
                     .position(|w| w.rule == index && w.id == descriptor.id)
                     .map(|i| old.swap_remove(i));
+                // Fired before the restart, or before the peripheral went
+                // away, and not recovered since: it stays fired, unrepeated.
+                let fired = self
+                    .baseline
+                    .fired
+                    .contains(&fired_key(rule, &descriptor.id));
                 let watched = kept.unwrap_or_else(|| Watched {
                     rule: index,
                     id: descriptor.id.clone(),
                     label: descriptor.label.clone(),
                     seen_ms: None,
-                    track: Track::Normal,
+                    track: if fired { Track::Fired } else { Track::Normal },
                     last_fired_ms: None,
                     body: String::new(),
                 });
@@ -377,7 +400,7 @@ impl Alerts {
     }
 
     /// Evaluates the values read since the last call. `latest` returns a
-    /// metric's last value and its timestamp.
+    /// metric's last value and when it was read (monotonic ms).
     pub(crate) fn evaluate(
         &mut self,
         latest: impl Fn(&MetricId) -> Option<(u64, Value)>,
@@ -387,21 +410,25 @@ impl Alerts {
             let Some((at_ms, value)) = latest(&self.watched[index].id) else {
                 continue;
             };
-            if self.watched[index]
-                .seen_ms
-                .is_some_and(|seen| at_ms <= seen)
-            {
+            let previous = self.watched[index].seen_ms;
+            if previous.is_some_and(|seen| at_ms <= seen) {
                 continue;
             }
             self.watched[index].seen_ms = Some(at_ms);
-            if let Some(notice) = self.observe(index, at_ms, &value) {
+            if let Some(notice) = self.observe(index, at_ms, previous, &value) {
                 notices.push(notice);
             }
         }
         notices
     }
 
-    fn observe(&mut self, index: usize, at_ms: u64, value: &Value) -> Option<Notice> {
+    fn observe(
+        &mut self,
+        index: usize,
+        at_ms: u64,
+        previous_ms: Option<u64>,
+        value: &Value,
+    ) -> Option<Notice> {
         let rule = &RULES[self.watched[index].rule];
         let threshold = self.threshold(rule);
         if rule.condition == Condition::Increase {
@@ -416,11 +443,13 @@ impl Alerts {
             _ => return None,
         };
         let watched = &mut self.watched[index];
+        let key = fired_key(rule, &watched.id);
         match watched.track {
             Track::Fired => {
                 if recovered {
                     watched.track = Track::Normal;
                     self.active_dirty = true;
+                    self.baseline_dirty |= self.baseline.fired.remove(&key);
                 }
                 None
             }
@@ -429,8 +458,11 @@ impl Alerts {
                 None
             }
             Track::Normal | Track::Pending(_) => {
+                // A gap in the readings breaks the wait: nobody knows what
+                // happened meanwhile.
+                let gap = previous_ms.is_some_and(|p| at_ms.saturating_sub(p) > MAX_GAP_MS);
                 let since = match watched.track {
-                    Track::Pending(since) => since,
+                    Track::Pending(since) if !gap => since,
                     _ => at_ms,
                 };
                 if at_ms.saturating_sub(since) < rule.sustain_ms {
@@ -439,6 +471,7 @@ impl Alerts {
                 }
                 watched.track = Track::Fired;
                 self.active_dirty = true;
+                self.baseline_dirty |= self.baseline.fired.insert(key);
                 watched.body = body(rule, &watched.label, value, threshold, None);
                 let quiet = watched
                     .last_fired_ms
@@ -495,6 +528,11 @@ impl Alerts {
             None
         }
     }
+}
+
+/// How a fired alert is remembered: `rule:metric`.
+fn fired_key(rule: &Rule, id: &MetricId) -> String {
+    format!("{}:{id}", rule.id)
 }
 
 fn notice(rule: &Rule, watched: &Watched) -> Notice {
@@ -636,6 +674,8 @@ mod tests {
         // A dip below the threshold restarts the wait.
         assert_eq!(feed.push(id, 40, Value::Number(90.0)).len(), 0);
         assert_eq!(feed.push(id, 50, Value::Number(96.0)).len(), 0);
+        assert_eq!(feed.push(id, 70, Value::Number(97.0)).len(), 0);
+        assert_eq!(feed.push(id, 90, Value::Number(98.0)).len(), 0);
         let notices = feed.push(id, 110, Value::Number(99.0));
         assert_eq!(notices.len(), 1);
         assert_eq!(notices[0].summary, "El procesador está muy caliente");
@@ -646,6 +686,39 @@ mod tests {
         assert_eq!(feed.alerts.active().len(), 1);
         // Still hot: no repeat.
         assert_eq!(feed.push(id, 200, Value::Number(99.0)).len(), 0);
+    }
+
+    #[test]
+    fn a_gap_in_the_readings_restarts_the_wait() {
+        let (mut feed, _) = Feed::new(Settings::default(), Baseline::default());
+        let id = "cpu.package.temp";
+        assert_eq!(feed.push(id, 0, Value::Number(97.0)).len(), 0);
+        // An hour later, hot again: not "hot for a minute".
+        assert_eq!(feed.push(id, 3600, Value::Number(97.0)).len(), 0);
+        assert_eq!(feed.push(id, 3630, Value::Number(97.0)).len(), 0);
+        assert_eq!(feed.push(id, 3660, Value::Number(97.0)).len(), 1);
+    }
+
+    #[test]
+    fn a_fired_alert_is_not_repeated_after_a_restart_or_a_reconnection() {
+        let (mut feed, _) = Feed::new(Settings::default(), Baseline::default());
+        let id = "peripheral.mouse.battery";
+        assert_eq!(feed.push(id, 0, Value::Number(12.0)).len(), 1);
+        let saved = feed.alerts.take_baseline_change().cloned().unwrap();
+        assert!(
+            saved
+                .fired
+                .contains("peripheral_battery:peripheral.mouse.battery")
+        );
+
+        // The daemon restarts (or the mouse reconnects): still low, quiet.
+        let (mut feed, _) = Feed::new(Settings::default(), saved);
+        assert_eq!(feed.alerts.active().len(), 1, "still an active alert");
+        assert_eq!(feed.push(id, 0, Value::Number(11.0)).len(), 0);
+        // Charged: forgotten, and saved so.
+        assert_eq!(feed.push(id, 10, Value::Number(80.0)).len(), 0);
+        let saved = feed.alerts.take_baseline_change().cloned().unwrap();
+        assert!(saved.fired.is_empty());
     }
 
     #[test]
