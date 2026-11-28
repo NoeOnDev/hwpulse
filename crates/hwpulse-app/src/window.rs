@@ -331,20 +331,54 @@ impl MainWindow {
             glib::spawn_future_local(show(window, kind, title));
         });
 
-        // Stop reading while minimized; resume (with history) when restored.
+        // Stop reading while nothing of the page is on screen; resume (with
+        // history) when it is again (ADR 0020).
         let weak = Rc::downgrade(self);
         self.root.connect_realize(move |widget| {
             let Some(toplevel) = widget.surface().and_downcast::<gdk::Toplevel>() else {
                 return;
             };
             let weak = Weak::clone(&weak);
-            toplevel.connect_state_notify(move |toplevel| {
-                let minimized = toplevel.state().contains(gdk::ToplevelState::MINIMIZED);
+            toplevel.connect_state_notify(move |_| {
                 if let Some(window) = weak.upgrade() {
-                    glib::spawn_future_local(set_paused(window, minimized));
+                    window.update_paused();
                 }
             });
         });
+        let weak = Rc::downgrade(self);
+        self.root.connect_suspended_notify(move |_| {
+            if let Some(window) = weak.upgrade() {
+                window.update_paused();
+            }
+        });
+        for property in ["collapsed", "show-content"] {
+            let weak = Rc::downgrade(self);
+            self.split
+                .connect_notify_local(Some(property), move |_, _| {
+                    if let Some(window) = weak.upgrade() {
+                        window.update_paused();
+                    }
+                });
+        }
+    }
+
+    /// Whether the page is out of sight:
+    /// - minimized (X11; Wayland has no such state);
+    /// - suspended, which GTK reports on Wayland for a minimized window, one
+    ///   on another workspace or fully covered;
+    /// - narrow, with the sidebar shown instead of the page.
+    fn hidden(&self) -> bool {
+        let minimized = self
+            .root
+            .surface()
+            .and_downcast::<gdk::Toplevel>()
+            .is_some_and(|t| t.state().contains(gdk::ToplevelState::MINIMIZED));
+        let sidebar_only = self.split.is_collapsed() && !self.split.shows_content();
+        minimized || self.root.is_suspended() || sidebar_only
+    }
+
+    fn update_paused(self: &Rc<Self>) {
+        glib::spawn_future_local(set_paused(Rc::clone(self), self.hidden()));
     }
 
     /// Shows `child` as the content; live pages get the refresh rate as
