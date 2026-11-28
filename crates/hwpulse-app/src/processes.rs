@@ -68,6 +68,37 @@ impl Key {
     }
 }
 
+/// The first `rows` processes that match `query`, sorted by `column`. Each
+/// key is made once (not twice per comparison), and only the rows shown
+/// are put in order. Equal keys go by PID, so rows keep their place from
+/// one refresh to the next.
+fn top_rows<'a>(
+    all: &'a [ProcessInfo],
+    query: &str,
+    column: usize,
+    descending: bool,
+    rows: usize,
+) -> Vec<&'a ProcessInfo> {
+    if rows == 0 {
+        return Vec::new();
+    }
+    let order = |a: &(Key, &ProcessInfo), b: &(Key, &ProcessInfo)| {
+        let order = a.0.cmp(&b.0);
+        if descending { order.reverse() } else { order }.then_with(|| a.1.0.cmp(&b.1.0))
+    };
+    let mut list: Vec<(Key, &ProcessInfo)> = all
+        .iter()
+        .filter(|p| matches_query(p, query))
+        .map(|p| (sort_key(column, p), p))
+        .collect();
+    if list.len() > rows {
+        list.select_nth_unstable_by(rows - 1, order);
+        list.truncate(rows);
+    }
+    list.sort_unstable_by(order);
+    list.into_iter().map(|(_, p)| p).collect()
+}
+
 /// Whether a process matches the search: its name, user or PID.
 fn matches_query(p: &ProcessInfo, query: &str) -> bool {
     query.is_empty()
@@ -528,22 +559,11 @@ impl ProcessesView {
         let by_pid: HashMap<u32, &ProcessInfo> = all.iter().map(|p| (p.0, p)).collect();
         let apps = self.apps.get_or_init(app_table);
         let theme = gtk::IconTheme::for_display(&self.root.display());
-        let mut list: Vec<ProcessInfo> = all
-            .iter()
-            .filter(|p| matches_query(p, &query))
-            .cloned()
-            .collect();
-        list.sort_by(|a, b| {
-            let order = sort_key(column, a).cmp(&sort_key(column, b));
-            if self.descending.get() {
-                order.reverse()
-            } else {
-                order
-            }
-        });
+        let list = top_rows(&all, &query, column, self.descending.get(), ROWS);
         for (index, labels) in self.cells.iter().enumerate() {
             let icon = &self.icons[index];
-            let Some((pid, name, user, cpu, rss, read, write, gpu, vram, ..)) = list.get(index)
+            let Some((pid, name, user, cpu, rss, read, write, gpu, vram, ..)) =
+                list.get(index).copied()
             else {
                 icon.set_visible(false);
                 for label in labels {
@@ -752,6 +772,19 @@ mod tests {
             sort_key(1, &b).cmp(&sort_key(1, &a)),
             std::cmp::Ordering::Less
         );
+    }
+
+    #[test]
+    fn only_the_rows_shown_are_sorted_and_ties_go_by_pid() {
+        let all: Vec<ProcessInfo> = [(5, 1.0), (3, 7.0), (9, 1.0), (1, 4.0), (7, 1.0)]
+            .iter()
+            .map(|&(pid, cpu)| process(pid, "x", "noe", cpu))
+            .collect();
+        let pids = |list: Vec<&ProcessInfo>| list.iter().map(|p| p.0).collect::<Vec<_>>();
+        assert_eq!(pids(top_rows(&all, "", 2, true, 3)), [3, 1, 5]);
+        assert_eq!(pids(top_rows(&all, "", 2, false, 4)), [5, 7, 9, 1]);
+        assert_eq!(pids(top_rows(&all, "", 2, true, 10)), [3, 1, 5, 7, 9]);
+        assert_eq!(pids(top_rows(&all, "", 2, true, 0)), [] as [u32; 0]);
     }
 
     #[test]
