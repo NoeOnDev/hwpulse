@@ -25,8 +25,11 @@ pub(crate) struct Component<'a> {
     pub(crate) title: String,
     pub(crate) icon: &'static str,
     pub(crate) page: PageKind,
-    /// The charted value; `None` for a card of values only (peripherals).
+    /// The main value; `None` for a card of values only (peripherals).
     pub(crate) main: Option<&'a Metric>,
+    /// The main value is a level against a limit that barely moves (a
+    /// battery's charge): shown as a meter, not charted.
+    pub(crate) meter: bool,
     pub(crate) extras: Vec<Extra<'a>>,
     /// A GPU's power state: a sleeping GPU shows "En reposo".
     pub(crate) state: Option<&'a Metric>,
@@ -52,6 +55,7 @@ pub(crate) fn components<'a>(metrics: &'a [Metric]) -> Vec<Component<'a>> {
                 .filter_map(find)
                 .map(|m| extra(m, None))
                 .collect(),
+            meter: false,
             state: None,
         });
     }
@@ -67,6 +71,7 @@ pub(crate) fn components<'a>(metrics: &'a [Metric]) -> Vec<Component<'a>> {
             page: PageKind::Category(Category::Memory),
             main: Some(usage),
             extras,
+            meter: false,
             state: None,
         });
     }
@@ -86,6 +91,7 @@ pub(crate) fn components<'a>(metrics: &'a [Metric]) -> Vec<Component<'a>> {
             icon: PageKind::Category(Category::Power).icon(),
             page: PageKind::Category(Category::Power),
             main: Some(percent),
+            meter: true,
             extras: ["state", "rate"]
                 .into_iter()
                 .filter_map(field)
@@ -105,6 +111,7 @@ pub(crate) fn components<'a>(metrics: &'a [Metric]) -> Vec<Component<'a>> {
             page: PageKind::Category(Category::Sensors),
             main: Some(first),
             extras: rest.iter().map(|m| extra(m, None)).collect(),
+            meter: false,
             state: None,
         });
     }
@@ -125,6 +132,7 @@ pub(crate) fn components<'a>(metrics: &'a [Metric]) -> Vec<Component<'a>> {
             page: PageKind::Category(Category::Peripherals),
             main: None,
             extras: batteries,
+            meter: false,
             state: None,
         });
     }
@@ -155,6 +163,7 @@ fn gpus(metrics: &[Metric]) -> Vec<Component<'_>> {
                 page: PageKind::Category(Category::Gpu),
                 main: Some(main),
                 extras,
+                meter: false,
                 state: field("state"),
             })
         })
@@ -187,6 +196,7 @@ fn disks(metrics: &[Metric]) -> Vec<Component<'_>> {
                 page: PageKind::Category(Category::Storage),
                 main: Some(main),
                 extras,
+                meter: false,
                 state: None,
             })
         })
@@ -360,6 +370,8 @@ mod tests {
         assert_eq!(ssd_extras, ["disk.nvme0n1.temp", "disk.nvme0n1.read"]);
         assert_eq!(cards[1].extras[1].prefix.as_deref(), Some("Swap"));
         assert_eq!(cards[6].extras.len(), 1); // the second fan
+        assert!(cards[5].meter, "the battery is a meter");
+        assert!(!cards[0].meter && !cards[6].meter);
         let peripherals = &cards[7];
         assert!(peripherals.main.is_none());
         assert_eq!(peripherals.extras[0].prefix.as_deref(), Some("G304"));

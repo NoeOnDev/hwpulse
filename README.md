@@ -48,7 +48,7 @@ La primera vez hay que recargar GNOME Shell (Alt+F2, `r`, Enter en X11) y activa
 gnome-extensions enable hwpulse@hwpulse.dev
 ```
 
-La app aparece en el menú de aplicaciones como **HwPulse**, y también se abre desde el menú de la barra. Su Resumen tiene una tarjeta por componente que lleva a su página; las gráficas muestran los últimos 2 minutos y, al pasar el ratón, el valor de cada momento.
+La app aparece en el menú de aplicaciones como **HwPulse**, y también se abre desde el menú de la barra. Su Resumen tiene una tarjeta por componente que lleva a su página; las gráficas muestran los últimos 2 minutos, con su escala a la derecha, y al pasar el ratón el valor de cada momento; las baterías se ven como medidores.
 
 `hwpulse list` muestra todas las métricas, `hwpulse get 'gpu.*'` lee las que coincidan y `hwpulse stats` enseña cuánto cuesta leer cada fuente. El daemon arranca solo la primera vez que un cliente lo necesita.
 

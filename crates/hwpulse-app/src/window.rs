@@ -32,6 +32,10 @@ const EXPORT_SECONDS: u32 = 600;
 const CSS: &str = "
 .hwpulse-card { min-width: 240px; }
 .hwpulse-chart { margin-top: 6px; }
+/* The data wears the accent colour; text keeps the text colours. */
+.hwpulse-plot { color: @accent_color; }
+/* Battery meters: a bar thick enough to compare at a glance. */
+.hwpulse-meter trough, .hwpulse-meter block { min-height: 8px; border-radius: 4px; }
 .hwpulse-column { padding: 2px 6px; min-height: 0; }
 ";
 

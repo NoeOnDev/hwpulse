@@ -214,6 +214,8 @@ struct Chip {
     metric: Metric,
     prefix: Option<String>,
     label: gtk::Label,
+    /// A listed percentage (a peripheral's battery) also fills a meter.
+    level: Option<gtk::LevelBar>,
 }
 
 struct Tile {
@@ -310,7 +312,6 @@ impl Page {
             flow.insert(&widget, -1);
             if let Some(child) = widget.parent().and_downcast::<gtk::FlowBoxChild>() {
                 child.set_cursor_from_name(Some("pointer"));
-                child.set_tooltip_text(Some("Abrir su página"));
                 targets.push((child, component.page));
             }
         }
@@ -332,7 +333,12 @@ impl Page {
             .margin_start(14)
             .margin_end(14)
             .build();
-        let heading = gtk::Box::builder().spacing(8).build();
+        // The hint is on the heading only: over the chart it would cover
+        // the data the pointer is reading.
+        let heading = gtk::Box::builder()
+            .spacing(8)
+            .tooltip_text("Abrir su página")
+            .build();
         heading.append(&gtk::Image::from_icon_name(component.icon));
         heading.append(
             &gtk::Label::builder()
@@ -347,61 +353,42 @@ impl Page {
 
         // The main value, then the secondary ones on a line of their own
         // (a card of values only lists them, one per row).
-        let main_card = component.main.map(|main| {
+        let main_value = component.main.map(|main| {
             let value = gtk::Label::builder()
                 .label("—")
                 .xalign(0.0)
                 .css_classes(["title-2", "numeric"])
                 .build();
             inner.append(&value);
-            let chart = Chart::new(main.unit, main.tier);
-            (main, value, chart)
+            (main, value)
         });
-        let listed = component.main.is_none();
-        let chips_box = gtk::Box::builder()
-            .orientation(if listed {
-                gtk::Orientation::Vertical
-            } else {
-                gtk::Orientation::Horizontal
-            })
-            .spacing(if listed { 6 } else { 12 })
-            .build();
-        for extra in &component.extras {
-            let label = gtk::Label::builder()
-                .label("—")
-                .xalign(if listed { 1.0 } else { 0.0 })
-                .css_classes(["numeric", "dim-label"])
-                .build();
-            let prefix = if listed {
-                // "MX Master 4 ............ 45 %"
-                let row = gtk::Box::builder().spacing(12).build();
-                row.append(
-                    &gtk::Label::builder()
-                        .label(extra.prefix.as_deref().unwrap_or_default())
-                        .xalign(0.0)
-                        .hexpand(true)
-                        .ellipsize(gtk::pango::EllipsizeMode::End)
-                        .build(),
-                );
-                row.append(&label);
-                chips_box.append(&row);
-                None
-            } else {
-                chips_box.append(&label);
-                extra.prefix.clone()
-            };
-            self.ids.push(extra.metric.id.clone());
-            self.chips.insert(
-                extra.metric.id.clone(),
-                Chip {
-                    metric: extra.metric.clone(),
-                    prefix,
-                    label,
+        inner.append(&self.build_extras(component));
+        let Some((main, value)) = main_value else {
+            card.append(&inner);
+            return card;
+        };
+        if component.meter {
+            // A level that barely moves: a meter says more than a flat line.
+            let level = meter();
+            level.set_margin_top(6);
+            inner.append(&level);
+            self.ids.push(main.id.clone());
+            self.tiles.insert(
+                main.id.clone(),
+                Tile {
+                    metric: main.clone(),
+                    value,
+                    level: Some(level),
                 },
             );
-        }
-        inner.append(&chips_box);
-        if let Some((main, value, chart)) = main_card {
+        } else {
+            let chart = Chart::new(main.unit, main.tier);
+            // The value under the pointer, in the heading: off the data.
+            heading.append(chart.readout());
+            // At the bottom of the card, so the charts of a row line up
+            // whether or not the card has secondary values.
+            chart.widget().set_vexpand(true);
+            chart.widget().set_valign(gtk::Align::End);
             inner.append(chart.widget());
             self.ids.push(main.id.clone());
             if let Some(state) = component.state {
@@ -423,6 +410,66 @@ impl Page {
         }
         card.append(&inner);
         card
+    }
+
+    /// The secondary values of a card: on one line under the main value,
+    /// or one per row (with a meter for percentages) when they are all the
+    /// card has.
+    fn build_extras(&mut self, component: &Component<'_>) -> gtk::Widget {
+        let listed = component.main.is_none();
+        // Listed values share three columns, so their meters line up:
+        // "MX Master 4  ▬▬▬▬▬▭▭▭▭▭  45 %".
+        let rows = gtk::Grid::builder()
+            .row_spacing(8)
+            .column_spacing(12)
+            .build();
+        let chips_box = gtk::Box::builder().spacing(12).build();
+        for (row, extra) in (0..).zip(&component.extras) {
+            let label = gtk::Label::builder()
+                .label("—")
+                .xalign(if listed { 1.0 } else { 0.0 })
+                .css_classes(["numeric", "dim-label"])
+                .build();
+            let mut level = None;
+            let prefix = if listed {
+                rows.attach(
+                    &gtk::Label::builder()
+                        .label(extra.prefix.as_deref().unwrap_or_default())
+                        .xalign(0.0)
+                        .ellipsize(gtk::pango::EllipsizeMode::End)
+                        .build(),
+                    0,
+                    row,
+                    1,
+                    1,
+                );
+                if extra.metric.unit == Unit::Percent {
+                    let meter = meter();
+                    rows.attach(&meter, 1, row, 1, 1);
+                    level = Some(meter);
+                }
+                rows.attach(&label, 2, row, 1, 1);
+                None
+            } else {
+                chips_box.append(&label);
+                extra.prefix.clone()
+            };
+            self.ids.push(extra.metric.id.clone());
+            self.chips.insert(
+                extra.metric.id.clone(),
+                Chip {
+                    metric: extra.metric.clone(),
+                    prefix,
+                    label,
+                    level,
+                },
+            );
+        }
+        if listed {
+            rows.upcast()
+        } else {
+            chips_box.upcast()
+        }
     }
 
     /// The metrics of one category: chart cards (by device when there are
@@ -616,6 +663,9 @@ impl Page {
                     && matches!(value, Value::Number(n) if *n == 0.0);
                 chip.label.set_visible(!hidden);
                 let text = value_text(&chip.metric, Some(value));
+                if let (Some(level), Value::Number(n)) = (&chip.level, value) {
+                    level.set_value(n.clamp(0.0, level.max_value()));
+                }
                 set_text(
                     &chip.label,
                     &chip
@@ -807,7 +857,12 @@ fn build_card(metric: &Metric, second: Option<Metric>) -> (gtk::Box, Card) {
     } else {
         Chart::new(metric.unit, metric.tier)
     };
-    inner.append(&title);
+    // The value under the pointer, next to the title: off the data.
+    let heading = gtk::Box::builder().spacing(8).build();
+    title.set_hexpand(true);
+    heading.append(&title);
+    heading.append(chart.readout());
+    inner.append(&heading);
     inner.append(&value);
     inner.append(chart.widget());
     card.append(&inner);
@@ -824,6 +879,17 @@ fn build_card(metric: &Metric, second: Option<Metric>) -> (gtk::Box, Card) {
             asleep: RefCell::new(false),
         },
     )
+}
+
+/// A 0–100 meter for a percentage (a battery's charge).
+fn meter() -> gtk::LevelBar {
+    gtk::LevelBar::builder()
+        .min_value(0.0)
+        .max_value(100.0)
+        .hexpand(true)
+        .valign(gtk::Align::Center)
+        .css_classes(["hwpulse-meter"])
+        .build()
 }
 
 fn build_tile(metric: &Metric, name: &str) -> (gtk::Box, Tile) {
