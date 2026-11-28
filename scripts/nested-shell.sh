@@ -5,9 +5,10 @@
 #
 #   - Its own session bus (dbus-run-session), with its own development
 #     daemon; the installed daemon and the real shell never see it.
-#   - Its own dconf database, data, config and state directories (in a
-#     temporary directory removed on exit): enabling the extension or
-#     changing its preferences there does not touch the real settings.
+#   - Its own dconf database, data, config, state and cache directories
+#     (in a temporary directory removed on exit): enabling the extension
+#     or changing its preferences there does not touch the real settings,
+#     and the services the private bus starts leave the real cache alone.
 #   - Its own runtime directory (XDG_RUNTIME_DIR, also removed on exit).
 #     The services the private bus starts put sockets and mounts there
 #     under fixed names; in the real one they would replace the session's
@@ -119,7 +120,7 @@ sound=()
 [[ -S "$real_runtime/pipewire-0" ]] && sound+=("PIPEWIRE_RUNTIME_DIR=$real_runtime")
 [[ -S "$real_runtime/pulse/native" ]] && sound+=("PULSE_SERVER=unix:$real_runtime/pulse/native")
 mkdir -p "$work/data/gnome-shell/extensions" "$work/data/applications" \
-    "$work/data/glib-2.0/schemas" "$work/config" "$work/state"
+    "$work/data/glib-2.0/schemas" "$work/config" "$work/state" "$work/cache"
 
 # dconf database names become D-Bus object paths: letters and digits only.
 echo "user-db:hwpulsenested" >"$work/dconf-profile"
@@ -143,7 +144,8 @@ status=0
 # must also use the temporary directories, or they would write to the
 # real ones.
 env XDG_DATA_HOME="$work/data" XDG_CONFIG_HOME="$work/config" XDG_STATE_HOME="$work/state" \
-    XDG_RUNTIME_DIR="$runtime" DCONF_PROFILE="$work/dconf-profile" "${sound[@]}" \
+    XDG_CACHE_HOME="$work/cache" XDG_RUNTIME_DIR="$runtime" DCONF_PROFILE="$work/dconf-profile" \
+    "${sound[@]}" \
     dbus-run-session -- "$0" --inside "$work" "$size" "$sysroot" 3>&2 >"$work/bus.log" 2>&1 || status=$?
 if [[ $status -ne 0 ]]; then
     # Keep the logs to see what failed.

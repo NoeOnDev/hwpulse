@@ -56,7 +56,7 @@ Para probarla sin tocar tu sesión, ni recargarla, ni cambiar tus ajustes, ábre
 scripts/nested-shell.sh
 ```
 
-Esa ventana tiene su propio bus de sesión con un daemon de desarrollo, su propia configuración y su propio directorio de ejecución (también para los servicios que arranca, como dconf o el bus de accesibilidad, que así no pisan los de tu sesión) y una copia de la extensión del repositorio, que se activa sola. Arranca como un GNOME estándar, sin las extensiones ni el aspecto de tu sesión, así que también sirve para comprobar que HwPulse funciona fuera de tu distribución. Las filas del menú abren la app de desarrollo. Todo se borra al cerrar la ventana; si GNOME Shell falla, la carpeta con los registros se conserva y el script dice dónde está. Opciones:
+Esa ventana tiene su propio bus de sesión con un daemon de desarrollo, su propia configuración, su propia caché y su propio directorio de ejecución (también para los servicios que arranca, como dconf o el bus de accesibilidad, que así no pisan los de tu sesión) y una copia de la extensión del repositorio, que se activa sola. Arranca como un GNOME estándar, sin las extensiones ni el aspecto de tu sesión, así que también sirve para comprobar que HwPulse funciona fuera de tu distribución. Las filas del menú abren la app de desarrollo. Todo se borra al cerrar la ventana; si GNOME Shell falla, la carpeta con los registros se conserva y el script dice dónde está. Opciones:
 
 - `--size 1280x400`: una pantalla baja, para comprobar que el menú se desplaza.
 - `--sysroot fixtures/synthetic-amd-desktop`: lee el hardware de una fixture en vez del equipo; con una copia en la que `power/runtime_status` diga `suspended` se ve una GPU en reposo.
