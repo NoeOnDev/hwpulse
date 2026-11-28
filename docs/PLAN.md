@@ -86,7 +86,7 @@ Estas reglas salen de mediciones reales en este equipo (coste por lectura: `core
    - Bluetooth y Logitech: nunca preguntar al dispositivo en bucle. HID++ solo al conectarse o si se pide desde la app, con un identificador de software propio.
    - No arrancar servicios del sistema: toda llamada a un servicio D-Bus lleva `NO_AUTO_START`.
 7. **Sin escrituras al SSD**: historial en RAM con tamaño fijo. Solo se guardan los ajustes de las alertas y el recuento de apagados, y únicamente cuando cambian ([ADR 0006](adr/0006-alerts.md)).
-8. **Sin reservas de memoria por ciclo** en el camino caliente; búferes reutilizados.
+8. **Sin reservas de memoria por ciclo** en el camino caliente; búferes reutilizados ([ADR 0022](adr/0022-fine-performance.md)).
 9. **Un mensaje D-Bus por ciclo y cliente**, con todos los valores juntos.
 10. **Prioridad baja** en systemd: `Nice=10`, `IOSchedulingClass=idle`, `MemoryMax`.
 11. **Auto-medición**: cada proveedor registra cuánto tarda en leer. Si supera su presupuesto cinco lecturas seguidas, el planificador lo lee a la mitad de ritmo hasta que vuelve a ser rápido, y lo anota en el registro.
