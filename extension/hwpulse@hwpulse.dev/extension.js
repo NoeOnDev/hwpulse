@@ -23,7 +23,7 @@ import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
 import {DaemonClient} from './dbus.js';
 import {
-    alertClass, colourThresholds, tagIcon, formatValue, gpuStateOf, groupForPanel, panelGroupKey, resolve, shortTag, summaryRows, summaryText,
+    ICON_DIR, alertClass, colourThresholds, tagIcon, formatValue, gpuStateOf, groupForPanel, panelGroupKey, resolve, shortTag, summaryRows, summaryText,
 } from './format.js';
 
 const APP_ID = 'dev.hwpulse.HwPulse.desktop';
@@ -207,7 +207,7 @@ class HwPulseIndicator extends PanelMenu.Button {
     _icon({name, custom}) {
         if (!custom)
             return Gio.ThemedIcon.new(name);
-        return Gio.FileIcon.new(this._extension.dir.get_child('icons').get_child(`${name}.svg`));
+        return Gio.FileIcon.new(this._extension.dir.resolve_relative_path(`${ICON_DIR}/${name}.svg`));
     }
 
     /** Colour thresholds from the daemon's alert rules. */

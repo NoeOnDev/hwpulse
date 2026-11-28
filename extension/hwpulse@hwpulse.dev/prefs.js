@@ -14,7 +14,7 @@ import Gtk from 'gi://Gtk';
 import {ExtensionPreferences} from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
 
 import {DaemonClient} from './dbus.js';
-import {formatValue, groupForPanel, panelGroupKey, resolve, shortTag, tagIcon} from './format.js';
+import {ICON_DIR, formatValue, groupForPanel, panelGroupKey, resolve, shortTag, tagIcon} from './format.js';
 
 const POSITIONS = [['left', 'Izquierda'], ['center', 'Centro'], ['right', 'Derecha']];
 const TAG_STYLES = [['icons', 'Iconos'], ['text', 'Texto (CPU, RAM, GPU…)'], ['none', 'Nada, solo los valores']];
@@ -141,7 +141,7 @@ class Preview {
                 if (style === 'icons') {
                     const {name, custom} = tagIcon(metric);
                     const image = custom
-                        ? Gtk.Image.new_from_gicon(Gio.FileIcon.new(this._dir.get_child('icons').get_child(`${name}.svg`)))
+                        ? Gtk.Image.new_from_gicon(Gio.FileIcon.new(this._dir.resolve_relative_path(`${ICON_DIR}/${name}.svg`)))
                         : Gtk.Image.new_from_icon_name(name);
                     image.add_css_class('dim-label');
                     group.append(image);

@@ -73,7 +73,10 @@ thread_local! {
 
 /// The component icons (`hwpulse-cpu-symbolic`…) are those of the GNOME
 /// Shell extension, installed with it; a development build also finds them
-/// in the repository.
+/// in the repository. That directory is laid out as an icon theme
+/// (`icons/hicolor/scalable/status/`): GTK only recolours symbolic icons it
+/// finds through a theme, so icons placed directly in a search path stay
+/// dark on a dark background.
 fn add_icon_paths(display: &gdk::Display) {
     let theme = gtk::IconTheme::for_display(display);
     let extension = std::path::Path::new("gnome-shell/extensions/hwpulse@hwpulse.dev/icons");

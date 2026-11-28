@@ -109,8 +109,16 @@ export function shortDeviceName(name) {
 }
 
 /**
+ * Where the extension's own icons are, relative to its directory. They are
+ * laid out as an icon theme so the app, which adds `icons/` to its theme
+ * search path, gets them recoloured as symbolic icons: GTK does not
+ * recolour icons that sit directly in a search path.
+ */
+export const ICON_DIR = 'icons/hicolor/scalable/status';
+
+/**
  * Icon of the component a metric belongs to. `custom` icons ship with the
- * extension (icons/<name>.svg); the others come from the icon theme.
+ * extension (ICON_DIR/<name>.svg); the others come from the icon theme.
  *
  * @param {object} metric `{id, label}`
  * @returns {{name: string, custom: boolean}}

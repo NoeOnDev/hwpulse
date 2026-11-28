@@ -2,10 +2,11 @@
 // Unit tests for format.js (pure JavaScript, run with `node --test`).
 
 import assert from 'node:assert/strict';
+import {existsSync} from 'node:fs';
 import {test} from 'node:test';
 
 import {
-    alertClass, colourThresholds, formatValue, gpuStateOf, groupForPanel, matches, panelGroupKey, resolve, shortDeviceName, shortTag, summaryRows, summaryText, tagIcon,
+    ICON_DIR, alertClass, colourThresholds, formatValue, gpuStateOf, groupForPanel, matches, panelGroupKey, resolve, shortDeviceName, shortTag, summaryRows, summaryText, tagIcon,
 } from '../hwpulse@hwpulse.dev/format.js';
 
 const metric = (id, unit, label = '') => ({id, unit, label});
@@ -154,4 +155,16 @@ test('icons by component', () => {
     assert.equal(tagIcon(metric('disk.nvme0n1.temp', 'celsius')).name, 'drive-harddisk-solidstate-symbolic');
     assert.equal(tagIcon(metric('peripheral.mx_keys_mini.battery', 'percent', 'Batería: MX Keys Mini')).name, 'input-keyboard-symbolic');
     assert.equal(tagIcon(metric('peripheral.mx_master_4.battery', 'percent', 'Batería: MX Master 4')).name, 'input-mouse-symbolic');
+});
+
+test('own icons are files in the icon theme layout', () => {
+    // The app finds them as theme icons under icons/ (see ICON_DIR).
+    assert.equal(ICON_DIR, 'icons/hicolor/scalable/status');
+    const ids = ['cpu.usage', 'memory.usage', 'gpu.nvidia0.usage', 'hwmon.hp.fan1', 'hwmon.acpitz.temp1'];
+    for (const id of ids) {
+        const {name, custom} = tagIcon(metric(id, 'percent'));
+        assert.ok(custom, id);
+        const file = new URL(`../hwpulse@hwpulse.dev/${ICON_DIR}/${name}.svg`, import.meta.url);
+        assert.ok(existsSync(file), `${name}.svg`);
+    }
 });
