@@ -19,6 +19,9 @@ test('formats values like the Rust core', () => {
     assert.equal(formatValue(metric('memory.used', 'bytes'), 16 * 1024 ** 3), '16.0 GiB');
     assert.equal(formatValue(metric('disk.nvme0n1.write', 'bytes_per_second'), 1536), '1.5 KiB/s');
     assert.equal(formatValue(metric('battery.bat0.time_to_empty', 'seconds'), 5400), '1 h 30 min');
+    // Rounded before splitting into hours and minutes.
+    assert.equal(formatValue(metric('battery.bat0.time_to_empty', 'seconds'), 7180), '2 h 0 min');
+    assert.equal(formatValue(metric('battery.bat0.time_to_empty', 'seconds'), 59.6), '1 min');
     assert.equal(formatValue(metric('memory.module.1.speed', 'megatransfers_per_second'), 3200), '3200 MT/s');
     assert.equal(formatValue(metric('cpu.freq', 'megahertz'), 3494), '3.49 GHz');
     assert.equal(formatValue(metric('gpu.intel0.freq', 'megahertz'), 350), '350 MHz');
@@ -82,6 +85,9 @@ test('colours follow the alert rules', () => {
     assert.equal(alertClass(metric('peripheral.mx_keys_mini.battery', 'percent'), 21, thresholds), null);
     assert.equal(alertClass(metric('battery.bat0.percent', 'percent'), 12, thresholds), 'hwpulse-warning');
     assert.equal(alertClass(metric('cpu.usage', 'percent'), 99, thresholds), null);
+    // Only what the alert watches: a hot core or junction alone is no alert.
+    assert.equal(alertClass(metric('cpu.core.0.temp', 'celsius'), 99, thresholds), null);
+    assert.equal(alertClass(metric('gpu.amd0.temp_junction', 'celsius'), 99, thresholds), null);
     // Without the daemon's rules: the defaults.
     assert.equal(alertClass(metric('gpu.nvidia0.temp', 'celsius'), 80, colourThresholds(null)), 'hwpulse-warning');
 });

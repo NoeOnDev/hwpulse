@@ -125,7 +125,15 @@ class HwPulseIndicator extends PanelMenu.Button {
     async _start() {
         try {
             await this._client.start();
-            await this._reload();
+            if (this._destroyed)
+                return;
+            // Not there yet (still starting with the session) or stopped:
+            // wait for it instead of starting it. The session starts it,
+            // and opening the menu asks for it.
+            if (this._client.available)
+                await this._reload();
+            else
+                this._onDaemonLost();
         } catch (error) {
             if (!this._destroyed)
                 this._showUnavailable(error);
@@ -237,7 +245,16 @@ class HwPulseIndicator extends PanelMenu.Button {
             return null;
         if (box === panel._centerBox)
             return panel.width - 2 * Math.max(naturalWidth(panel._leftBox), naturalWidth(panel._rightBox));
-        return Math.floor((panel.width - naturalWidth(panel._centerBox)) / 2);
+        // The same share as the panel's own layout (Ubuntu's, as on Ubuntu
+        // 24.04 and Zorin 18): a fixed dock moves the centre, and the sides
+        // get what that leaves.
+        let centerOffset = 0;
+        const monitor = Main.layoutManager.findMonitorForActor(panel);
+        if (monitor) {
+            const workArea = Main.layoutManager.getWorkAreaForMonitor(monitor.index);
+            centerOffset = 2 * (workArea.x - monitor.x) + workArea.width - monitor.width;
+        }
+        return Math.max(0, Math.floor((panel.width - naturalWidth(panel._centerBox) + centerOffset) / 2));
     }
 
     /** Hides the last groups while the panel has no room for them. */
@@ -529,7 +546,9 @@ class HwPulseIndicator extends PanelMenu.Button {
                 const fill = new St.Widget({style_class: 'hwpulse-bar-fill'});
                 track.add_child(fill);
                 heading.add_child(track);
-                this._summaryBars.set(row.bar.id, {track, fill, metric: row.bar, alert: null});
+                this._summaryBars.set(row.bar.id, {
+                    track, fill, metric: row.bar, alert: null, stateId: row.state?.id ?? null,
+                });
             } else {
                 // As tall as a row with a bar.
                 heading.add_child(new St.Widget({style_class: 'hwpulse-bar-spacer'}));
@@ -612,8 +631,11 @@ class HwPulseIndicator extends PanelMenu.Button {
             entry.value.visible = entry.text !== null && !suspended;
         }
         for (const [id, bar] of this._summaryBars) {
+            // A sleeping GPU has no current use: no bar of the last one.
+            const asleep = bar.stateId !== null && this._summaryStates.get(bar.stateId)?.suspended;
+            bar.track.visible = !asleep;
             const value = values[id];
-            if (typeof value !== 'number')
+            if (asleep || typeof value !== 'number')
                 continue;
             // The track's width comes from the stylesheet (it is laid out
             // by the time samples arrive).

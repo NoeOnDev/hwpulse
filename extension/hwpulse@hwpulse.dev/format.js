@@ -29,12 +29,13 @@ function formatBytes(value, suffix, decimals) {
 }
 
 function formatDuration(seconds) {
-    if (seconds < 60)
+    // Rounded before splitting: 7180 s is "2 h 0 min", not "1 h 60 min".
+    if (Math.round(seconds) < 60)
         return `${Math.round(seconds)} s`;
-    const minutes = seconds / 60;
+    const minutes = Math.round(seconds / 60);
     if (minutes < 60)
-        return `${Math.round(minutes)} min`;
-    return `${Math.floor(minutes / 60)} h ${Math.round(minutes % 60)} min`;
+        return `${minutes} min`;
+    return `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
 }
 
 /**
@@ -262,8 +263,11 @@ const WARNING_MARGIN = 10;
  * so the panel never disagrees with an alert.
  */
 const COLOURED_RULES = [
-    {rule: 'cpu_temp', patterns: ['cpu.package.temp', 'cpu.core.*.temp', 'cpu.ccd.*.temp'], high: true, fallback: 95},
-    {rule: 'gpu_temp', patterns: ['gpu.*.temp', 'gpu.*.temp_junction'], high: true, fallback: 87},
+    // The same patterns as the daemon's rules (alerts.rs), and no more: a
+    // core or junction temperature runs hotter than the one the alert
+    // watches, and would turn red with no alert (ADR 0014).
+    {rule: 'cpu_temp', patterns: ['cpu.package.temp'], high: true, fallback: 95},
+    {rule: 'gpu_temp', patterns: ['gpu.*.temp'], high: true, fallback: 87},
     {rule: 'ssd_temp', patterns: ['disk.*.temp'], high: true, fallback: 70},
     {rule: 'peripheral_battery', patterns: ['peripheral.*.battery'], high: false, fallback: 15},
 ];

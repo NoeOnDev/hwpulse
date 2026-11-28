@@ -95,7 +95,10 @@ export class DaemonClient {
                 OBJECT_PATH,
                 (proxy, error) => (error ? reject(error) : resolve(proxy)),
                 this._cancellable,
-                Gio.DBusProxyFlags.DO_NOT_LOAD_PROPERTIES);
+                // Building the proxy must not start the daemon: a daemon
+                // stopped by hand stays stopped (ADR 0021).
+                Gio.DBusProxyFlags.DO_NOT_LOAD_PROPERTIES |
+                    Gio.DBusProxyFlags.DO_NOT_AUTO_START_AT_CONSTRUCTION);
         });
         this._signalIds = [
             this._proxy.connectSignal('Sample',
