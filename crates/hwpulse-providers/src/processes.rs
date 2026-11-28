@@ -65,6 +65,8 @@ struct Previous {
     /// launcher moves a process to its own unit just after starting it.
     app: Option<String>,
     app_settled: bool,
+    /// The user it runs as (see [`real_uid`]), found on its first scan.
+    uid: u32,
 }
 
 /// Parsed `/proc/<pid>/stat`.
@@ -208,11 +210,31 @@ fn unescape_unit(name: &str) -> String {
 /// Reads a small file into `buffer`, reusing its allocation.
 fn read_into<'a>(path: &Path, buffer: &'a mut String) -> Option<&'a str> {
     buffer.clear();
+    let mut bytes = std::mem::take(buffer).into_bytes();
     std::fs::File::open(path)
         .ok()?
-        .read_to_string(buffer)
+        .read_to_end(&mut bytes)
         .ok()?;
+    // A process may name itself with any bytes: not UTF-8 is no reason to
+    // drop it from the list.
+    *buffer = match String::from_utf8(bytes) {
+        Ok(text) => text,
+        Err(error) => String::from_utf8_lossy(error.as_bytes()).into_owned(),
+    };
     Some(buffer.as_str())
+}
+
+/// The real user of a process, from the `Uid:` line of its `status`. The
+/// owner of `/proc/<pid>` is root for processes that cannot be dumped
+/// (setuid programs, those that asked for it), whoever runs them.
+fn real_uid(status: &str) -> Option<u32> {
+    status
+        .lines()
+        .find_map(|line| line.strip_prefix("Uid:"))?
+        .split_whitespace()
+        .next()?
+        .parse()
+        .ok()
 }
 
 /// Longest name the kernel keeps in `comm` (`TASK_COMM_LEN` − 1).
@@ -364,15 +386,25 @@ impl ProcessScanner {
             if stat.flags & KERNEL_THREAD != 0 {
                 continue;
             }
-            let uid = std::fs::metadata(&dir).map_or(u32::MAX, |m| m.uid());
-            // Other users' counters only come from the privileged service.
-            let io = if uid == self.own_uid {
+            let owner = std::fs::metadata(&dir).map_or(u32::MAX, |m| m.uid());
+            // Other users' counters only come from the privileged service
+            // (and a non-dumpable process's, owned by root, too).
+            let io = if owner == self.own_uid {
                 read_into(&dir.join("io"), &mut buffer).and_then(parse_io)
             } else {
                 None
             }
             .or_else(|| extra_io.get(&pid).copied());
             let before = self.previous.get(&pid).filter(|p| p.start == stat.start);
+            // Root owns the directory of a non-dumpable process: only
+            // those need their status read, once.
+            let uid = match before {
+                Some(p) => p.uid,
+                None if owner == 0 => read_into(&dir.join("status"), &mut buffer)
+                    .and_then(real_uid)
+                    .unwrap_or(0),
+                None => owner,
+            };
             let rate = |now: u64, then: u64| elapsed.map(|s| now.saturating_sub(then) as f64 / s);
             let cpu = match (before, elapsed) {
                 (Some(p), Some(s)) => {
@@ -411,6 +443,7 @@ impl ProcessScanner {
                     name: name.clone(),
                     app: app.clone(),
                     app_settled,
+                    uid,
                 },
             );
             rows.push(ProcessRow {
@@ -639,6 +672,23 @@ mod tests {
         // cgroup v1 only: nothing to read.
         assert_eq!(unit_app("12:pids:/user.slice\n"), None);
         assert_eq!(unit_app(""), None);
+    }
+
+    #[test]
+    fn real_user_of_a_process() {
+        let status = "Name:\tsudo\nUmask:\t0022\nUid:\t1000\t0\t0\t0\nGid:\t1000\t0\t0\t0\n";
+        assert_eq!(real_uid(status), Some(1000));
+        assert_eq!(real_uid("Name:\tx\n"), None);
+    }
+
+    #[test]
+    fn names_that_are_not_utf8_are_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("stat");
+        std::fs::write(&path, b"42 (caf\xe9) S 1 0").unwrap();
+        let mut buffer = String::new();
+        let text = read_into(&path, &mut buffer).unwrap();
+        assert!(text.starts_with("42 (caf"), "{text}");
     }
 
     #[test]

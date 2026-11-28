@@ -4,6 +4,8 @@
 //! and link state, speed and Wi-Fi signal from sysfs and
 //! `/proc/net/wireless` (medium tier). No D-Bus, no process spawning.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
 use hwpulse_core::{Category, MetricDescriptor, Tier, Unit, Value};
@@ -74,6 +76,39 @@ fn labels(names: &[String]) -> Vec<String> {
 /// Interface name, metric indexes `[rx, tx]` and previous counters.
 type Interface = (String, [usize; 2], Option<(u64, u64)>);
 
+/// Interfaces are looked for again when udev reports one coming or going
+/// (USB Ethernet, a phone sharing its connection, a VPN).
+#[derive(Debug)]
+struct Rescan {
+    root: SysRoot,
+    hotplug: Option<Arc<AtomicU64>>,
+    seen: u64,
+}
+
+impl Rescan {
+    fn new(root: &SysRoot, hotplug: Option<Arc<AtomicU64>>) -> Self {
+        let seen = hotplug.as_ref().map_or(0, |h| h.load(Ordering::Relaxed));
+        Self {
+            root: root.clone(),
+            hotplug,
+            seen,
+        }
+    }
+
+    /// Whether udev reported an interface change since the last call.
+    fn due(&mut self) -> bool {
+        let Some(current) = self.hotplug.as_ref().map(|h| h.load(Ordering::Relaxed)) else {
+            return false;
+        };
+        std::mem::replace(&mut self.seen, current) != current
+    }
+}
+
+/// Whether two lists of metrics have the same ids, in order.
+fn same_ids(a: &[MetricDescriptor], b: &[MetricDescriptor]) -> bool {
+    a.iter().map(|m| &m.id).eq(b.iter().map(|m| &m.id))
+}
+
 /// Download and upload rate of each interface.
 #[derive(Debug)]
 pub struct NetworkTrafficProvider {
@@ -81,10 +116,14 @@ pub struct NetworkTrafficProvider {
     dev: CachedFile,
     interfaces: Vec<Interface>,
     last_read: Instant,
+    rescan: Rescan,
 }
 
 impl NetworkTrafficProvider {
-    pub fn discover(root: &SysRoot) -> Result<Option<Self>, ProviderError> {
+    pub fn discover(
+        root: &SysRoot,
+        hotplug: Option<Arc<AtomicU64>>,
+    ) -> Result<Option<Self>, ProviderError> {
         let Some(mut dev) = CachedFile::open_optional(root.path("/proc/net/dev")) else {
             return Ok(None);
         };
@@ -128,6 +167,7 @@ impl NetworkTrafficProvider {
             dev,
             interfaces: list,
             last_read: Instant::now(),
+            rescan: Rescan::new(root, hotplug),
         }))
     }
 }
@@ -143,6 +183,37 @@ impl crate::Provider for NetworkTrafficProvider {
 
     fn metrics(&self) -> &[MetricDescriptor] {
         &self.metrics
+    }
+
+    fn refresh(&mut self) -> bool {
+        if !self.rescan.due() {
+            return false;
+        }
+        let Ok(Some(fresh)) = Self::discover(&self.rescan.root, None) else {
+            return false;
+        };
+        if same_ids(&fresh.metrics, &self.metrics) {
+            return false;
+        }
+        // An interface that stays keeps its counters.
+        let mut interfaces = fresh.interfaces;
+        for (name, _, previous) in &mut interfaces {
+            if let Some((.., old)) = self.interfaces.iter().find(|(n, ..)| n == name) {
+                *previous = *old;
+            }
+        }
+        self.metrics = fresh.metrics;
+        self.interfaces = interfaces;
+        self.dev = fresh.dev;
+        true
+    }
+
+    /// Unread for a while: the first rate after it must not be the average
+    /// over the whole pause.
+    fn release(&mut self) {
+        for (_, _, previous) in &mut self.interfaces {
+            *previous = None;
+        }
     }
 
     fn read(&mut self, wanted: &[bool], out: &mut Readings) -> Result<(), ProviderError> {
@@ -188,10 +259,14 @@ pub struct NetworkLinkProvider {
     metrics: Vec<MetricDescriptor>,
     links: Vec<Link>,
     wireless: Option<CachedFile>,
+    rescan: Rescan,
 }
 
 impl NetworkLinkProvider {
-    pub fn discover(root: &SysRoot) -> Result<Option<Self>, ProviderError> {
+    pub fn discover(
+        root: &SysRoot,
+        hotplug: Option<Arc<AtomicU64>>,
+    ) -> Result<Option<Self>, ProviderError> {
         let Some(dev) = read_trimmed(&root.path("/proc/net/dev")) else {
             return Ok(None);
         };
@@ -255,6 +330,7 @@ impl NetworkLinkProvider {
             metrics,
             links,
             wireless,
+            rescan: Rescan::new(root, hotplug),
         }))
     }
 }
@@ -279,6 +355,22 @@ impl crate::Provider for NetworkLinkProvider {
 
     fn metrics(&self) -> &[MetricDescriptor] {
         &self.metrics
+    }
+
+    fn refresh(&mut self) -> bool {
+        if !self.rescan.due() {
+            return false;
+        }
+        let Ok(Some(fresh)) = Self::discover(&self.rescan.root, None) else {
+            return false;
+        };
+        if same_ids(&fresh.metrics, &self.metrics) {
+            return false;
+        }
+        self.metrics = fresh.metrics;
+        self.links = fresh.links;
+        self.wireless = fresh.wireless;
+        true
     }
 
     fn read(&mut self, wanted: &[bool], out: &mut Readings) -> Result<(), ProviderError> {
@@ -330,7 +422,7 @@ mod tests {
 
     #[test]
     fn skips_virtual_interfaces() {
-        let provider = NetworkTrafficProvider::discover(&victus())
+        let provider = NetworkTrafficProvider::discover(&victus(), None)
             .unwrap()
             .unwrap();
         let ids = ids(&provider);
@@ -359,7 +451,9 @@ mod tests {
             format!("Inter-|\n face |\n  eno1: {rx} 0 0 0 0 0 0 0 {tx} 0 0 0 0 0 0 0\n")
         };
         std::fs::write(&path, line(1000, 500)).unwrap();
-        let mut provider = NetworkTrafficProvider::discover(&root).unwrap().unwrap();
+        let mut provider = NetworkTrafficProvider::discover(&root, None)
+            .unwrap()
+            .unwrap();
         std::thread::sleep(std::time::Duration::from_millis(50));
         std::fs::write(&path, line(101_000, 500)).unwrap();
         let values = read_all(&mut provider);
@@ -371,5 +465,34 @@ mod tests {
     fn parses_wireless_levels() {
         let text = "Inter-| sta-|   Quality        |\n face | tus | link level noise |\n wlo1: 0000   51.  -59.  -256        0      0      0      0      0        0\n";
         assert_eq!(wireless_levels(text).collect::<Vec<_>>(), [("wlo1", -59.0)]);
+    }
+
+    #[test]
+    fn an_interface_plugged_later_appears() {
+        use crate::Provider;
+        let dir = tempfile::tempdir().unwrap();
+        let root = SysRoot::new(dir.path());
+        let dev = root.path("/proc/net/dev");
+        std::fs::create_dir_all(dev.parent().unwrap()).unwrap();
+        let line = |name: &str| format!("{name}: 100 0 0 0 0 0 0 0 200 0 0 0 0 0 0 0\n");
+        let header = "Inter-|   Receive\n face |bytes\n";
+        std::fs::write(&dev, format!("{header}{}", line("wlo1"))).unwrap();
+        let hotplug = Arc::new(AtomicU64::new(0));
+        let mut provider = NetworkTrafficProvider::discover(&root, Some(Arc::clone(&hotplug)))
+            .unwrap()
+            .unwrap();
+        assert!(!provider.refresh(), "nothing reported yet");
+        // A USB Ethernet adapter is plugged.
+        std::fs::write(
+            &dev,
+            format!("{header}{}{}", line("wlo1"), line("enx001122")),
+        )
+        .unwrap();
+        hotplug.fetch_add(1, Ordering::Relaxed);
+        assert!(provider.refresh());
+        assert!(ids(&provider).contains(&"net.enx001122.rx".to_owned()));
+        // Reported again with nothing new: no rebuild.
+        hotplug.fetch_add(1, Ordering::Relaxed);
+        assert!(!provider.refresh());
     }
 }

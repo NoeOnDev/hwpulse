@@ -23,6 +23,10 @@ use crate::{ProviderError, Readings, descriptor, is_wanted};
 /// A fetched value older than this is not served: after a pause it would
 /// be the power of minutes ago, shown as current.
 const STALE_AFTER: Duration = Duration::from_secs(3);
+/// First wait before asking the service again after it did not answer,
+/// and the longest one.
+const RETRY_FIRST: Duration = Duration::from_secs(60);
+const RETRY_MAX: Duration = Duration::from_mins(30);
 
 #[derive(Debug, Default)]
 struct Shared {
@@ -369,13 +373,22 @@ impl crate::Provider for PrivilegedProvider {
 
 async fn run(shared: Arc<Mutex<Shared>>, wake: Arc<Notify>, changes: Arc<Notify>) {
     // Calling the service starts it through D-Bus activation if installed.
-    let proxy = match describe(&shared).await {
-        Ok(proxy) => proxy,
-        Err(error) => {
-            tracing::info!(%error, "privileged service not available; its metrics are disabled");
-            lock(&shared).initialized = true;
-            changes.notify_one();
-            return;
+    // A failure (the system bus slow at login, the package installed
+    // later) is retried, less and less often.
+    let mut delay = RETRY_FIRST;
+    let mut logged = false;
+    let proxy = loop {
+        match describe(&shared).await {
+            Ok(proxy) => break proxy,
+            Err(error) => {
+                let what = "privileged service not available; its metrics are disabled for now";
+                crate::log_unavailable(&mut logged, &error, what);
+                if !std::mem::replace(&mut lock(&shared).initialized, true) {
+                    changes.notify_one();
+                }
+                tokio::time::sleep(delay).await;
+                delay = (delay * 5).min(RETRY_MAX);
+            }
         }
     };
     changes.notify_one();

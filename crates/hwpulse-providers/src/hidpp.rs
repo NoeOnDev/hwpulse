@@ -264,9 +264,11 @@ pub(crate) enum DpiChoices {
 }
 
 /// `[sensor, v1_hi, v1_lo, …, 0, 0]`; an entry `0xE000 | step` between two
-/// values means "every `step` from the previous to the next".
+/// values means "every `step` from the previous to the next". A list may
+/// mix single values and several ranges (`400, 800, 0xE000|100, 1600,
+/// 0xE000|200, 3200`), as solaar reads it.
 pub(crate) fn parse_dpi_list(reply: &[u8]) -> Option<DpiChoices> {
-    let values: Vec<u16> = reply
+    let entries: Vec<u16> = reply
         .get(1..)?
         .as_chunks::<2>()
         .0
@@ -274,8 +276,12 @@ pub(crate) fn parse_dpi_list(reply: &[u8]) -> Option<DpiChoices> {
         .map(|pair| u16::from_be_bytes(*pair))
         .take_while(|v| *v != 0)
         .collect();
-    if let [min, step, max, ..] = values.as_slice()
-        && step & 0xE000 == 0xE000
+    let is_step = |v: u16| v & 0xE000 == 0xE000;
+    // The plain "every step from min to max": the app offers a slider.
+    if let [min, step, max] = entries.as_slice()
+        && is_step(*step)
+        && !is_step(*min)
+        && !is_step(*max)
     {
         let step = step & 0x1FFF;
         return (step > 0 && max > min).then_some(DpiChoices::Range {
@@ -283,6 +289,28 @@ pub(crate) fn parse_dpi_list(reply: &[u8]) -> Option<DpiChoices> {
             max: *max,
             step,
         });
+    }
+    let mut values: Vec<u16> = Vec::new();
+    for (position, &entry) in entries.iter().enumerate() {
+        if !is_step(entry) {
+            if values.last() != Some(&entry) {
+                values.push(entry);
+            }
+            continue;
+        }
+        // Expand between the value before and the one after.
+        let step = entry & 0x1FFF;
+        let (Some(&from), Some(&to)) = (values.last(), entries.get(position + 1)) else {
+            continue;
+        };
+        if step == 0 || is_step(to) || to <= from {
+            continue;
+        }
+        let mut next = from;
+        while let Some(value) = next.checked_add(step).filter(|v| *v < to) {
+            values.push(value);
+            next = value;
+        }
     }
     (!values.is_empty()).then_some(DpiChoices::List(values))
 }
@@ -406,7 +434,7 @@ pub(crate) fn describe_backlight(reply: &[u8]) -> Option<String> {
 /// both 1-based.
 pub(crate) fn parse_host(reply: &[u8]) -> Option<(u8, u8)> {
     let (count, current) = (*reply.first()?, *reply.get(1)?);
-    (count > 0).then_some((current + 1, count))
+    (count > 0).then_some((current.checked_add(1)?, count))
 }
 
 #[cfg(test)]
@@ -440,6 +468,52 @@ mod tests {
         // The receiver says the device is off.
         let unreachable = [0x10, 0x01, 0x8F, 0x14, 0x1C, 0x09, 0x00];
         assert_eq!(classify(&unreachable, &req), Reply::Unreachable);
+    }
+
+    #[test]
+    fn dpi_lists_with_single_values_and_ranges() {
+        let reply = |entries: &[u16]| {
+            let mut bytes = vec![0_u8];
+            for entry in entries {
+                bytes.extend(entry.to_be_bytes());
+            }
+            bytes.extend([0, 0]);
+            bytes
+        };
+        // The plain range.
+        assert_eq!(
+            parse_dpi_list(&reply(&[200, 0xE000 | 0x32, 8000])),
+            Some(DpiChoices::Range {
+                min: 200,
+                max: 8000,
+                step: 50
+            })
+        );
+        // Single values, then two ranges: no marker among the choices.
+        assert_eq!(
+            parse_dpi_list(&reply(&[
+                400,
+                800,
+                0xE000 | 0xC8,
+                1600,
+                0xE000 | 0x320,
+                3200
+            ])),
+            Some(DpiChoices::List(vec![
+                400, 800, 1000, 1200, 1400, 1600, 2400, 3200
+            ]))
+        );
+        assert_eq!(
+            parse_dpi_list(&reply(&[800, 1600, 3200])),
+            Some(DpiChoices::List(vec![800, 1600, 3200]))
+        );
+        assert_eq!(parse_dpi_list(&reply(&[])), None);
+    }
+
+    #[test]
+    fn host_channel_of_a_garbled_reply() {
+        assert_eq!(parse_host(&[3, 0]), Some((1, 3)));
+        assert_eq!(parse_host(&[3, 255]), None, "no overflow");
     }
 
     #[test]

@@ -548,7 +548,8 @@ fn read_keyboard(device: &mut Device, sink: &mut Sink) {
             format!("{current} de {count}"),
         );
         // The Fn setting is stored per host channel.
-        if let Some(reply) = device.feature_call(feature::FN_INVERSION, 0, &[current - 1])
+        if let Some(reply) =
+            device.feature_call(feature::FN_INVERSION, 0, &[current.saturating_sub(1)])
             && let Some(inverted) = reply.get(1)
         {
             let value = if *inverted == 1 {

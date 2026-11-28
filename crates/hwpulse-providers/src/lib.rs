@@ -255,15 +255,20 @@ pub fn discover(options: &DiscoveryOptions) -> Discovered {
     add(boxed(HwmonProvider::discover(root)), "hwmon");
     add(boxed(IntelGpuProvider::discover(root)), "igpu");
     add(boxed(AmdGpuProvider::discover(root)), "amdgpu");
-    add(boxed(NetworkTrafficProvider::discover(root)), "net");
-    add(boxed(NetworkLinkProvider::discover(root)), "net-link");
-    add(boxed(SystemProvider::discover(root)), "system");
-    // Re-scan displays and devices when udev reports a plug (real system only).
+    // Re-scan displays, devices and network interfaces when udev reports
+    // a plug (real system only).
     let hotplug = if root.is_host() {
         watch_hotplug(Arc::clone(&options.changes))
     } else {
         None
     };
+    let net = hotplug.as_ref().map(|h| Arc::clone(&h.net));
+    add(
+        boxed(NetworkTrafficProvider::discover(root, net.clone())),
+        "net",
+    );
+    add(boxed(NetworkLinkProvider::discover(root, net)), "net-link");
+    add(boxed(SystemProvider::discover(root)), "system");
     let drm = hotplug
         .as_ref()
         .map_or_else(Default::default, |h| Arc::clone(&h.drm));

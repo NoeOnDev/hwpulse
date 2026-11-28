@@ -88,6 +88,8 @@ fn same_mode(a: (u32, u32, f64), b: (u32, u32, f64)) -> bool {
 
 /// A connected DRM connector.
 struct Connector {
+    /// `card1`: two GPUs can both have an `HDMI-A-1`.
+    card: String,
     /// `eDP-1`, `HDMI-A-1`.
     name: String,
     internal: bool,
@@ -151,12 +153,11 @@ impl DisplayProvider {
         .into_iter()
         .filter(|(_, dir)| read_trimmed(&dir.join("status")).as_deref() == Some("connected"))
         .map(|(name, dir)| {
-            // card1-eDP-1 → eDP-1
-            let name = name
-                .split_once('-')
-                .map_or(name.as_str(), |(_, c)| c)
-                .to_owned();
+            // card1-eDP-1 → card1, eDP-1
+            let (card, name) = name.split_once('-').unwrap_or(("card", name.as_str()));
+            let (card, name) = (card.to_owned(), name.to_owned());
             Connector {
+                card,
                 internal: name.starts_with("eDP") || name.starts_with("LVDS"),
                 edid: std::fs::read(dir.join("edid"))
                     .ok()
@@ -179,11 +180,19 @@ impl DisplayProvider {
 
         for (connector, monitor) in connectors.iter().zip(paired) {
             let Connector {
+                card,
                 name,
                 internal,
                 edid,
             } = connector;
-            let id = sanitize_segment(name);
+            // The card goes into the id only when it tells two apart: the
+            // id of a single HDMI-A-1 stays as it was.
+            let shared = connectors.iter().filter(|c| c.name == *name).count() > 1;
+            let id = if shared {
+                sanitize_segment(&format!("{card}-{name}"))
+            } else {
+                sanitize_segment(name)
+            };
             let title = if *internal {
                 "Pantalla del portátil".to_owned()
             } else {
@@ -229,9 +238,23 @@ impl DisplayProvider {
             }
         }
 
-        self.backlight = list_dir(&self.root.path("/sys/class/backlight"), |_| true)
+        self.backlight = self.find_backlight();
+    }
+
+    /// The backlight that drives the panel: firmware (ACPI) before
+    /// platform before raw, as the desktop picks it. Another one (an unused
+    /// `acpi_video0` next to `intel_backlight`) never changes.
+    fn find_backlight(&mut self) -> Option<(usize, CachedFile, f64)> {
+        list_dir(&self.root.path("/sys/class/backlight"), |_| true)
             .into_iter()
-            .next()
+            .min_by_key(
+                |(_, dir)| match read_trimmed(&dir.join("type")).as_deref() {
+                    Some("firmware") => 0,
+                    Some("platform") => 1,
+                    Some("raw") => 2,
+                    _ => 3,
+                },
+            )
             .and_then(|(_, dir)| {
                 let max: f64 = read_trimmed(&dir.join("max_brightness"))?.parse().ok()?;
                 let file = CachedFile::open_optional(dir.join("brightness"))?;
@@ -245,7 +268,7 @@ impl DisplayProvider {
                 self.metrics.push(m);
                 self.values.push(None);
                 Some((self.metrics.len() - 1, file, max))
-            });
+            })
     }
 }
 

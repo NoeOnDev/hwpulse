@@ -233,6 +233,12 @@ impl crate::Provider for SnapshotProvider {
 
     fn read(&mut self, wanted: &[bool], out: &mut Readings) -> Result<(), ProviderError> {
         let snapshot = lock(&self.shared);
+        // The list was reshaped and the daemon has not refreshed yet: the
+        // positions below are those of the old list, and would give one
+        // output's volume to another. Nothing until it has.
+        if snapshot.generation != self.seen_generation {
+            return Ok(());
+        }
         for (index, entry) in self.entries.iter().enumerate() {
             if is_wanted(wanted, Some(index))
                 && let Some(value) = snapshot.entries.get(*entry).and_then(|e| e.value.clone())

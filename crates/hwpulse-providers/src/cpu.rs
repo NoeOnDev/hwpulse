@@ -19,8 +19,11 @@ pub struct CpuProvider {
     /// Previous jiffies per `/proc/stat` cpu line (0 = aggregate).
     previous: Vec<CpuTimes>,
     current: Vec<CpuTimes>,
-    /// Metric index of the aggregate usage, then one per thread.
-    usage: Vec<usize>,
+    /// Metric index of the aggregate usage, then one per thread, with the
+    /// `/proc/stat` cpu number it is computed from (`None`: the aggregate).
+    /// Matched by number, not by line: an offline CPU has no line, and the
+    /// following ones would shift into its place.
+    usage: Vec<(usize, Option<u32>)>,
     freq_avg: usize,
     freqs: Vec<(usize, CachedFile)>,
     temps: Vec<(usize, CachedFile)>,
@@ -29,6 +32,8 @@ pub struct CpuProvider {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct CpuTimes {
+    /// `None` for the aggregate `cpu` line.
+    cpu: Option<u32>,
     total: u64,
     idle: u64,
 }
@@ -62,13 +67,13 @@ impl CpuProvider {
             cpu,
             fast,
         )) {
-            usage.push(i);
+            usage.push((i, None));
         }
         for thread in &threads {
             let label = format!("Uso del hilo {thread}");
             let segments = ["cpu", "thread", thread, "usage"];
             if let Some(i) = push(descriptor(&segments, label, Unit::Percent, cpu, fast)) {
-                usage.push(i);
+                usage.push((i, thread.parse().ok()));
             }
         }
 
@@ -132,14 +137,14 @@ impl CpuProvider {
 
     fn read_usage(&mut self, wanted: &[bool], out: &mut Readings) -> Result<(), ProviderError> {
         parse_stat(self.stat.read_str()?, &mut self.current, None);
-        for (slot, &index) in self.usage.iter().enumerate() {
-            let (Some(now), Some(before)) = (self.current.get(slot), self.previous.get(slot))
-            else {
-                continue;
-            };
+        for &(index, cpu) in &self.usage {
             if !is_wanted(wanted, Some(index)) {
                 continue;
             }
+            let of = |times: &[CpuTimes]| times.iter().find(|t| t.cpu == cpu).copied();
+            let (Some(now), Some(before)) = (of(&self.current), of(&self.previous)) else {
+                continue;
+            };
             let total = now.total.saturating_sub(before.total);
             let idle = now.idle.saturating_sub(before.idle);
             if total > 0 {
@@ -167,8 +172,14 @@ impl crate::Provider for CpuProvider {
         &self.metrics
     }
 
+    /// Unread for a while: the first usage after it must not be the
+    /// average over the whole pause.
+    fn release(&mut self) {
+        self.previous.clear();
+    }
+
     fn read(&mut self, wanted: &[bool], out: &mut Readings) -> Result<(), ProviderError> {
-        if any_wanted(wanted, self.usage.iter().copied()) {
+        if any_wanted(wanted, self.usage.iter().map(|(index, _)| *index)) {
             self.read_usage(wanted, out)?;
         }
 
@@ -237,6 +248,7 @@ fn parse_stat(text: &str, times: &mut Vec<CpuTimes>, mut threads: Option<&mut Ve
         }
         // user nice system idle iowait irq softirq steal
         times.push(CpuTimes {
+            cpu: number.and_then(|n| n.parse().ok()),
             total: jiffies.iter().sum(),
             idle: jiffies[3] + jiffies[4],
         });
@@ -430,5 +442,27 @@ mod tests {
         let mut out = Readings::default();
         provider.read(&wanted, &mut out).unwrap();
         assert_eq!(out.len(), 1);
+    }
+
+    #[test]
+    fn thread_usage_follows_the_cpu_number_not_the_line() {
+        let mut before = Vec::new();
+        parse_stat(
+            "cpu  10 0 10 80 0 0 0 0\ncpu0 5 0 5 40 0 0 0 0\ncpu1 5 0 5 40 0 0 0 0\n",
+            &mut before,
+            None,
+        );
+        // cpu0 went offline: its line is gone, cpu1 is now the first one.
+        let mut after = Vec::new();
+        parse_stat(
+            "cpu  20 0 10 90 0 0 0 0\ncpu1 15 0 5 40 0 0 0 0\n",
+            &mut after,
+            None,
+        );
+        let cpu1 = |times: &[CpuTimes]| times.iter().find(|t| t.cpu == Some(1)).copied();
+        let (now, then) = (cpu1(&after).unwrap(), cpu1(&before).unwrap());
+        assert_eq!(now.total - then.total, 10);
+        assert_eq!(now.idle - then.idle, 0, "cpu1 was busy, not cpu0's idle");
+        assert!(after.iter().all(|t| t.cpu != Some(0)));
     }
 }

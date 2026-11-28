@@ -109,6 +109,14 @@ impl crate::Provider for DiskProvider {
         &self.metrics
     }
 
+    /// Unread for a while: the first rate after it must not be the average
+    /// over the whole pause.
+    fn release(&mut self) {
+        for disk in &mut self.disks {
+            disk.previous = None;
+        }
+    }
+
     fn read(&mut self, wanted: &[bool], out: &mut Readings) -> Result<(), ProviderError> {
         let now = Instant::now();
         let elapsed = now.duration_since(self.last_read).as_secs_f64();

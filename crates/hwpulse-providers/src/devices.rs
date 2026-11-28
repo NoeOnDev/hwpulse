@@ -22,6 +22,8 @@ use crate::{ProviderError, Readings, SysRoot, descriptor, is_wanted};
 pub struct Hotplug {
     pub usb: Arc<AtomicU64>,
     pub drm: Arc<AtomicU64>,
+    /// Network interfaces coming and going (USB Ethernet, tethering, VPNs).
+    pub net: Arc<AtomicU64>,
 }
 
 /// Starts a thread that blocks on udev events (no CPU while idle) and,
@@ -37,6 +39,7 @@ pub fn watch_hotplug(changes: Arc<Notify>) -> Option<Hotplug> {
         let socket = udev::MonitorBuilder::new()
             .and_then(|b| b.match_subsystem("usb"))
             .and_then(|b| b.match_subsystem("drm"))
+            .and_then(|b| b.match_subsystem("net"))
             .and_then(udev::MonitorBuilder::listen);
         let socket = match socket {
             Ok(socket) => {
@@ -57,11 +60,12 @@ pub fn watch_hotplug(changes: Arc<Notify>) -> Option<Hotplug> {
             // A plug produces a burst of events (device, interfaces…):
             // wait for it to settle and report it once.
             std::thread::sleep(Duration::from_millis(300));
-            let (mut usb, mut drm) = (false, false);
+            let (mut usb, mut drm, mut net) = (false, false, false);
             for event in socket.iter() {
                 match event.subsystem().and_then(|s| s.to_str()) {
                     Some("usb") => usb = true,
                     Some("drm") => drm = true,
+                    Some("net") => net = true,
                     _ => {}
                 }
             }
@@ -71,7 +75,10 @@ pub fn watch_hotplug(changes: Arc<Notify>) -> Option<Hotplug> {
             if drm {
                 counters.drm.fetch_add(1, Ordering::Relaxed);
             }
-            if usb || drm {
+            if net {
+                counters.net.fetch_add(1, Ordering::Relaxed);
+            }
+            if usb || drm || net {
                 changes.notify_one();
             }
         }

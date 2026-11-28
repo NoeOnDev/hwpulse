@@ -122,6 +122,14 @@ impl crate::Provider for IntelGpuProvider {
         &self.metrics
     }
 
+    /// Unread for a while: the next activity is measured afresh.
+    fn release(&mut self) {
+        for gpu in &mut self.gpus {
+            gpu.previous_rc6 = None;
+            gpu.last_busy = None;
+        }
+    }
+
     fn read(&mut self, wanted: &[bool], out: &mut Readings) -> Result<(), ProviderError> {
         for gpu in &mut self.gpus {
             for (index, file) in [&mut gpu.freq, &mut gpu.freq_max].into_iter().flatten() {
