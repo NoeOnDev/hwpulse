@@ -10,7 +10,7 @@ Una revisión de la extensión en un GNOME Shell anidado, con el tema claro y el
 - En la posición «Izquierda» el indicador quedaba delante del botón de Actividades, y en «Centro», delante del reloj.
 - El menú cambiaba de ancho cada segundo (12 px de vaivén en 14 s) porque el ancho de cada valor dependía de sus cifras, y los valores no formaban columnas.
 - Si el daemon dejaba el bus, la barra mostraba el mismo icono que cuando no hay métricas elegidas.
-- El diálogo «Añadir» listaba las 229 métricas del equipo, incluidas las de texto (TPM, modelos, versiones), se cerraba tras cada alta y dejaba el campo de patrón al final de la lista.
+- El diálogo «Agregar» listaba las 229 métricas del equipo, incluidas las de texto (TPM, modelos, versiones), se cerraba tras cada alta y dejaba el campo de patrón al final de la lista.
 - El icono del disco era el `drive-harddisk-solidstate-symbolic` del tema, que en Zorin es un rectángulo relleno.
 
 ## Decisión
@@ -23,13 +23,13 @@ Una revisión de la extensión en un GNOME Shell anidado, con el tema claro y el
 
 **Menú en columnas.** El porcentaje de la barra de cada fila va junto a ella, en la misma columna para todas las filas. Los demás valores tienen un ancho por tipo (temperatura, vatios, cantidad, tasa, RPM), así se alinean de fila en fila y el menú conserva su ancho. La barra de una fila toma el color del aviso de su valor. El disco muestra su actividad como barra, igual que su tarjeta en el Resumen de la app. Las filas sin barra miden lo mismo que las demás, y sin la app instalada las filas solo informan.
 
-**El selector ofrece lo que tiene sentido en una barra:** números con unidad y estados cortos (carga media, estado de la batería, de la GPU o de la red, cargador). Nombres, modelos, versiones y contadores quedan fuera, pero cualquier identificador o patrón se puede escribir en el campo que hay bajo la lista, siempre a la vista. Una fila añade su métrica o la quita, y el diálogo sigue abierto. La búsqueda ignora mayúsculas y acentos.
+**El selector ofrece lo que tiene sentido en una barra:** números con unidad y estados cortos (carga media, estado de la batería, de la GPU o de la red, cargador). Nombres, modelos, versiones y contadores quedan fuera, pero cualquier identificador o patrón se puede escribir en el campo que hay bajo la lista, siempre a la vista. Una fila agrega su métrica o la quita, y el diálogo sigue abierto. La búsqueda ignora mayúsculas y acentos.
 
-**Icono de disco según lo que es:** una tarjeta M.2 propia (`hwpulse-ssd-symbolic`) para las unidades NVMe y el disco del tema (`drive-harddisk-symbolic`) para las demás, en la barra, el menú, el Resumen y la barra lateral de la app. Dos discos o dos interfaces de red ya no comparten etiqueta en la barra. Un periférico Bluetooth lleva el icono de lo que es (auriculares, teclado, mando…), que la extensión toma del tipo que da BlueZ; antes todo lo que no se llamara teclado salía como ratón.
+**Icono de disco según lo que es:** una tarjeta M.2 propia (`hwpulse-ssd-symbolic`) para las unidades NVMe y el disco del tema (`drive-harddisk-symbolic`) para las demás, en la barra, el menú, el Resumen y la barra lateral de la app. Dos discos o dos interfaces de red ya no comparten etiqueta en la barra. Un periférico Bluetooth lleva el icono de lo que es (audífonos, teclado, control…), que la extensión toma del tipo que da BlueZ; antes todo lo que no se llamara teclado salía como mouse.
 
 ## Consecuencias
 
-- El ajuste de la barra mide sus grupos solo cuando cambió algún texto y antes de pintar; no añade temporizadores. Usa `Main.panel._leftBox`, `_centerBox` y `_rightBox`, que no son API pública de GNOME Shell: hay que revisarlo al subir de versión.
+- El ajuste de la barra mide sus grupos solo cuando cambió algún texto y antes de pintar; no agrega temporizadores. Usa `Main.panel._leftBox`, `_centerBox` y `_rightBox`, que no son API pública de GNOME Shell: hay que revisarlo al subir de versión.
 - En el centro, el indicador sigue desplazando el reloj, porque el panel centra esa zona entera; ahora lo desplaza hacia la izquierda en vez de quedar delante.
 - El menú es más ancho que antes (la fila del disco, con dos tasas, marca el ancho), a cambio de no moverse.
 - Las métricas de texto que alguien ya tuviera en la barra siguen funcionando; solo dejan de ofrecerse en la lista.
@@ -41,5 +41,5 @@ Una revisión de la extensión en un GNOME Shell anidado, con el tema claro y el
 - **Reintentar la conexión con un temporizador:** reviviría un daemon que el usuario paró a propósito. De los fallos ya se encarga systemd.
 - **Limitar el número de métricas en las preferencias:** el límite depende del ancho de la pantalla y de lo que haya en la barra, que las preferencias (otro proceso) no conocen.
 - **Dejar que el texto se encoja o se corte:** un «2…» no es un dato.
-- **Una rejilla con una columna por magnitud en todo el menú:** las filas tienen magnitudes distintas (tasas, RPM, estados) y quedarían casi todas las celdas vacías.
+- **Una cuadrícula con una columna por magnitud en todo el menú:** las filas tienen magnitudes distintas (tasas, RPM, estados) y quedarían casi todas las celdas vacías.
 - **Un icono de M.2 en diagonal:** se distingue más de la RAM, pero a 16 px sale borroso.

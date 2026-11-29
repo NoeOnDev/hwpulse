@@ -4,7 +4,7 @@
 
 ## Contexto
 
-La Fase 7 añade notificaciones cuando algo va mal: temperaturas altas, salud o desgaste del SSD, batería baja de los periféricos y apagados inesperados nuevos. Para que avisen también con la app cerrada, alguien tiene que leer esas métricas aunque no haya ningún cliente, lo que choca con "leer solo lo que tiene suscriptores". Además:
+La Fase 7 agrega notificaciones cuando algo va mal: temperaturas altas, salud o desgaste del SSD, batería baja de los periféricos y apagados inesperados nuevos. Para que avisen también con la app cerrada, alguien tiene que leer esas métricas aunque no haya ningún cliente, lo que choca con "leer solo lo que tiene suscriptores". Además:
 
 - Detectar un apagado inesperado *nuevo* exige recordar el recuento anterior entre arranques, lo que choca con "sin escrituras al SSD".
 - Los ajustes de las alertas tienen que guardarse en algún sitio.
@@ -45,7 +45,7 @@ Si un archivo falta o no se entiende, se usan los valores por defecto y nunca es
 ## Cambios sobre el ADR 0004
 
 - **Escrituras al SSD:** el historial sigue solo en RAM. Se permiten los dos archivos anteriores porque se escriben solo cuando cambian, como mucho unos bytes cada vez.
-- **Presupuesto de memoria:** pasa de < 10 MB a **< 12 MB** sin NVML. Los vigilantes por eventos de las fases 5 y 6 (PipeWire, BlueZ, udev y HID++) añaden unos 6 MB de librerías e hilos. Arrancarlos perezosamente ahorraría 1–2 MB a cambio de que esas páginas tarden más la primera vez, y no compensa.
+- **Presupuesto de memoria:** pasa de < 10 MB a **< 12 MB** sin NVML. Los vigilantes por eventos de las fases 5 y 6 (PipeWire, BlueZ, udev y HID++) agregan unos 6 MB de librerías e hilos. Arrancarlos perezosamente ahorraría 1–2 MB a cambio de que esas páginas tarden más la primera vez, y no compensa.
 
 ## Consecuencias
 

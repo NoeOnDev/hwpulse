@@ -7,7 +7,7 @@
 Las gráficas de la app se leían mal:
 
 - El tope de la escala y "hace 2 min" iban superpuestos dentro del área de dibujo, y la línea los atravesaba.
-- No había más eje que ese tope: sin pasar el ratón no se podía leer un valor, ni saber dónde estaban el cero o el momento actual.
+- No había más eje que ese tope: sin pasar el cursor no se podía leer un valor, ni saber dónde estaban el cero o el momento actual.
 - La línea usaba el color del texto, a 1,5 px, así que los datos no destacaban sobre el resto de la tarjeta.
 - Un tramo sin historial (nadie leía la métrica) quedaba como un hueco que parecía un fallo.
 - Las escalas automáticas terminaban en números como "4171 RPM", o mezclaban unidades ("0 MHz" bajo "4.00 GHz").
@@ -15,7 +15,7 @@ Las gráficas de la app se leían mal:
 
 ## Decisión
 
-- **El texto no comparte espacio con los datos.** La escala tiene su columna a la derecha, con tres números (base, mitad y tope) alineados con las líneas guía, y el tiempo su fila debajo ("hace 2 min", "hace 1 min", "ahora"). El valor bajo el puntero va en la cabecera de la tarjeta.
+- **El texto no comparte espacio con los datos.** La escala tiene su columna a la derecha, con tres números (base, mitad y tope) alineados con las líneas guía, y el tiempo su fila debajo ("hace 2 min", "hace 1 min", "ahora"). El valor bajo el puntero va en el encabezado de la tarjeta.
 - **Los datos llevan el color de acento del sistema; el texto, los colores de texto.** Línea de 2 px, área muy tenue debajo y un punto con anillo en el valor actual. La segunda serie de una gráfica (la subida) va discontinua: nunca se distingue solo por el color.
 - **Escalas con números limpios.** Los porcentajes van siempre de 0 a 100. Tasas, potencia, velocidades de ventilador y frecuencias parten de cero, donde el área rellena es honesta. Temperaturas y cantidades de memoria se ajustan a los datos, cuyos cambios no se verían de otro modo. Pasos de 1, 2, 2,5 y 5 por potencias de diez, y múltiplos binarios para bytes; una sola unidad por escala.
 - **Un hueco se rotula.** Entre dos tramos de una métrica rápida se dibuja una banda con "sin lectura" (si cabe), y el puntero dice lo mismo. El tramo anterior a la primera muestra queda vacío.
@@ -25,8 +25,8 @@ Las gráficas de la app se leían mal:
 
 - El área de datos sube de 72 a 84 px, más los márgenes de los ejes: cada tarjeta con gráfica es unos 40 px más alta.
 - El coste de dibujo no cambia de forma apreciable: mismas muestras y un redibujado por muestra. La escala se calcula sin reservar memoria.
-- El texto "sin lectura" se dibuja con la API de texto simple de Cairo, con la familia de la fuente de la interfaz. Evita añadir `pangocairo` como dependencia a cambio de un texto sin el ajuste fino de Pango.
-- La pista "Abrir su página" de las tarjetas del Resumen pasa a la cabecera: sobre la gráfica tapaba el dato que el puntero estaba leyendo.
+- El texto "sin lectura" se dibuja con la API de texto simple de Cairo, con la familia de la fuente de la interfaz. Evita agregar `pangocairo` como dependencia a cambio de un texto sin el ajuste fino de Pango.
+- La pista "Abrir su página" de las tarjetas del Resumen pasa al encabezado: sobre la gráfica tapaba el dato que el puntero estaba leyendo.
 - De paso, los manejadores del puntero dejan de retener la gráfica (antes cada página reconstruida dejaba vivos sus widgets).
 
 ## Alternativas descartadas

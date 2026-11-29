@@ -55,7 +55,7 @@ El RSS de la app cuenta librerías compartidas con el resto del escritorio (GTK,
 
 ### Fuentes de la Fase 5
 
-BlueZ, UDisks2, fwupd y PipeWire funcionan por eventos (no se consultan periódicamente) y udev se escucha desde un hilo bloqueado sin consumo. Con la barra suscrita: **0,02–0,04 % de CPU** y 4,6–7,5 despertares/s, igual que antes. Memoria: 29,9 MiB con NVML cargado; sin NVML, unos **11 MB** (PipeWire añade ~1,1 MB de librerías y hay dos hilos más), 1 MB por encima del presupuesto de 10 MB. Queda como decisión: subir el presupuesto o arrancar los vigilantes de audio y Bluetooth solo cuando se pidan sus métricas.
+BlueZ, UDisks2, fwupd y PipeWire funcionan por eventos (no se consultan periódicamente) y udev se escucha desde un hilo bloqueado sin consumo. Con la barra suscrita: **0,02–0,04 % de CPU** y 4,6–7,5 despertares/s, igual que antes. Memoria: 29,9 MiB con NVML cargado; sin NVML, unos **11 MB** (PipeWire agrega ~1,1 MB de librerías y hay dos hilos más), 1 MB por encima del presupuesto de 10 MB. Queda como decisión: subir el presupuesto o arrancar los vigilantes de audio y Bluetooth solo cuando se pidan sus métricas.
 
 ### Periféricos Logitech (Fase 6)
 
@@ -72,7 +72,7 @@ El daemon vigila unas pocas métricas para las alertas aunque no haya clientes (
 | Sin clientes (solo alertas) | 0,000 % | 0,9 | 11,3 MiB |
 | Barra suscrita | 0,033 % | 6,3 | 29,5 MiB (con NVML) |
 
-La evaluación de las reglas se hace en el mismo despertar que las lecturas y no añade ciclos. Sin NVML, el daemon cumple el nuevo presupuesto de < 12 MB.
+La evaluación de las reglas se hace en el mismo despertar que las lecturas y no agrega ciclos. Sin NVML, el daemon cumple el nuevo presupuesto de < 12 MB.
 
 ### Modo batería (Fase 7b)
 
@@ -80,7 +80,7 @@ Con la barra activa, 60 s ([ADR 0007](0007-battery-saver-and-export.md)):
 
 | Alimentación | CPU (de 1 núcleo) | Despertares/s | RSS |
 |---|---|---|---|
-| Enchufado | 0,033 % | 6,3 | 29,5 MiB (con NVML) |
+| Conectado a la corriente | 0,033 % | 6,3 | 29,5 MiB (con NVML) |
 | Con batería (intervalos ×2) | 0,033 % | 3,8 | 29,6 MiB (con NVML) |
 
-Al volver a enchufar, el planificador recupera los intervalos normales en la siguiente lectura de cada fuente.
+Al volver a conectar el cargador, el planificador recupera los intervalos normales en la siguiente lectura de cada fuente.

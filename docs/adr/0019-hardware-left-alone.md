@@ -6,7 +6,7 @@
 
 Una revisión del código de punta a punta encontró lecturas que despiertan o desgastan el hardware, aunque cumplían la letra de la regla 6:
 
-- **GPU que no vuelven a dormirse.** `amdgpu` toma una referencia de *runtime PM* en cada lectura (`gpu_busy_percent` y todos los sensores hwmon), y el contador RC6 de `i915` también. Eso despierta una GPU suspendida y, si está despierta, reinicia la cuenta atrás de su autosuspensión (5 s en `amdgpu`, 10 s en `i915`). La barra lee cada segundo, así que una GPU dedicada AMD de un portátil híbrido no volvía a suspenderse en toda la sesión. Solo se comprobaba el texto exacto `suspended`, así que tampoco se respetaban `suspending` ni `resuming`.
+- **GPU que no vuelven a dormirse.** `amdgpu` toma una referencia de *runtime PM* en cada lectura (`gpu_busy_percent` y todos los sensores hwmon), y el contador RC6 de `i915` también. Eso despierta una GPU suspendida y, si está despierta, reinicia la cuenta atrás de su autosuspensión (5 s en `amdgpu`, 10 s en `i915`). La barra lee cada segundo, así que una GPU dedicada AMD de una laptop híbrida no volvía a suspenderse en toda la sesión. Solo se comprobaba el texto exacto `suspended`, así que tampoco se respetaban `suspending` ni `resuming`.
 - **Sensores hwmon que despiertan su dispositivo.** El proveedor genérico leía cualquier chip:
   - `drivetemp` pregunta al disco SATA, y en algunos discos eso reinicia el temporizador que los detiene;
   - los chips Wi-Fi (`iwlwifi`, `mt79xx`, `ath1xk`) envían un comando a su firmware;
@@ -56,7 +56,7 @@ El uso de la GPU se lee aunque no se muestre, porque es lo que dice si leer al r
 
 ## Consecuencias
 
-- Una GPU de portátil híbrido vuelve a suspenderse con la barra visible. Mientras está despierta pero inactiva, sus valores se actualizan cada 6 s (AMD), 11 s (Intel) o 11 s (NVIDIA con RTD3) en vez de cada segundo. En cuanto alguien la usa, vuelven al ritmo normal.
+- Una GPU de laptop híbrida vuelve a suspenderse con la barra visible. Mientras está despierta pero inactiva, sus valores se actualizan cada 6 s (AMD), 11 s (Intel) o 11 s (NVIDIA con RTD3) en vez de cada segundo. En cuanto alguien la usa, vuelven al ritmo normal.
 - **Sin probar en hardware real:**
   - el comportamiento en AMD, Intel Arc y discos SATA sale del código del kernel y de su documentación, no de una medición: el equipo de referencia solo tiene la iGPU Intel (`control=auto`, 10 s) y una NVIDIA con `control=on`;
   - con RTD3, el periodo de inactividad de NVIDIA no se publica, y los 10 s supuestos son una estimación;

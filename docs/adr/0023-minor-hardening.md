@@ -20,7 +20,7 @@ Lo último de la revisión de punta a punta ([ADR 0019](0019-hardware-left-alone
 - **Permisos del servicio con privilegios.**
   - Conservaba `CAP_DAC_READ_SEARCH` y `CAP_PERFMON` toda su vida, aunque desde el [ADR 0022](0022-fine-performance.md) solo los usa para abrir sus fuentes al arrancar.
   - Soltaba `CAP_SYS_PTRACE` ya dentro del runtime de Tokio. Las capacidades son de cada hilo, así que un hilo creado antes las habría conservado.
-- **La regla udev de Logitech** da al usuario de la sesión el nodo `hidraw` de ratones y teclados. Ese nodo lleva también las pulsaciones del teclado, y eso no estaba escrito en ninguna parte.
+- **La regla udev de Logitech** da al usuario de la sesión el nodo `hidraw` de mouses y teclados. Ese nodo lleva también las teclas que se presionan, y eso no estaba escrito en ninguna parte.
 - **«Se guarda la configuración aunque no cambie»** ya estaba resuelto: desde el [ADR 0021](0021-correct-behaviour.md), cada guardado comprueba antes si algo cambió.
 
 ## Decisión
@@ -46,7 +46,7 @@ Lo último de la revisión de punta a punta ([ADR 0019](0019-hardware-left-alone
 - `CAP_PERFMON` siempre;
 - `CAP_DAC_READ_SEARCH` y `CAP_SYS_PTRACE`, salvo que esté activa la E/S de los procesos del sistema. El `/proc/<pid>/io` de otro usuario es `0400` y necesita las dos.
 
-**La regla udev se documenta, no se acota.** El acceso se limita al usuario de la sesión activa (`uaccess`), como hace solaar. Su comentario y el README avisan de que el nodo lleva las pulsaciones y explican cómo quitar el acceso: enmascarar la regla con `ln -s /dev/null /etc/udev/rules.d/60-hwpulse-logitech.rules` y reiniciar. A cambio se pierden la batería por HID++ y los ajustes de los periféricos. Con solaar instalado no basta: su regla (`60-solaar.rules`) da el mismo acceso a todos los nodos `hidraw` de Logitech, receptores incluidos.
+**La regla udev se documenta, no se acota.** El acceso se limita al usuario de la sesión activa (`uaccess`), como hace solaar. Su comentario y el README avisan de que el nodo lleva las teclas que se presionan y explican cómo quitar el acceso: enmascarar la regla con `ln -s /dev/null /etc/udev/rules.d/60-hwpulse-logitech.rules` y reiniciar. A cambio se pierden la batería por HID++ y los ajustes de los periféricos. Con solaar instalado no basta: su regla (`60-solaar.rules`) da el mismo acceso a todos los nodos `hidraw` de Logitech, receptores incluidos.
 
 ## Consecuencias
 
@@ -58,5 +58,5 @@ Lo último de la revisión de punta a punta ([ADR 0019](0019-hardware-left-alone
 ## Alternativas descartadas
 
 - **Acotar la regla udev por driver:** el MX Keys Mini usa `hid-vivaldi`, no `logitech-hidpp-device`. Se quedaría fuera.
-- **Acotarla mirando el descriptor HID** (si el dispositivo habla HID++): udev tendría que ejecutar un programa por cada nodo `hidraw`, y el nodo seguiría llevando las pulsaciones.
+- **Acotarla mirando el descriptor HID** (si el dispositivo habla HID++): udev tendría que ejecutar un programa por cada nodo `hidraw`, y el nodo seguiría llevando las teclas que se presionan.
 - **Soltar `CAP_DAC_READ_SEARCH` también con la opción activa:** dejaría de poder abrir el `io` de otros usuarios.

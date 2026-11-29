@@ -20,10 +20,10 @@ La página Pantallas mostraba, como «resolución nativa», el primer modo detal
 
 ## Consecuencias
 
-- En el equipo de referencia: «Odyssey G91F: resolución en uso 5120×1440 a 143.98 Hz», «modo preferido 3840×1080 a 119.97 Hz»; el panel del portátil, apagado en esa sesión, «Desactivada».
+- En el equipo de referencia: «Odyssey G91F: resolución en uso 5120×1440 a 143.98 Hz», «modo preferido 3840×1080 a 119.97 Hz»; la pantalla de la laptop, apagada en esa sesión, «Desactivada».
 - Una fuente más por D-Bus y una segunda conexión al bus de sesión (la primera es la del propio daemon, que el crate de proveedores no conoce). Sin lecturas periódicas.
 - El proveedor de pantallas espera la primera respuesta de Mutter antes de darse por listo, dentro del margen de arranque que ya tenían los proveedores asíncronos.
-- Solo GNOME. KDE y los demás siguen con el modo preferido del EDID; añadir su compositor sería otro módulo junto a `mutter.rs`.
+- Solo GNOME. KDE y los demás siguen con el modo preferido del EDID; agregar su compositor sería otro módulo junto a `mutter.rs`.
 - La opción `upower` de `DiscoveryOptions` pasa a significar «usar los servicios D-Bus del escritorio» (ya cubría UDisks2, BlueZ, fwupd y PipeWire); con `--sysroot` no se pregunta al compositor.
 - `scripts/nested-shell.sh` no muestra la fila nueva: su Mutter anidado presenta un monitor inventado como pantalla integrada (`LVDS1`, de «MetaProducts Inc.»), que se descarta porque su fabricante no es el del panel real.
 
@@ -33,4 +33,4 @@ La página Pantallas mostraba, como «resolución nativa», el primer modo detal
 - **`xrandr` o `nvidia-settings`:** lanzar procesos para leer datos va contra el [ADR 0004](0004-performance-rules.md), y no sirven en Wayland.
 - **RandR directo desde el daemon:** ataría el daemon a X11 y a una pantalla; Mutter responde igual en X11 y en Wayland.
 - **Solo cambiar el rótulo a «modo preferido»:** deja de mentir, pero no dice a qué resolución está la pantalla.
-- **Emparejar por orden, por descarte o sin mirar el fabricante:** el monitor inventado de un compositor anidado acaba asignado a un monitor real. Pasó en la primera prueba: el panel del portátil salía a 1280×800.
+- **Emparejar por orden, por descarte o sin mirar el fabricante:** el monitor inventado de un compositor anidado acaba asignado a un monitor real. Pasó en la primera prueba: la pantalla de la laptop salía a 1280×800.

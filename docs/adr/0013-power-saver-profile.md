@@ -4,7 +4,7 @@
 
 ## Contexto
 
-El modo batería del ADR 0007 duplica los intervalos de lectura y de envío solo cuando el portátil funciona con batería. GNOME ofrece además el perfil de energía "Ahorro de energía" (`power-saver`, de power-profiles-daemon). El usuario lo elige justo cuando quiere gastar menos, aunque esté enchufado, y GNOME lo activa también solo con poca batería. En ese perfil, un monitor que sigue leyendo a la máxima frecuencia va en contra de lo que el usuario ha pedido.
+El modo batería del ADR 0007 duplica los intervalos de lectura y de envío solo cuando la laptop funciona con batería. GNOME ofrece además el perfil de energía "Ahorro de energía" (`power-saver`, de power-profiles-daemon). El usuario lo elige justo cuando quiere gastar menos, aunque esté conectado a la corriente, y GNOME lo activa también solo con poca batería. En ese perfil, un monitor que sigue leyendo a la máxima frecuencia va en contra de lo que el usuario ha pedido.
 
 ## Decisión
 

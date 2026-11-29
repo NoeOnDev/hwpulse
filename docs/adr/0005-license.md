@@ -8,7 +8,7 @@ El proyecto se quiere publicar. Sus destinos naturales son extensions.gnome.org 
 
 ## Decisión
 
-Todo el proyecto (crates de Rust, extensión, scripts y documentación) se publica bajo **GPL-3.0-or-later**. Cada archivo de código lleva la cabecera `SPDX-License-Identifier: GPL-3.0-or-later`.
+Todo el proyecto (crates de Rust, extensión, scripts y documentación) se publica bajo **GPL-3.0-or-later**. Cada archivo de código lleva el encabezado `SPDX-License-Identifier: GPL-3.0-or-later`.
 
 ## Motivos
 

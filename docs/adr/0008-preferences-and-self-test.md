@@ -4,7 +4,7 @@
 
 ## Contexto
 
-La Fase 7c añade una ventana de preferencias a la app y el botón para lanzar la autoprueba corta del SSD, que quedó pendiente en la Fase 5.
+La Fase 7c agrega una ventana de preferencias a la app y el botón para lanzar la autoprueba corta del SSD, que quedó pendiente en la Fase 5.
 
 - **Ajustes repartidos:** algunos son de la app (cada cuánto se actualiza la página visible) y otros del daemon (alertas en el ADR 0006, modo batería en el ADR 0007).
 - **Primera acción sobre el hardware:** la autoprueba es lo primero que HwPulse *pide hacer* al hardware en lugar de solo leerlo, y además requiere la contraseña de administrador.

@@ -11,7 +11,7 @@ La revisión de punta a punta ([ADR 0019](0019-hardware-left-alone.md), [ADR 002
 - **Textos de estado nuevos en cada lectura:** `active`, «Conectado» o el estado de la batería se creaban de nuevo aunque no cambiaran. NVIDIA, además, buscaba la GPU por su dirección PCI, que se copia en cada llamada.
 - **Alertas:** la clave `regla:métrica` se formateaba con cada valor recibido.
 - **La lista de procesos** (cada 2 s, con la página Procesos abierta):
-  - el daemon hacía unas 14,5 llamadas al sistema por proceso: `read_to_string` añade un `statx`, un `lseek` y un segundo `read` a cada archivo;
+  - el daemon hacía unas 14,5 llamadas al sistema por proceso: `read_to_string` agrega un `statx`, un `lseek` y un segundo `read` a cada archivo;
   - ordenaba `/proc` por nombre, reservando dos cadenas en cada comparación (unas 8000 por escaneo), cuando el cliente vuelve a ordenar la lista;
   - la app copiaba la lista entera y creaba dos cadenas en minúsculas en cada comparación, para mostrar solo 40 filas.
 - **La extensión** compilaba una expresión regular por patrón con cada valor, y cada `AlertsChanged`, también el de una alerta que se dispara, pedía las reglas y volvía a pintar y medir la barra entera.
@@ -42,7 +42,7 @@ Medido en el equipo de referencia, con 436 procesos y sin NVML: de unas 14,5 a u
 
 **Extensión:** cada patrón se compila una vez. Un `AlertsChanged` solo vuelve a colorear la barra si cambiaron los umbrales; si solo se disparó o se recuperó una alerta, no se toca.
 
-**Historial:** la memoria de una métrica se reserva entera con su primera muestra numérica. Después, añadir una muestra no reserva nada. Las métricas de texto y las que nunca se leen no ocupan nada. No basta con mirar la unidad: hay métricas sin unidad que son números (`power.*.online`).
+**Historial:** la memoria de una métrica se reserva entera con su primera muestra numérica. Después, agregar una muestra no reserva nada. Las métricas de texto y las que nunca se leen no ocupan nada. No basta con mirar la unidad: hay métricas sin unidad que son números (`power.*.online`).
 
 **Una conexión al bus del sistema** (`SystemBus`), compartida por todos los vigilantes del daemon y de los proveedores: UPower, perfiles de energía, logind, UDisks2, BlueZ, fwupd, el servicio con privilegios y la lista de procesos. Si se cierra (el bus se reinició), la siguiente petición abre otra. Un reintento reutiliza la conexión viva en vez de abrir una nueva. El daemon la crea y la pasa a los proveedores en `DiscoveryOptions`, sin estado global. La autoprueba SMART, una acción puntual que pide el usuario, abre una conexión propia y la cierra al terminar. El bus de sesión sigue con dos conexiones: la del daemon y la del compositor ([ADR 0018](0018-display-mode-from-compositor.md)).
 

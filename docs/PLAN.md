@@ -6,7 +6,7 @@ Monitor de hardware completo para Linux/GNOME: un widget en la barra superior co
 
 | Tema | Decisión |
 |---|---|
-| Alcance | Optimizado para el equipo actual (HP Victus 16-d0xxx: Intel i5-11400H + UHD, NVIDIA RTX 3050 Ti, NVMe Kingston), con una capa de **proveedores** para añadir AMD u otros equipos sin rehacer nada |
+| Alcance | Optimizado para el equipo actual (HP Victus 16-d0xxx: Intel i5-11400H + UHD, NVIDIA RTX 3050 Ti, NVMe Kingston), con una capa de **proveedores** para agregar AMD u otros equipos sin rehacer nada |
 | Lenguaje | **Rust** para el daemon, el servicio de sistema y la app. **GJS** (JavaScript) para la extensión, porque GNOME Shell no acepta otro |
 | App | **GTK4 + libadwaita** con gtk-rs |
 | Comunicación | **D-Bus**: bus de sesión para el daemon de usuario y bus de sistema para el servicio con privilegios |
@@ -77,7 +77,7 @@ Estas reglas salen de mediciones reales en este equipo (coste por lectura: `core
 1. **Nunca lanzar procesos** (`nvidia-smi`, `smartctl`, `sensors`…). Solo archivos, librerías y D-Bus.
 2. **Abrir cada archivo de `/sys` y `/proc` una sola vez** y releerlo desde el principio en cada ciclo.
 3. **Usar eventos antes que consultar**: UPower, BlueZ, NetworkManager, PipeWire, fwupd, UDisks2 y udev.
-4. **Una sola alarma por nivel**, con `timerfd` y *timer slack* para que el kernel la agrupe con otras. Todos los plazos caen en una misma rejilla, para que suscripciones distintas compartan despertar.
+4. **Una sola alarma por nivel**, con `timerfd` y *timer slack* para que el kernel la agrupe con otras. Todos los plazos caen en una misma cuadrícula, para que suscripciones distintas compartan despertar.
 5. **Leer solo lo suscrito**: si nadie mira una métrica, no se lee.
 6. **No despertar dispositivos** ([ADR 0019](adr/0019-hardware-left-alone.md)):
    - GPU y demás dispositivos con *runtime PM*: nada mientras duermen (`suspended`, `suspending`, `resuming`); despiertos e inactivos, como mucho una lectura por periodo de autosuspensión, para que puedan dormirse.
@@ -116,7 +116,7 @@ Modificadores: **con batería** todo sube un nivel; **con la pantalla bloqueada*
 | `mem.modules` | SPD `ee1004` (un módulo visible) y DMI (ambos) | once | DMI: **privd** |
 | `nvidia` | NVML con `nvml-wrapper` (handle abierto una vez) | bar; sus procesos, bajo demanda | No |
 | `igpu` | `gt_act_freq_mhz`, `rc6_residency_ms` (uso ≈ 1 − ΔRC6/Δt) | bar | No |
-| `igpu.engines` | PMU i915 (perf events): render, copia, vídeo, vídeo-enhance de todo el sistema | bar | **privd** (`CAP_PERFMON`) |
+| `igpu.engines` | PMU i915 (perf events): render, copia, video, video-enhance de todo el sistema | bar | **privd** (`CAP_PERFMON`) |
 | `nvme` | hwmon (temperaturas), condicionado a actividad | slow | No |
 | `nvme.smart` | **UDisks2** `NVMe.Controller` (`SmartGetAttributes`, `SmartSelftestStart`) | event | No (polkit para la autoprueba) |
 | `disk` | `/proc/diskstats` | bar | No |
@@ -184,7 +184,7 @@ Cada fase termina con una demostración en este equipo y una medición del consu
 - Instalar Rust con `rustup` y las dependencias de compilación de GTK4, libadwaita, udev y PipeWire.
 - `git init`, workspace de Cargo, `rustfmt`, `clippy` y `cargo test` como verificación estándar.
 - Script que **captura fixtures** de `/sys` y `/proc` de este equipo para las pruebas.
-- Fijar las versiones de las crates. Verificadas en crates.io el 2026-11-27; cada una se añade al `Cargo.toml` del workspace en la fase en que se empiece a usar:
+- Fijar las versiones de las crates. Verificadas en crates.io el 2026-11-27; cada una se agrega al `Cargo.toml` del workspace en la fase en que se empiece a usar:
 
   | Crate | Versión | Uso |
   |---|---|---|
@@ -219,7 +219,7 @@ Cada fase termina con una demostración en este equipo y una medición del consu
 
 **Hecho cuando:** el indicador funciona en la barra real sin afectar a la fluidez de GNOME Shell durante una sesión de uso normal.
 
-**Estado (2026-11-27):** extensión activa en el equipo de referencia sin errores. Integración con Zorin validada: el diseño usa la barra superior estándar de GNOME (con `zorin-dash` abajo y `zorin-taskbar` desactivado), así que el indicador se añade con `Main.panel.addToStatusArea`, como las extensiones de Zorin. En tres rondas de 20 s con y sin la extensión, el consumo de GNOME Shell (0,2–4,4 % de un núcleo según la actividad del escritorio) no mostró una diferencia distinguible del ruido.
+**Estado (2026-11-27):** extensión activa en el equipo de referencia sin errores. Integración con Zorin validada: el diseño usa la barra superior estándar de GNOME (con `zorin-dash` abajo y `zorin-taskbar` desactivado), así que el indicador se agrega con `Main.panel.addToStatusArea`, como las extensiones de Zorin. En tres rondas de 20 s con y sin la extensión, el consumo de GNOME Shell (0,2–4,4 % de un núcleo según la actividad del escritorio) no mostró una diferencia distinguible del ruido.
 
 ### Fase 3 — App de escritorio (base)
 - Ventana, navegación, página de resumen y páginas de CPU, NVIDIA, iGPU, Memoria y Almacenamiento con gráficas.
@@ -236,7 +236,7 @@ Cada fase termina con una demostración en este equipo y una medición del consu
 
 **Hecho cuando:** tras instalar el .deb, los vatios del CPU, el uso por motor de la iGPU y los dos módulos de RAM aparecen **sin pedir contraseña**, y `systemd-analyze security hwpulse-privd` da una puntuación baja (buena).
 
-**Estado (2026-11-27):** completada. Tras `apt install` del paquete, el daemon activa `hwpulse-privd` por D-Bus sin contraseña y ofrece el consumo RAPL (paquete 19,4 W, igual que `turbostat`), los cuatro motores de la iGPU (vídeo 3,7 %, igual que `intel_gpu_top`) y los dos módulos de RAM con los mismos datos que `dmidecode`. `systemd-analyze security` da **1,0 OK** (UPower 2,4, fwupd 4,5, udisks2 9,6 en el mismo equipo). La zona `psys` marca ~0 W con el cargador conectado en el equipo de referencia (`turbostat` coincide); queda por comprobar con batería. Pendiente para más adelante: E/S y uso de GPU de procesos de root (`CAP_SYS_PTRACE`, opcional; hecho en la 8c).
+**Estado (2026-11-27):** completada. Tras `apt install` del paquete, el daemon activa `hwpulse-privd` por D-Bus sin contraseña y ofrece el consumo RAPL (paquete 19,4 W, igual que `turbostat`), los cuatro motores de la iGPU (video 3,7 %, igual que `intel_gpu_top`) y los dos módulos de RAM con los mismos datos que `dmidecode`. `systemd-analyze security` da **1,0 OK** (UPower 2,4, fwupd 4,5, udisks2 9,6 en el mismo equipo). La zona `psys` marca ~0 W con el cargador conectado en el equipo de referencia (`turbostat` coincide); queda por comprobar con batería. Pendiente para más adelante: E/S y uso de GPU de procesos de root (`CAP_SYS_PTRACE`, opcional; hecho en la 8c).
 
 ### Fase 5 — Resto de fuentes
 - SMART por UDisks2 (con autoprueba vía polkit), BlueZ, red, audio, pantallas, USB y PCI con udev, fwupd, inventario completo.
@@ -244,7 +244,7 @@ Cada fase termina con una demostración en este equipo y una medición del consu
 
 **Hecho cuando:** la app cubre todo lo revisado en la sesión de diagnóstico inicial, sin lanzar ningún proceso externo.
 
-**Estado (2026-11-27):** completada, salvo el botón de autoprueba SMART. Fuentes nuevas, todas sin root y sin procesos externos: SMART del NVMe (UDisks2, mismos datos que `smartctl`), Bluetooth con perfil y códec (BlueZ), red (`/proc/net/dev`, sysfs y `/proc/net/wireless`), audio con volúmenes, salidas y entradas predeterminadas y apps reproduciendo o usando el micrófono (PipeWire, mismos datos que `wpctl`), pantallas (DRM y EDID), dispositivos USB y PCI con nombres de `usb.ids`/`pci.ids` y actualización al conectar (udev), sistema (DMI, SO, kernel, Secure Boot, PRIME, tiempo encendido) y versiones de firmware (fwupd). La app añade las páginas Red, Audio, Pantallas, Dispositivos y Sistema.
+**Estado (2026-11-27):** completada, salvo el botón de autoprueba SMART. Fuentes nuevas, todas sin root y sin procesos externos: SMART del NVMe (UDisks2, mismos datos que `smartctl`), Bluetooth con perfil y códec (BlueZ), red (`/proc/net/dev`, sysfs y `/proc/net/wireless`), audio con volúmenes, salidas y entradas predeterminadas y apps reproduciendo o usando el micrófono (PipeWire, mismos datos que `wpctl`), pantallas (DRM y EDID), dispositivos USB y PCI con nombres de `usb.ids`/`pci.ids` y actualización al conectar (udev), sistema (DMI, SO, kernel, Secure Boot, PRIME, tiempo encendido) y versiones de firmware (fwupd). La app agrega las páginas Red, Audio, Pantallas, Dispositivos y Sistema.
 
 Pendiente: la autoprueba SMART necesita la contraseña de administrador (polkit de UDisks2 la define como `auth_admin_keep`), así que se deja como acción opcional de la app con el diálogo de contraseña de GNOME.
 
@@ -265,11 +265,11 @@ Se hace por partes, cada una con su revisión y su commit:
 - **7c — Preferencias de la app:** ajustes de la app y de las alertas, y botón de autoprueba SMART (con el diálogo de contraseña de polkit).
 - **7d — Segundo proveedor de referencia** (AMD) para validar que la capa de proveedores es realmente extensible.
 
-**Estado 7a (2026-11-27):** completada. Las alertas viven en el daemon ([ADR 0006](adr/0006-alerts.md)): siete reglas activas por defecto, con espera, histéresis y 10 minutos de silencio entre avisos, y notificaciones del escritorio. Se configuran con `hwpulse alerts` (la app lo hará en la 7c) y se guardan en `~/.config/hwpulse/alerts.toml`. Probadas en el equipo de referencia: la de temperatura del CPU (con el umbral bajado a 40 °C) avisó a los 60 s, y la de batería de los periféricos (umbral al 50 %) avisó del ratón y del teclado al momento. Sin clientes, el daemon mide 0,000 % de CPU, 0,9 despertares/s y 11,3 MiB.
+**Estado 7a (2026-11-27):** completada. Las alertas viven en el daemon ([ADR 0006](adr/0006-alerts.md)): siete reglas activas por defecto, con espera, histéresis y 10 minutos de silencio entre avisos, y notificaciones del escritorio. Se configuran con `hwpulse alerts` (la app lo hará en la 7c) y se guardan en `~/.config/hwpulse/alerts.toml`. Probadas en el equipo de referencia: la de temperatura del CPU (con el umbral bajado a 40 °C) avisó a los 60 s, y la de batería de los periféricos (umbral al 50 %) avisó del mouse y del teclado al momento. Sin clientes, el daemon mide 0,000 % de CPU, 0,9 despertares/s y 11,3 MiB.
 
 **Estado 7b (2026-11-27):** completada ([ADR 0007](adr/0007-battery-saver-and-export.md)).
-- **Modo batería:** con el cargador desenchufado, el daemon multiplica por 2 todos los intervalos (la barra pasa a 2 s y la app a 1 s). Sigue el aviso de UPower, sin consultas. Se desactiva con `hwpulse power --saver off`.
-- **Prueba real:** con el portátil desenchufado, los despertares bajaron de 6,3 a 3,8 por segundo y al enchufarlo se volvió a 1 s.
+- **Modo batería:** con el cargador desconectado, el daemon multiplica por 2 todos los intervalos (la barra pasa a 2 s y la app a 1 s). Sigue el aviso de UPower, sin consultas. Se desactiva con `hwpulse power --saver off`.
+- **Prueba real:** con la laptop desconectada de la corriente, los despertares bajaron de 6,3 a 3,8 por segundo y al volver a conectarla se volvió a 1 s.
 - **Exportación:** `hwpulse export` (CSV o JSON) y el botón "Exportar historial" de cada página de la app, con el formato compartido en `hwpulse-core::export`.
 
 **Estado 7c (2026-11-27):** completada ([ADR 0008](adr/0008-preferences-and-self-test.md)).
@@ -296,7 +296,7 @@ Por partes, cada una con su revisión y su commit:
 
 **Estado 8a (2026-11-27):** completada ([ADR 0010](adr/0010-logitech-receivers.md)).
 - Los periféricos tras un receptor se leen por su propio nodo `hidraw`, igual que los de Bluetooth.
-- Se añaden el tipo de conexión, la tasa de sondeo y el estado de los perfiles internos.
+- Se agregan el tipo de conexión, la tasa de sondeo y el estado de los perfiles internos.
 - **Probado en el equipo de referencia** con un G304 Lightspeed (3200 DPI, 1000 Hz, perfil 1), además del MX Master 4 y el MX Keys Mini por Bluetooth.
 - **Fallo corregido (8a):** la unidad de systemd del daemon solo permitía sockets `AF_UNIX`, así que en la versión instalada el monitor de udev no podía abrirse y no se detectaban los dispositivos conectados después de arrancar (USB, pantallas, Logitech). Ahora permite también `AF_NETLINK`.
 
@@ -325,16 +325,16 @@ Revisión de punta a punta de la app y de la extensión en un GNOME Shell anidad
 
 - **9a — Errores y coherencia** ([ADR 0014](adr/0014-ui-coherence.md)): colores de aviso de la barra y el menú con los umbrales de las alertas, en píldoras legibles en paneles claros; gráficas escalonadas para datos lentos y por eventos; sin tarjetas vacías; páginas estáticas sin frecuencia ni exportar; procesos con la CPU sobre el total y nombres completos.
 - **9b — Extensión:** iconos en la barra (por defecto) en vez de "CPU / RAM / GPU", menú con iconos y minibarras, nombres cortos de periféricos, preferencias con nombres legibles, selector por categorías y vista previa.
-- **9c — App: navegación y Resumen:** iconos y grupos en la barra lateral, Resumen con una tarjeta por componente, secciones por dispositivo, gráficas con escala, tiempo y valor al pasar el ratón.
-- **9d — App: Procesos:** buscador, orden al pulsar la cabecera e icono de cada aplicación.
+- **9c — App: navegación y Resumen:** iconos y grupos en la barra lateral, Resumen con una tarjeta por componente, secciones por dispositivo, gráficas con escala, tiempo y valor al pasar el cursor.
+- **9d — App: Procesos:** buscador, orden al dar clic en el encabezado e icono de cada aplicación.
 
 **Estado 9a (2026-11-27):** completada. Probado en el GNOME Shell anidado con el hardware real: con la alerta del CPU bajada a 78 °C, 76 °C sale en ámbar y 78 °C en rojo sobre el panel claro de Zorin; la tarjeta vacía del segundo sensor del SSD ya no aparece; la temperatura del SSD y la batería se dibujan como líneas continuas; Sistema no muestra frecuencia ni exportar; Procesos muestra `frigate.detector:onnx` en vez de `frigate.detecto` y la CPU de `tracker-extract` en 13 % en vez de 154,9 %. El "— —" de la batería en el menú venía del script de prueba (la extensión arrancaba antes que el daemon de desarrollo y D-Bus lanzaba el instalado); el script ahora espera al daemon.
 
-**Estado 9b (2026-11-27):** completada. Iconos simbólicos propios (procesador, memoria, gráfica, ventilador, termómetro) y del tema (disco, batería, red, ratón, teclado), a 16 px, su tamaño de diseño. La clave `show-tags` pasa a ser `tag-style` (`icons` por defecto, `text` o `none`). El menú lleva el icono de cada fila y una barra de uso de ancho fijo cuando su primer valor es un porcentaje, y acorta los nombres de periféricos ("G304 Lightspeed Wireless Gaming Mouse" → "G304"). Las preferencias muestran una vista previa de la barra con los valores actuales (cada 2 s mientras están abiertas), cada métrica por su nombre con el componente y el identificador debajo, y un diálogo para añadir con las métricas agrupadas por componente, buscador y patrones en "Avanzado". Probado en el GNOME Shell anidado con el panel de Zorin y con un GNOME estándar, los tres estilos de etiqueta. La prueba destapó que el script dejaba a dconf guardar los ajustes de la sesión de prueba en `~/.config/dconf/hwpulsenested` (nunca en la base del usuario); ahora todo el bus privado usa la carpeta temporal.
+**Estado 9b (2026-11-27):** completada. Iconos simbólicos propios (procesador, memoria, gráfica, ventilador, termómetro) y del tema (disco, batería, red, mouse, teclado), a 16 px, su tamaño de diseño. La clave `show-tags` pasa a ser `tag-style` (`icons` por defecto, `text` o `none`). El menú lleva el icono de cada fila y una barra de uso de ancho fijo cuando su primer valor es un porcentaje, y acorta los nombres de periféricos ("G304 Lightspeed Wireless Gaming Mouse" → "G304"). Las preferencias muestran una vista previa de la barra con los valores actuales (cada 2 s mientras están abiertas), cada métrica por su nombre con el componente y el identificador debajo, y un diálogo para agregar con las métricas agrupadas por componente, buscador y patrones en "Avanzado". Probado en el GNOME Shell anidado con el panel de Zorin y con un GNOME estándar, los tres estilos de etiqueta. La prueba destapó que el script dejaba a dconf guardar los ajustes de la sesión de prueba en `~/.config/dconf/hwpulsenested` (nunca en la base del usuario); ahora todo el bus privado usa la carpeta temporal.
 
-**Estado 9c (2026-11-27):** completada. La barra lateral lleva el icono de cada página y los grupos Hardware, Sistema y Herramientas; la app usa los iconos que instala la extensión (y, en compilaciones de desarrollo, los del repositorio). El Resumen tiene una tarjeta por componente (procesador, memoria, cada GPU, cada disco, batería, ventiladores y periféricos) con el valor principal, los secundarios debajo y la gráfica; pulsar una tarjeta abre su página. Las páginas con varios dispositivos los separan con un título (iGPU Intel y GPU NVIDIA; Ethernet, Wi-Fi y Tailscale), y Red junta descarga y subida en una gráfica de dos líneas por interfaz y oculta las desconectadas. Las gráficas muestran el valor más alto de su escala, "hace 2 min" y, al pasar el ratón, el valor y cuándo fue. Las frecuencias de 1000 MHz o más se muestran en GHz (`3.49 GHz`) en la app, la terminal y la extensión. Probado en el GNOME Shell anidado con el hardware real.
+**Estado 9c (2026-11-27):** completada. La barra lateral lleva el icono de cada página y los grupos Hardware, Sistema y Herramientas; la app usa los iconos que instala la extensión (y, en compilaciones de desarrollo, los del repositorio). El Resumen tiene una tarjeta por componente (procesador, memoria, cada GPU, cada disco, batería, ventiladores y periféricos) con el valor principal, los secundarios debajo y la gráfica; dar clic en una tarjeta abre su página. Las páginas con varios dispositivos los separan con un título (iGPU Intel y GPU NVIDIA; Ethernet, Wi-Fi y Tailscale), y Red junta descarga y subida en una gráfica de dos líneas por interfaz y oculta las desconectadas. Las gráficas muestran el valor más alto de su escala, "hace 2 min" y, al pasar el cursor, el valor y cuándo fue. Las frecuencias de 1000 MHz o más se muestran en GHz (`3.49 GHz`) en la app, la terminal y la extensión. Probado en el GNOME Shell anidado con el hardware real.
 
-**Estado 9d (2026-11-27):** completada. La página Procesos tiene un buscador (nombre, usuario o PID), ordena por cualquier columna al pulsar su cabecera (una flecha marca la columna y el sentido; pulsar otra vez invierte el orden) y muestra el icono de la aplicación de cada proceso, buscado entre las aplicaciones instaladas por su ejecutable o su identificador; los procesos sin aplicación llevan un icono genérico atenuado. El desplegable "Ordenar por" desaparece. Probado en el GNOME Shell anidado: buscar "frig" deja solo los procesos de Frigate y la cabecera "Memoria" los ordena de mayor a menor.
+**Estado 9d (2026-11-27):** completada. La página Procesos tiene un buscador (nombre, usuario o PID), ordena por cualquier columna al dar clic en su encabezado (una flecha marca la columna y el sentido; dar clic otra vez invierte el orden) y muestra el icono de la aplicación de cada proceso, buscado entre las aplicaciones instaladas por su ejecutable o su identificador; los procesos sin aplicación llevan un icono genérico atenuado. El desplegable "Ordenar por" desaparece. Probado en el GNOME Shell anidado: buscar "frig" deja solo los procesos de Frigate y el encabezado "Memoria" los ordena de mayor a menor.
 
 **Fase 9 completada.**
 
@@ -366,7 +366,7 @@ Por partes, cada una con su revisión y su commit:
 **Estado 11b (2026-11-29):** completada ([ADR 0025](adr/0025-menu-rows.md)).
 - **Página «Menú» de las preferencias de la extensión:** cada fila se muestra u oculta con su interruptor, se ordena con flechas y, desplegada, deja elegir sus valores entre los números y estados cortos que ofrece el equipo. «Restablecer» vuelve al menú por defecto.
 - **Una fila por GPU y por disco**, cada una con sus propios valores. Las baterías y los periféricos, en cambio, se configuran juntos.
-- **Probado en el GNOME Shell anidado** con el hardware real: el menú por defecto no cambia, el menú sigue una configuración guardada y se rehace si está abierto, y las preferencias cambian la visibilidad, el orden y los valores. Las preferencias se manejaron por accesibilidad, sin el ratón.
+- **Probado en el GNOME Shell anidado** con el hardware real: el menú por defecto no cambia, el menú sigue una configuración guardada y se rehace si está abierto, y las preferencias cambian la visibilidad, el orden y los valores. Las preferencias se manejaron por accesibilidad, sin el mouse.
 
 **Estado 11c (2026-11-29):** completada. `list`, `get`, `watch` y `export` avisan por la salida de error de cada patrón que no coincide con ninguna métrica, con un arreglo probable si lo hay: el grupo más parecido (`mem.*` → `memory.*`, `memroy.used` → `memory.used`) o un comodín en medio (`gpu.temp` → `gpu.*.temp`). Si ninguno coincide, es un error (salida 1); si alguno sí, se muestran sus valores y la salida es 0. `watch` sin patrones no avisa de lo que el equipo no tiene.
 

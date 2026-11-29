@@ -49,7 +49,7 @@ La revisión de punta a punta ([ADR 0019](0019-hardware-left-alone.md) recoge la
 
 - Una suscripción se envía como mucho al ritmo de la métrica más rápida que contiene. Una página de datos lentos pedida cada 0,5 s recibe una muestra cada 10 s, igual que la lectura.
 - Una muestra sin valores no se envía.
-- Todos los plazos, de lecturas y de envíos, caen en una misma rejilla: múltiplos de su intervalo desde un origen común. Así 1 s y 0,5 s comparten despertar.
+- Todos los plazos, de lecturas y de envíos, caen en una misma cuadrícula: múltiplos de su intervalo desde un origen común. Así 1 s y 0,5 s comparten despertar.
 
 **En la barra solo se lee lo visible:** los grupos ocultos tras «+N» salen de la suscripción y vuelven a ella cuando caben. Mientras tanto conservan su último texto, porque es con él con lo que se mide si vuelven a caber.
 
@@ -70,7 +70,7 @@ La revisión de punta a punta ([ADR 0019](0019-hardware-left-alone.md) recoge la
 
 - Con la pantalla bloqueada, la app abierta no cuesta nada; las alertas siguen funcionando. Una pantalla que solo se apaga, sin bloquearse, no cuenta: logind no lo sabe, y en GNOME apagarse por inactividad suele llevar al bloqueo.
 - Una página de la app con datos lentos deja de recibir muestras repetidas. El daemon envía menos señales y la extensión hace menos trabajo dentro del compositor.
-- La rejilla común puede adelantar la primera muestra periódica de una suscripción nueva (la primera de todas sale al momento). Ninguna sale nunca más rápido que su intervalo.
+- La cuadrícula común puede adelantar la primera muestra periódica de una suscripción nueva (la primera de todas sale al momento). Ninguna sale nunca más rápido que su intervalo.
 - El rendimiento de cada proveedor sigue visible en `hwpulse stats`. Que un proveedor esté funcionando a ritmo reducido solo consta en el registro: `GetProviderStats` no cambia de firma.
 - Un dispositivo PCI conectado en caliente (Thunderbolt) no aparece hasta reiniciar el daemon, como antes: nunca hubo un aviso para ellos.
 

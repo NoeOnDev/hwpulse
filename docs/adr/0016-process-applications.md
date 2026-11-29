@@ -14,7 +14,7 @@ Además, una entrada oculta podía ganarle a la visible (`gnome-software` recib�
 
 ## Decisión
 
-**El daemon dice de quién es cada proceso; la app decide el icono.** `GetProcesses` añade dos campos por proceso:
+**El daemon dice de quién es cada proceso; la app decide el icono.** `GetProcesses` agrega dos campos por proceso:
 
 - **El proceso padre** (campo 4 de `/proc/<pid>/stat`, que ya se leía).
 - **La aplicación de su unidad de systemd**, de `/proc/<pid>/cgroup`. Los escritorios arrancan cada aplicación en una unidad con su nombre y sus auxiliares se quedan en ella:

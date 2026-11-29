@@ -52,7 +52,7 @@ Las fuentes basadas en eventos (BlueZ, fwupd, PipeWire) usan `snapshot.rs`: una 
 
 Todas las rutas se resuelven contra un `SysRoot`: `/` en producción, `fixtures/<equipo>/` en las pruebas o con `hwpulsed --sysroot`.
 
-Para añadir hardware nuevo se crea un proveedor nuevo; el resto del sistema no cambia. La condición es usar los **ids comunes**: lo que significa lo mismo se llama igual en todos los fabricantes (`cpu.package.temp`, `gpu.<fabricante><n>.temp`, `gpu.<fabricante><n>.usage`…), así la barra, la app y las alertas no necesitan conocer al fabricante. AMD (`k10temp` y `amdgpu`) se añadió así ([ADR 0009](adr/0009-second-vendor-amd.md)).
+Para agregar hardware nuevo se crea un proveedor nuevo; el resto del sistema no cambia. La condición es usar los **ids comunes**: lo que significa lo mismo se llama igual en todos los fabricantes (`cpu.package.temp`, `gpu.<fabricante><n>.temp`, `gpu.<fabricante><n>.usage`…), así la barra, la app y las alertas no necesitan conocer al fabricante. AMD (`k10temp` y `amdgpu`) se agregó así ([ADR 0009](adr/0009-second-vendor-amd.md)).
 
 ## Flujo de datos
 
@@ -64,7 +64,7 @@ Para añadir hardware nuevo se crea un proveedor nuevo; el resto del sistema no 
 
 ## Convenciones de código
 
-- **Idioma**: identificadores, comentarios y mensajes de log en **inglés** (estándar del ecosistema Rust); documentación del proyecto y textos de la interfaz en **español**.
+- **Idioma**: identificadores, comentarios y mensajes de log en **inglés** (estándar del ecosistema Rust); documentación del proyecto y textos de la interfaz en **español de México**.
 - **Errores**: `thiserror` en las bibliotecas (errores tipados), `anyhow` solo en los `main` de los binarios.
 - **Logs**: `tracing`, nunca `println!` en los daemons. Nivel por defecto `info`, configurable con `RUST_LOG`.
 - **Sin `unwrap`/`expect`/`panic` fuera de las pruebas.** Un sensor que falla se marca como no disponible; nunca tumba el daemon.

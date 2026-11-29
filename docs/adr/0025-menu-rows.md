@@ -48,7 +48,7 @@ El menú de la barra tiene una fila por componente: procesador, memoria, swap, c
 - Quien no toca nada ve el mismo menú. Quien lo configura puede dejarlo en lo que mira de verdad.
 - Más valores no cuestan nada con el menú cerrado: el menú solo lee mientras está abierto ([ADR 0020](0020-no-reads-nobody-needs.md)).
 - Una GPU o un disco nuevos aparecen al final del menú, con sus valores por defecto, hasta que se ordenen.
-- Las baterías y los periféricos se configuran juntos. No se puede ocultar un solo ratón.
+- Las baterías y los periféricos se configuran juntos. No se puede ocultar un solo mouse.
 
 ## Alternativas descartadas
 

@@ -28,7 +28,7 @@ La revisión de punta a punta encontró errores que no dañan el hardware ([ADR 
   - cambiar el intervalo en Procesos congelaba la lista;
   - el proveedor del servicio con privilegios no lo volvía a intentar tras un fallo al arrancar;
   - el daemon seguía vivo después de cerrarse su bus;
-  - las interfaces de red conectadas después de arrancar (USB Ethernet, el móvil compartiendo conexión, una VPN) no aparecían.
+  - las interfaces de red conectadas después de arrancar (USB Ethernet, el celular compartiendo conexión, una VPN) no aparecían.
 
 ## Decisión
 

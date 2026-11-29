@@ -23,7 +23,7 @@ Antes de escribir código se probaron las escrituras en los tres dispositivos de
 | Perfiles internos | `0x8100` (función 1) | Activos o desactivados |
 | Modo, umbral y fuerza de SmartShift | `0x2111` (función 2) | Carraca o libre; 1–50; 1–100 %. Cada escritura cambia un solo campo (0 = no cambiar) |
 | Invertir el desplazamiento | `0x2121` (función 2) | Solo el bit 2: los demás (resolución y envío por HID++) se conservan tal como se leen |
-| F1–F12 sin pulsar Fn | `0x40A3` (función 1) | Se escribe para el canal Easy-Switch en uso |
+| F1–F12 sin presionar Fn | `0x40A3` (función 1) | Se escribe para el canal Easy-Switch en uso |
 
 **No se ofrece cambiar la resolución de la rueda**, aunque el usuario la pidió dentro de "Rueda". El kernel (`hid-logitech-hidpp`) activa la alta resolución y escala el desplazamiento según ella. Si se cambia por debajo, el desplazamiento iría 8 veces más rápido o más lento.
 
@@ -36,7 +36,7 @@ Antes de escribir código se probaron las escrituras en los tres dispositivos de
 
 `ListPeripheralSettings()` da a los clientes cada ajuste con su tipo (número, opción o interruptor), sus límites y, si está bloqueado, el motivo.
 
-**HwPulse no guarda ni vuelve a aplicar los ajustes.** Quedan en el dispositivo. Algunos, como el DPI de un ratón con perfiles internos o la tasa en modo equipo, pueden volver a su valor al apagar el ratón o cambiar de perfil. Reaplicarlos al reconectar significaría escribir en el dispositivo sin que el usuario lo pida.
+**HwPulse no guarda ni vuelve a aplicar los ajustes.** Quedan en el dispositivo. Algunos, como el DPI de un mouse con perfiles internos o la tasa en modo equipo, pueden volver a su valor al apagar el mouse o cambiar de perfil. Reaplicarlos al reconectar significaría escribir en el dispositivo sin que el usuario lo pida.
 
 ## Consecuencias
 

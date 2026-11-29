@@ -4,7 +4,7 @@
 
 ## Contexto
 
-En la Fase 6 se leían por HID++ los periféricos Logitech conectados **por Bluetooth**. Los ratones y teclados con receptor USB (Unifying, Bolt, Lightspeed) quedaban fuera. En el equipo de referencia se conectó un **G304** con receptor Lightspeed (`046d:c53f`).
+En la Fase 6 se leían por HID++ los periféricos Logitech conectados **por Bluetooth**. Los mouses y teclados con receptor USB (Unifying, Bolt, Lightspeed) quedaban fuera. En el equipo de referencia se conectó un **G304** con receptor Lightspeed (`046d:c53f`).
 
 En Linux, el driver `logitech-djreceiver` crea un dispositivo HID propio (driver `logitech-hidpp-device`) para cada periférico emparejado con el receptor, con su propio nodo `hidraw`. Las peticiones HID++ escritas en ese nodo las reenvía el kernel al receptor, sustituyendo el índice de dispositivo por la posición del periférico en el receptor, y las respuestas vuelven con esa posición (`0x01`), no con `0xFF`.
 
@@ -17,7 +17,7 @@ En Linux, el driver `logitech-djreceiver` crea un dispositivo HID propio (driver
 - **Datos nuevos:**
   - Tipo de conexión: "Bluetooth" o "Receptor Lightspeed/Unifying/Bolt/Nano (USB)", según el id de producto del receptor.
   - Tasa de sondeo (`0x8060`, en Hz).
-  - Estado de los perfiles internos (`0x8100`): si están activos, el ratón usa la sensibilidad y la tasa guardadas en su memoria.
+  - Estado de los perfiles internos (`0x8100`): si están activos, el mouse usa la sensibilidad y la tasa guardadas en su memoria.
 - **Mismas reglas de consumo que en la Fase 6:** cada periférico se lee una vez al conectarse y, si está dormido, se reintenta a los 1, 5 y 15 minutos; nunca se lee de forma periódica.
 
 ## Consecuencias
