@@ -4,6 +4,14 @@
 # (ADR 0010): devices over Bluetooth (bus 0005, any driver) and devices
 # behind a USB receiver (Unifying, Bolt, Lightspeed; driver
 # logitech-hidpp-device). The receivers' own nodes are not included.
+#
+# A device's hidraw node also carries its input reports, keystrokes
+# included: any program of that session can read them, as with solaar's
+# rule. To take the access away (HID++ battery levels and the peripheral
+# settings go with it), mask this file and restart:
+#   sudo ln -s /dev/null /etc/udev/rules.d/60-hwpulse-logitech.rules
+# solaar's own rule (60-solaar.rules), if installed, gives the same access
+# to every Logitech hidraw node: masking this one changes nothing then.
 ACTION=="remove", GOTO="hwpulse_logitech_end"
 SUBSYSTEM!="hidraw", GOTO="hwpulse_logitech_end"
 KERNELS=="0005:046D:*", TAG+="uaccess", GOTO="hwpulse_logitech_end"

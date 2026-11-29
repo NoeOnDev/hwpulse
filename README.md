@@ -62,6 +62,8 @@ La app aparece en el menú de aplicaciones como **HwPulse**, y también se abre 
 
 **Ajustes de los periféricos Logitech.** En la página Periféricos, "Configurar…" abre los ajustes de cada ratón o teclado: sensibilidad (DPI), tasa de sondeo, perfiles internos, SmartShift, sentido del desplazamiento y teclas Fn, según lo que tenga cada uno. Desde la terminal: `hwpulse peripherals` y `hwpulse peripherals set <dispositivo> <ajuste> <valor>`. Si usas solaar a la vez, puede volver a aplicar sus propios ajustes al reconectarse el dispositivo.
 
+**Acceso a los periféricos Logitech.** Para hablarles en HID++, el paquete instala una regla udev (`60-hwpulse-logitech.rules`) que da al usuario de la sesión activa acceso a los nodos `hidraw` de los ratones y teclados Logitech, como hace solaar. Ese nodo también lleva lo que se escribe en el teclado, así que cualquier programa de la sesión podría leerlo, no solo HwPulse. Para quitar ese acceso, con lo que se pierden la batería por HID++ y los ajustes de los periféricos, ejecuta `sudo ln -s /dev/null /etc/udev/rules.d/60-hwpulse-logitech.rules` y reinicia. Si tienes solaar instalado, su regla (`60-solaar.rules`) da ese mismo acceso a todos los dispositivos Logitech, receptores incluidos, así que enmascarar solo la de HwPulse no cambia nada.
+
 **Preferencias.** En la app, menú ☰ → Preferencias (Ctrl+,): frecuencia de actualización, modo batería y alertas con sus umbrales.
 
 **Autoprueba del SSD.** En la página Almacenamiento, el botón "Iniciar" de la fila "Última autoprueba" lanza la autoprueba corta del NVMe (unos minutos, sin tocar los datos). GNOME pide la contraseña de administrador; HwPulse no la ve. Desde la terminal: `hwpulse selftest nvme0n1`.
