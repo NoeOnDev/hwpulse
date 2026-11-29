@@ -58,7 +58,9 @@ It was developed and tested on an HP Victus 16 (Intel Core i5-11400H, Intel UHD 
 
 ## Install
 
-HwPulse needs **GNOME Shell 46 to 50**. The packages are built on **Ubuntu 24.04** and were tested there, on Ubuntu 26.04 and on Zorin OS 18.
+HwPulse needs **GNOME Shell 46 to 50**. The packages are built on **Ubuntu 24.04**.
+
+It is developed and used on Zorin OS 18 (GNOME 46). Anywhere else it was tested only in containers: the packages install and uninstall on Ubuntu 24.04 and 26.04, and the extension loads, shows the bar and its menu and opens its preferences on GNOME Shell 47 to 50.
 
 Add the key that signs HwPulse's package repository:
 
