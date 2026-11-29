@@ -28,9 +28,7 @@
 //! | `StartSelfTest(disk)` | `s →` | short SMART self-test (asks for the admin password) |
 //! | `ListPeripheralSettings()` | `→ a(ssssssdddasss)` | changeable Logitech settings |
 //! | `SetPeripheralSetting(device, key, value)` | `s, s, s →` | change one, confirmed by the device |
-//! | `GetProcesses()` | `→ a(ussdtdddtus)` | process list (see [`ProcessInfo`]); rates since the previous call |
-//! | `GetRootProcesses()` | `→ (bb)` | privileged service installed, system processes' I/O enabled |
-//! | `SetRootProcesses(enabled)` | `b →` | change that option (administrator password) |
+//! | `GetGpuProcesses()` | `→ a(sussdts)` | processes using each GPU (see [`GpuProcessInfo`]) |
 //!
 //! Values are `d` (double) for numbers and `s` for textual states.
 
@@ -87,28 +85,17 @@ pub type PeripheralSettingInfo = (
     String,
 );
 
-/// `(pid, name, user, cpu %, rss bytes, read B/s, write B/s, GPU %, VRAM
-/// bytes, parent pid, application)` as returned by `GetProcesses`. Rates
-/// are `-1` when unknown (another user's process without the system
-/// processes option), GPU is `-1` when the process does not use it.
+/// `(gpu, pid, name, user, use %, VRAM bytes, application)` as returned by
+/// `GetGpuProcesses`: one per process and GPU it uses. `gpu` is the device
+/// of the `gpu.<device>.*` metrics (`nvidia0`); only NVIDIA GPUs list their
+/// processes. Use is the share of the GPU's shader cores since the previous
+/// call; VRAM is 0 when the driver does not say.
 ///
 /// The application is the one the process's systemd unit is named after
 /// (ADR 0016): a desktop file id, sometimes with its launcher before it
 /// (`org.gnome.Nautilus`, `gnome-org.gnome.Nautilus`, `firefox_firefox`
 /// for a snap), or empty when the unit names none (a terminal tab).
-pub type ProcessInfo = (
-    u32,
-    String,
-    String,
-    f64,
-    u64,
-    f64,
-    f64,
-    f64,
-    u64,
-    u32,
-    String,
-);
+pub type GpuProcessInfo = (String, u32, String, String, f64, u64, String);
 
 /// `(rule, metric, text)` as returned by `GetActiveAlerts`.
 pub type ActiveAlertInfo = (String, String, String);
@@ -170,16 +157,9 @@ pub trait Daemon {
     /// Progress shows in the `disk.<name>.smart.selftest` metric.
     fn start_self_test(&self, disk: &str) -> zbus::Result<()>;
 
-    /// Every process (kernel threads excluded). CPU, disk and GPU rates are
-    /// measured since the previous call, so the first one returns zeros.
-    fn get_processes(&self) -> zbus::Result<Vec<ProcessInfo>>;
-
-    /// `(privileged service installed, system processes' I/O enabled)`.
-    fn get_root_processes(&self) -> zbus::Result<(bool, bool)>;
-
-    /// Turns the system processes' disk I/O on (polkit asks for the
-    /// administrator password) or off.
-    fn set_root_processes(&self, enabled: bool) -> zbus::Result<()>;
+    /// The processes using each GPU. A sleeping GPU is not asked (no
+    /// process is using it), so it lists none.
+    fn get_gpu_processes(&self) -> zbus::Result<Vec<GpuProcessInfo>>;
 
     /// Settings of the connected Logitech devices that can be changed.
     fn list_peripheral_settings(&self) -> zbus::Result<Vec<PeripheralSettingInfo>>;
@@ -246,19 +226,6 @@ pub trait Privileged {
 
     /// Memory array and installed modules from the DMI table.
     fn get_memory(&self) -> zbus::Result<(MemoryArrayInfo, Vec<MemoryModuleInfo>)>;
-
-    /// Whether the disk I/O of every process (system ones included) is
-    /// available.
-    fn get_root_processes(&self) -> zbus::Result<bool>;
-
-    /// `(pid, read_bytes, write_bytes)` of every process; empty when the
-    /// option is off.
-    fn get_process_io(&self) -> zbus::Result<Vec<(u32, u64, u64)>>;
-
-    /// Turns the option on (polkit asks for the administrator password) or
-    /// off; the service restarts to apply it.
-    #[zbus(allow_interactive_auth)]
-    fn set_root_processes(&self, enabled: bool) -> zbus::Result<()>;
 }
 
 /// Encodes a metric value for the wire.

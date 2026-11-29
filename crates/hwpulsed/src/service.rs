@@ -12,8 +12,8 @@ use std::time::Instant;
 
 use hwpulse_core::Value;
 use hwpulse_proto::{
-    ActiveAlertInfo, AlertRuleInfo, DAEMON_INTERFACE, DAEMON_OBJECT_PATH, MetricInfo,
-    PeripheralSettingInfo, ProcessInfo, ProviderStats, value_to_variant,
+    ActiveAlertInfo, AlertRuleInfo, DAEMON_INTERFACE, DAEMON_OBJECT_PATH, GpuProcessInfo,
+    MetricInfo, PeripheralSettingInfo, ProviderStats, value_to_variant,
 };
 use hwpulse_providers::{LogitechControl, SettingError, SettingKind};
 use serde::ser::{Serialize, SerializeMap, Serializer};
@@ -24,8 +24,8 @@ use zbus::{Message, OwnedVariant, Variant, fdo, interface};
 
 use crate::alerts::{AlertError, Alerts, RULES};
 use crate::config::{DaemonSettings, Paths};
+use crate::gpu_processes::GpuProcesses;
 use crate::power::PowerState;
-use crate::processes::Processes;
 use crate::state::{Current, Emission, RequestError, State};
 
 pub(crate) struct Service {
@@ -41,7 +41,7 @@ pub(crate) struct Service {
     pub(crate) power_changed: Arc<Notify>,
     /// Changes Logitech settings; `None` when HID++ devices are not watched.
     pub(crate) logitech: Option<LogitechControl>,
-    pub(crate) processes: Arc<Processes>,
+    pub(crate) gpu_processes: Arc<GpuProcesses>,
 }
 
 /// Locks shared state. When both are needed, `State` is locked first.
@@ -293,23 +293,8 @@ impl Service {
             })
     }
 
-    async fn get_processes(&self) -> Vec<ProcessInfo> {
-        self.processes.list().await
-    }
-
-    async fn get_root_processes(&self) -> (bool, bool) {
-        self.processes.root_state().await
-    }
-
-    async fn set_root_processes(&self, enabled: bool) -> fdo::Result<()> {
-        self.processes.set_root(enabled).await.map_err(|error| {
-            let text = error.to_string();
-            if text.contains("AccessDenied") || text.contains("not authorized") {
-                fdo::Error::AccessDenied(text)
-            } else {
-                fdo::Error::Failed(text)
-            }
-        })
+    fn get_gpu_processes(&self) -> Vec<GpuProcessInfo> {
+        self.gpu_processes.list()
     }
 
     fn list_peripheral_settings(&self) -> Vec<PeripheralSettingInfo> {
@@ -396,7 +381,7 @@ impl Service {
 
 #[cfg(test)]
 mod tests {
-    use hwpulse_providers::{SysRoot, SystemBus};
+    use hwpulse_providers::SysRoot;
     use zbus::object_server::Interface;
 
     use super::*;
@@ -415,7 +400,7 @@ mod tests {
             })),
             power_changed: Arc::new(Notify::new()),
             logitech: None,
-            processes: Arc::new(Processes::new(SysRoot::new(root), SystemBus::default())),
+            gpu_processes: Arc::new(GpuProcesses::new(&SysRoot::new(root), false)),
         }
     }
 

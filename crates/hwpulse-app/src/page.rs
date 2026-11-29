@@ -13,7 +13,9 @@ use hwpulse_core::{Category, Unit, Value};
 use crate::chart::Chart;
 use crate::client::{Metric, Values};
 use crate::format::value_text;
+use crate::gpu_processes::GpuProcessList;
 use crate::overview::{self, Component};
+use hwpulse_proto::GpuProcessInfo;
 
 /// Icon of one disk: an M.2 stick for an NVMe drive, the theme's drive for
 /// the others.
@@ -30,8 +32,6 @@ pub(crate) fn disk_icon(device: &str) -> &'static str {
 pub(crate) enum PageKind {
     Overview,
     Category(Category),
-    /// The process list (not built from metrics).
-    Processes,
 }
 
 impl PageKind {
@@ -39,7 +39,6 @@ impl PageKind {
     pub(crate) fn from_slug(name: &str) -> Option<Self> {
         match name {
             "resumen" => Some(PageKind::Overview),
-            "procesos" => Some(PageKind::Processes),
             _ => Category::from_wire(name).map(PageKind::Category),
         }
     }
@@ -49,7 +48,6 @@ impl PageKind {
     pub(crate) fn icon(self) -> &'static str {
         match self {
             PageKind::Overview => "view-grid-symbolic",
-            PageKind::Processes => "view-list-symbolic",
             PageKind::Category(category) => match category {
                 Category::Cpu => "hwpulse-cpu-symbolic",
                 Category::Memory => "hwpulse-memory-symbolic",
@@ -84,7 +82,7 @@ impl PageKind {
     pub(crate) fn section(self) -> Option<&'static str> {
         match self {
             PageKind::Overview => None,
-            PageKind::Processes | PageKind::Category(Category::HwPulse) => Some("Herramientas"),
+            PageKind::Category(Category::HwPulse) => Some("Herramientas"),
             PageKind::Category(Category::System) => Some("Sistema"),
             PageKind::Category(_) => Some("Hardware"),
         }
@@ -95,7 +93,6 @@ impl PageKind {
         match self {
             PageKind::Overview => "resumen",
             PageKind::Category(category) => category.as_str(),
-            PageKind::Processes => "procesos",
         }
     }
 }
@@ -135,10 +132,6 @@ impl PageKind {
     pub(crate) fn available(metrics: &[Metric]) -> Vec<(PageKind, &'static str)> {
         let mut pages = vec![(PageKind::Overview, "Resumen")];
         for (category, title) in CATEGORIES {
-            if category == Category::HwPulse {
-                // Processes go before HwPulse's own page, always present.
-                pages.push((PageKind::Processes, "Procesos"));
-            }
             if metrics.iter().any(|m| m.category == Some(category)) {
                 pages.push((PageKind::Category(category), title));
             }
@@ -147,14 +140,13 @@ impl PageKind {
     }
 
     fn select(self, metrics: &[Metric]) -> Vec<&Metric> {
-        // The overview is built from overview::components, and the process
-        // list is not made of metrics.
+        // The overview is built from overview::components.
         match self {
             PageKind::Category(category) => metrics
                 .iter()
                 .filter(|m| m.category == Some(category))
                 .collect(),
-            PageKind::Overview | PageKind::Processes => Vec::new(),
+            PageKind::Overview => Vec::new(),
         }
     }
 }
@@ -272,6 +264,8 @@ pub(crate) struct Page {
     overview: Option<gtk::FlowBox>,
     /// "Iniciar" buttons of the SMART self-test rows, by drive name.
     self_tests: Vec<(String, gtk::Button)>,
+    /// The process list of each NVIDIA GPU, by device (`nvidia0`).
+    gpu_processes: Vec<(String, GpuProcessList)>,
 }
 
 impl Page {
@@ -306,6 +300,7 @@ impl Page {
             targets: Rc::new(Vec::new()),
             overview: None,
             self_tests: Vec::new(),
+            gpu_processes: Vec::new(),
         };
         if kind == PageKind::Overview {
             page.build_overview(metrics);
@@ -572,21 +567,7 @@ impl Page {
             }
         }
 
-        // Headings only tell devices apart: one device needs none.
-        let headed = sections.len() > 1;
-        for (key, title, flow) in sections {
-            let heading = gtk::Label::builder()
-                .label(title)
-                .xalign(0.0)
-                .visible(headed)
-                .css_classes(["title-4"])
-                .build();
-            self.content.append(&heading);
-            self.content.append(&flow);
-            // Kept even without a heading: a single interface that goes
-            // down hides its charts too.
-            self.sections.insert(key, (heading, flow, headed));
-        }
+        self.append_sections(sections);
         for (group, flow) in tile_groups {
             self.content.append(
                 &gtk::Label::builder()
@@ -602,6 +583,33 @@ impl Page {
         }
     }
 
+    /// The chart cards of each device, under its heading when there are
+    /// several, and the process list of each NVIDIA GPU under its charts.
+    fn append_sections(&mut self, sections: Vec<(String, String, gtk::FlowBox)>) {
+        // Headings only tell devices apart: one device needs none.
+        let headed = sections.len() > 1;
+        for (key, title, flow) in sections {
+            let heading = gtk::Label::builder()
+                .label(&title)
+                .xalign(0.0)
+                .visible(headed)
+                .css_classes(["title-4"])
+                .build();
+            self.content.append(&heading);
+            self.content.append(&flow);
+            if let Some(device) = key.strip_prefix("gpu.")
+                && device.starts_with("nvidia")
+            {
+                let list = GpuProcessList::new(&title);
+                self.content.append(list.widget());
+                self.gpu_processes.push((device.to_owned(), list));
+            }
+            // Kept even without a heading: a single interface that goes
+            // down hides its charts too.
+            self.sections.insert(key, (heading, flow, headed));
+        }
+    }
+
     pub(crate) fn widget(&self) -> &gtk::ScrolledWindow {
         &self.root
     }
@@ -614,6 +622,19 @@ impl Page {
     /// Adds a section at the top of the page.
     pub(crate) fn prepend(&self, widget: &impl IsA<gtk::Widget>) {
         self.content.prepend(widget);
+    }
+
+    /// Whether the page lists the processes of a GPU.
+    pub(crate) fn has_gpu_processes(&self) -> bool {
+        !self.gpu_processes.is_empty()
+    }
+
+    /// Shows each GPU's processes, from all of them.
+    pub(crate) fn show_gpu_processes(&self, all: &[GpuProcessInfo]) {
+        for (device, list) in &self.gpu_processes {
+            let mine: Vec<&GpuProcessInfo> = all.iter().filter(|p| p.0 == *device).collect();
+            list.show(&mine);
+        }
     }
 
     /// The self-test buttons, by drive name (`nvme0n1`).
@@ -1059,8 +1080,6 @@ mod tests {
             [
                 (PageKind::Overview, "Resumen"),
                 (PageKind::Category(Category::Cpu), "Procesador"),
-                // The process list does not depend on metrics.
-                (PageKind::Processes, "Procesos")
             ]
         );
     }

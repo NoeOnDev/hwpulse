@@ -5,11 +5,11 @@
 mod chart;
 mod client;
 mod format;
+mod gpu_processes;
 mod overview;
 mod page;
 mod peripherals;
 mod prefs;
-mod processes;
 mod window;
 
 use std::ffi::OsString;
@@ -97,9 +97,11 @@ mod tests {
             Some(PageKind::Category(Category::Gpu))
         );
         assert_eq!(
-            page(&["hwpulse-app", "--page", "procesos"]),
-            Some(PageKind::Processes)
+            page(&["hwpulse-app", "--page", "cpu"]),
+            Some(PageKind::Category(Category::Cpu))
         );
+        // The process list is gone (ADR 0024).
+        assert_eq!(page(&["hwpulse-app", "--page", "procesos"]), None);
         assert_eq!(
             page(&["hwpulse-app", "--page=resumen"]),
             Some(PageKind::Overview)

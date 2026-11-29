@@ -18,6 +18,7 @@
 //! thread and maps ~19 MB (measured), ~15 MB of which unloading frees,
 //! while reloading takes ~5 ms.
 
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use hwpulse_core::{Category, MetricDescriptor, Tier, Unit};
@@ -136,12 +137,7 @@ impl NvidiaProvider {
     pub fn discover(root: &SysRoot) -> Result<Option<Self>, ProviderError> {
         let mut metrics = Vec::new();
         let mut gpus = Vec::new();
-        for (bus_id, dir) in list_dir(&root.path("/sys/bus/pci/devices"), |_| true) {
-            let is_display =
-                read_trimmed(&dir.join("class")).is_some_and(|c| c.starts_with("0x03"));
-            if !is_display || read_trimmed(&dir.join("vendor")).as_deref() != Some(NVIDIA_VENDOR) {
-                continue;
-            }
+        for (bus_id, dir) in devices(root) {
             let gpu_id = format!("nvidia{}", gpus.len());
             let base = metrics.len();
             for (_, field, label, unit) in FIELDS {
@@ -180,8 +176,23 @@ impl NvidiaProvider {
     }
 }
 
+/// The NVIDIA display devices as `(PCI bus id, sysfs directory)`, in the
+/// order that numbers them: the `n`th is `nvidia<n>` in the metric ids.
+pub(crate) fn devices(root: &SysRoot) -> Vec<(String, PathBuf)> {
+    list_dir(&root.path("/sys/bus/pci/devices"), |_| true)
+        .into_iter()
+        .filter(|(_, dir)| {
+            read_trimmed(&dir.join("class")).is_some_and(|c| c.starts_with("0x03"))
+                && read_trimmed(&dir.join("vendor")).as_deref() == Some(NVIDIA_VENDOR)
+        })
+        .collect()
+}
+
 /// Loads NVML once, retrying at most every [`NVML_RETRY`].
-fn load_nvml<'a>(nvml: &'a mut Option<Nvml>, failed_at: &mut Option<Instant>) -> Option<&'a Nvml> {
+pub(crate) fn load_nvml<'a>(
+    nvml: &'a mut Option<Nvml>,
+    failed_at: &mut Option<Instant>,
+) -> Option<&'a Nvml> {
     if nvml.is_none() {
         if failed_at.is_some_and(|t| t.elapsed() < NVML_RETRY) {
             return None;

@@ -7,9 +7,9 @@
 
 mod alerts;
 mod config;
+mod gpu_processes;
 mod notify;
 mod power;
-mod processes;
 mod screen;
 mod service;
 mod state;
@@ -31,6 +31,7 @@ use zbus::{Connection, Message};
 
 use crate::alerts::{ALERT_INTERVAL_MS, Alerts};
 use crate::config::Paths;
+use crate::gpu_processes::GpuProcesses;
 use crate::notify::Notifier;
 use crate::power::PowerState;
 use crate::service::{Service, lock, wall_ms};
@@ -111,7 +112,6 @@ async fn run(args: Args) -> anyhow::Result<()> {
         system_bus: SystemBus::default(),
     };
     let system_bus = options.system_bus.clone();
-    let process_root = options.root.clone();
     let discovered = hwpulse_providers::discover(&options);
     let logitech = discovered.logitech;
     let state = Arc::new(Mutex::new(State::new(discovered.providers)));
@@ -131,7 +131,7 @@ async fn run(args: Args) -> anyhow::Result<()> {
         power: Arc::clone(&power),
         power_changed: Arc::clone(&power_changed),
         logitech,
-        processes: Arc::new(processes::Processes::new(process_root, system_bus.clone())),
+        gpu_processes: Arc::new(GpuProcesses::new(&options.root, options.nvidia)),
     };
     let connection = serve(service).await?;
     tracing::info!(

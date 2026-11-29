@@ -74,16 +74,6 @@ enum Command {
         /// Drive name, as in `disk.<name>.smart.*`.
         disk: String,
     },
-    /// Show the busiest processes (CPU, memory, disk and GPU), measured
-    /// over one second.
-    Top {
-        /// How many processes to show.
-        #[arg(short = 'n', long, default_value_t = 15)]
-        count: usize,
-        /// Column to sort by.
-        #[arg(short, long, value_enum, default_value_t = SortBy::Cpu)]
-        sort: SortBy,
-    },
     /// Show the settings of the Logitech devices, or change one
     /// (`hwpulse peripherals set g304_lightspeed_wireless_gaming_mouse dpi 1600`).
     Peripherals {
@@ -95,14 +85,6 @@ enum Command {
         #[command(subcommand)]
         action: Option<AlertAction>,
     },
-}
-
-#[derive(Debug, Clone, Copy, ValueEnum)]
-enum SortBy {
-    Cpu,
-    Memory,
-    Disk,
-    Gpu,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -243,7 +225,6 @@ async fn run(command: Command) -> anyhow::Result<()> {
             daemon.start_self_test(&disk).await?;
             writeln!(out, "Self-test started on {disk}; it takes a few minutes.")?;
         }
-        Command::Top { count, sort } => top(&mut out, &daemon, count, sort).await?,
         Command::Peripherals { action } => {
             if let Some(PeripheralAction::Set { device, key, value }) = action {
                 daemon.set_peripheral_setting(&device, &key, &value).await?;
@@ -336,64 +317,6 @@ async fn export(
         })
         .collect();
     Ok(format.render(&series))
-}
-
-async fn top(
-    out: &mut impl Write,
-    daemon: &DaemonProxy<'_>,
-    count: usize,
-    sort: SortBy,
-) -> anyhow::Result<()> {
-    // Rates are deltas between two calls.
-    daemon.get_processes().await?;
-    tokio::time::sleep(Duration::from_secs(1)).await;
-    let mut rows = daemon.get_processes().await?;
-    let key = |row: &hwpulse_proto::ProcessInfo| match sort {
-        SortBy::Cpu => row.3,
-        SortBy::Memory => row.4 as f64,
-        SortBy::Disk => row.5.max(0.0) + row.6.max(0.0),
-        SortBy::Gpu => row.7.max(0.0) * 1e12 + row.8 as f64,
-    };
-    rows.sort_by(|a, b| key(b).total_cmp(&key(a)));
-    let (_, system_io) = daemon.get_root_processes().await?;
-    let rate = |bps: f64| {
-        if bps < 0.0 {
-            "—".to_owned()
-        } else {
-            Unit::BytesPerSecond.format(bps)
-        }
-    };
-    writeln!(
-        out,
-        "{:>7} {:<16} {:<10} {:>7} {:>10} {:>11} {:>11} {:>5} {:>10}",
-        "PID", "NAME", "USER", "CPU", "MEMORY", "READ", "WRITE", "GPU", "VRAM"
-    )?;
-    for (pid, name, user, cpu, rss, read, write, gpu, vram, _, _) in rows.into_iter().take(count) {
-        let gpu = if gpu < 0.0 {
-            "—".to_owned()
-        } else {
-            format!("{gpu:.0}%")
-        };
-        let vram = if vram == 0 {
-            "—".to_owned()
-        } else {
-            Unit::Bytes.format(vram as f64)
-        };
-        writeln!(
-            out,
-            "{pid:>7} {name:<16.16} {user:<10.10} {cpu:>6.1}% {:>10} {:>11} {:>11} {gpu:>5} {vram:>10}",
-            Unit::Bytes.format(rss as f64),
-            rate(read),
-            rate(write),
-        )?;
-    }
-    if !system_io {
-        writeln!(
-            out,
-            "\n— disk I/O of other users' processes is off (enable it in the app's Processes page)"
-        )?;
-    }
-    Ok(())
 }
 
 async fn print_peripherals(out: &mut impl Write, daemon: &DaemonProxy<'_>) -> anyhow::Result<()> {
