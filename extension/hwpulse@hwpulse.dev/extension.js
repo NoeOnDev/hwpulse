@@ -7,9 +7,10 @@
 // runs inside the compositor and any heavy work would stall the desktop.
 // It subscribes to the panel metrics while enabled and to the summary only
 // while the menu is open. The menu shows one row per component with its key
-// values; clicking a row opens that page of the app, where the details
-// live. GNOME disables extensions on the lock screen, so locking cancels
-// every subscription.
+// values, the rows and values chosen in the preferences (ADR 0025);
+// clicking a row opens that page of the app, where the details live.
+// GNOME disables extensions on the lock screen, so locking cancels every
+// subscription.
 
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
@@ -116,6 +117,11 @@ class HwPulseIndicator extends PanelMenu.Button {
 
         this._settingsIds = ['panel-metrics', 'panel-interval', 'tag-style'].map(key =>
             this._settings.connect(`changed::${key}`, () => this._rebuildPanel()));
+        // The menu is built each time it opens; an open one is rebuilt.
+        this._settingsIds.push(this._settings.connect('changed::menu-rows', () => {
+            if (this.menu.isOpen)
+                this._onMenuToggled(true);
+        }));
         this.menu.connect('open-state-changed', (_menu, open) => this._onMenuToggled(open));
         // A different screen changes how much fits.
         this._monitorsId = Main.layoutManager.connect('monitors-changed', () => this._queueFit());
@@ -529,7 +535,8 @@ class HwPulseIndicator extends PanelMenu.Button {
         this._summaryStates.clear();
         this._summaryBars.clear();
         const ids = [];
-        for (const row of summaryRows(this._metrics)) {
+        const saved = this._settings.get_value('menu-rows').deepUnpack();
+        for (const row of summaryRows(this._metrics, saved)) {
             // Without the app there is no page to open: the row only informs.
             const item = new PopupMenu.PopupBaseMenuItem({
                 style_class: 'hwpulse-summary-row',

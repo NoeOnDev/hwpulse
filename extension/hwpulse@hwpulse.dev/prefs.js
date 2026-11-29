@@ -2,9 +2,10 @@
 //
 // Preferences window (runs in its own process, not inside GNOME Shell).
 //
-// A live preview of the panel on top, then the panel metrics by name (the
-// ids stay as subtitles), a picker grouped by component with search, and
-// the panel options.
+// Two pages. Barra: a live preview of the panel on top, then the panel
+// metrics by name (the ids stay as subtitles), a picker grouped by
+// component with search, and the panel options. Menú: the menu's rows,
+// shown or hidden, with their values and order (ADR 0025).
 
 import Adw from 'gi://Adw';
 import Gio from 'gi://Gio';
@@ -15,7 +16,8 @@ import {ExtensionPreferences} from 'resource:///org/gnome/Shell/Extensions/js/ex
 
 import {DaemonClient} from './dbus.js';
 import {
-    ICON_DIR, fitsPanel, foldText, formatValue, groupForPanel, matches, panelGroupKey, resolve, shortTag, tagIcon,
+    ICON_DIR, candidateLabel, chosenFields, fitsPanel, foldText, formatValue, groupForPanel, layoutValue, matches,
+    menuCandidates, menuLayout, panelGroupKey, resolve, shortTag, tagIcon, toggleField,
 } from './format.js';
 
 const POSITIONS = [['left', 'Izquierda'], ['center', 'Centro'], ['right', 'Derecha']];
@@ -36,8 +38,10 @@ export default class HwPulsePreferences extends ExtensionPreferences {
         const settings = this.getSettings();
         // Fits a 768 px screen under the top bar; the page scrolls.
         window.set_default_size(680, 700);
-        const page = new Adw.PreferencesPage({title: 'HwPulse', icon_name: 'utilities-system-monitor-symbolic'});
+        const page = new Adw.PreferencesPage({title: 'Barra', icon_name: 'utilities-system-monitor-symbolic'});
         window.add(page);
+        const menu = new MenuPage(settings, this.dir);
+        window.add(menu.page);
 
         const client = new DaemonClient();
         const preview = new Preview(settings, client, this.dir);
@@ -53,13 +57,16 @@ export default class HwPulsePreferences extends ExtensionPreferences {
             .then(metrics => {
                 metricsGroup.setAvailable(metrics);
                 preview.setAvailable(metrics);
+                menu.setAvailable(metrics);
             })
             .catch(() => {
                 metricsGroup.setAvailable(null);
                 preview.setAvailable(null);
+                menu.setAvailable(null);
             });
         window.connect('close-request', () => {
             preview.destroy();
+            menu.destroy();
             client.destroy();
             return false;
         });
@@ -389,6 +396,172 @@ class MetricsGroup {
         dialog.child = view;
         dialog.present(this._window);
         search.grab_focus();
+    }
+}
+
+/**
+ * The menu's rows (`menu-rows`, see menuLayout in format.js): a switch
+ * shows or hides each one, and opening it lists the values it can show.
+ */
+class MenuPage {
+    constructor(settings, dir) {
+        this._settings = settings;
+        this._dir = dir;
+        this._metrics = null;
+        this._layout = [];
+        this._rows = [];
+        // The button to focus after the list is rebuilt: {key, action}.
+        this._refocus = null;
+        // Set while this page saves, so it does not rebuild what it shows.
+        this._saving = false;
+        this.page = new Adw.PreferencesPage({title: 'Menú', icon_name: 'view-list-symbolic'});
+        this.group = new Adw.PreferencesGroup({
+            title: 'Filas del menú',
+            description: 'El interruptor de cada fila la muestra u oculta; ábrela para elegir sus valores. '
+                + 'El menú sigue este orden, y si el primer valor es un porcentaje, lo dibuja como una barra.',
+        });
+        const reset = new Gtk.Button({
+            label: 'Restablecer',
+            css_classes: ['flat'],
+            valign: Gtk.Align.CENTER,
+            tooltip_text: 'Volver a las filas y los valores por defecto',
+        });
+        reset.connect('clicked', () => this._settings.reset('menu-rows'));
+        this.group.set_header_suffix(reset);
+        this.page.add(this.group);
+        this._changedId = settings.connect('changed::menu-rows', () => {
+            if (!this._saving)
+                this._rebuild();
+        });
+        this._rebuild();
+    }
+
+    /** @param {object[]|null} metrics daemon metrics, or null if it is not running */
+    setAvailable(metrics) {
+        this._metrics = metrics ?? [];
+        this._rebuild();
+    }
+
+    destroy() {
+        this._settings.disconnect(this._changedId);
+    }
+
+    _saved() {
+        return this._settings.get_value('menu-rows').deepUnpack();
+    }
+
+    /** Saves the layout; `rebuild` false when the rows on screen already show it. */
+    _save(rebuild) {
+        this._saving = !rebuild;
+        try {
+            this._settings.set_value('menu-rows', new GLib.Variant('a(sbas)', layoutValue(this._layout, this._saved())));
+        } finally {
+            this._saving = false;
+        }
+    }
+
+    _icon(candidates) {
+        if (candidates.length === 0)
+            return null;
+        const {name, custom} = tagIcon(candidates[0].metric, this._metrics);
+        const image = custom
+            ? Gtk.Image.new_from_gicon(Gio.FileIcon.new(this._dir.resolve_relative_path(`${ICON_DIR}/${name}.svg`)))
+            : Gtk.Image.new_from_icon_name(name);
+        image.add_css_class('dim-label');
+        return image;
+    }
+
+    /** What a row shows, under its name. */
+    _summary(entry, candidates) {
+        if (!entry.shown)
+            return 'No aparece en el menú';
+        const chosen = chosenFields(entry, candidates);
+        if (chosen.length === 0)
+            return 'Ningún valor: no aparece en el menú';
+        return chosen.map(field => candidateLabel(entry, candidates.find(c => c.field === field).metric)).join(' · ');
+    }
+
+    _rebuild() {
+        // The rows that were open stay open.
+        const open = new Set(this._rows.filter(row => row.expanded).map(row => row._key));
+        for (const row of this._rows)
+            this.group.remove(row);
+        this._rows = [];
+        this._layout = this._metrics ? menuLayout(this._metrics, this._saved()) : [];
+        if (this._layout.length === 0) {
+            const row = new Adw.ActionRow({
+                title: this._metrics === null ? 'Consultando al daemon…' : 'El daemon de HwPulse no responde',
+            });
+            this.group.add(row);
+            this._rows.push(row);
+            return;
+        }
+        this._layout.forEach((entry, index) => {
+            const candidates = menuCandidates(entry, this._metrics);
+            const row = new Adw.ExpanderRow({
+                title: entry.title,
+                show_enable_switch: true,
+                enable_expansion: entry.shown,
+            });
+            row._key = entry.key;
+            row.subtitle = this._summary(entry, candidates);
+            const icon = this._icon(candidates);
+            if (icon)
+                row.add_prefix(icon);
+            const button = (iconName, tooltip, sensitive, delta) => {
+                const b = new Gtk.Button({
+                    icon_name: iconName,
+                    tooltip_text: tooltip,
+                    sensitive,
+                    valign: Gtk.Align.CENTER,
+                    css_classes: ['flat'],
+                });
+                b.connect('clicked', () => this._move(index, delta));
+                row.add_suffix(b);
+                return b;
+            };
+            // An expander row puts each suffix before the previous one:
+            // "Bajar" first leaves "Subir" on its left, as on the Barra page.
+            const down = button('go-down-symbolic', 'Bajar', index < this._layout.length - 1, 1);
+            const up = button('go-up-symbolic', 'Subir', index > 0, -1);
+            row._buttons = {up, down};
+            const chosen = chosenFields(entry, candidates);
+            for (const {field, metric} of candidates) {
+                const value = new Adw.SwitchRow({
+                    title: candidateLabel(entry, metric),
+                    active: chosen.includes(field),
+                });
+                value.connect('notify::active', () => {
+                    entry.fields = toggleField(entry, candidates, field);
+                    this._save(false);
+                    row.subtitle = this._summary(entry, candidates);
+                });
+                row.add_row(value);
+            }
+            row.connect('notify::enable-expansion', () => {
+                entry.shown = row.enable_expansion;
+                this._save(false);
+                row.subtitle = this._summary(entry, candidates);
+            });
+            row.expanded = entry.shown && open.has(entry.key);
+            this.group.add(row);
+            this._rows.push(row);
+        });
+
+        // Rebuilding drops the keyboard focus: back to the arrow that was
+        // used, in the row's new place.
+        const focus = this._refocus;
+        this._refocus = null;
+        const buttons = focus && this._rows.find(row => row._key === focus.key)?._buttons;
+        if (buttons)
+            [buttons[focus.action], buttons.up, buttons.down].find(b => b.sensitive)?.grab_focus();
+    }
+
+    _move(index, delta) {
+        const target = index + delta;
+        [this._layout[index], this._layout[target]] = [this._layout[target], this._layout[index]];
+        this._refocus = {key: this._layout[target].key, action: delta < 0 ? 'up' : 'down'};
+        this._save(true);
     }
 }
 

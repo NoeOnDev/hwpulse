@@ -383,19 +383,36 @@ export function gpuStateOf(metric, metrics) {
 const VENDORS = {nvidia: 'GPU NVIDIA', amd: 'GPU AMD', intel: 'iGPU Intel'};
 
 /**
- * Rows of the menu summary: one per component, each with a few key values.
- * `fields` are the parts of the id after `<group>.<device>.` for per-device
- * rows, or whole patterns for fixed rows.
+ * The rows the menu can show, in their default order, with the values each
+ * shows by default (`fields`). `kind` says which metrics are a row's:
+ *
+ * - `fixed`: one row, of the metrics `owns` accepts; fields are ids or
+ *   patterns.
+ * - `device`: one row per device of `group` (`gpu.nvidia0`, `disk.sda`),
+ *   each arranged on its own; fields are what follows `<group>.<device>.`.
+ * - `group`: one row per device of `group`, all arranged together
+ *   (batteries, peripherals); fields as for `device`.
+ *
+ * The rows of different kinds never share a metric.
  */
-const SUMMARY_ROWS = [
-    {title: 'Procesador', fields: ['cpu.usage', 'cpu.package.temp', 'cpu.power', 'cpu.freq']},
-    {title: 'Memoria', fields: ['memory.usage', 'memory.used']},
-    {title: 'Swap', fields: ['memory.swap.usage']},
-    {group: 'gpu', fields: ['usage', 'busy', 'temp', 'power', 'vram_used']},
-    {group: 'disk', fields: ['busy', 'temp', 'read', 'write']},
-    {group: 'battery', fields: ['percent', 'state', 'rate', 'time_to_empty']},
-    {title: 'Ventiladores', fields: ['hwmon.*.fan*']},
-    {group: 'peripheral', fields: ['battery']},
+const MENU_ROWS = [
+    {
+        key: 'cpu', kind: 'fixed', title: 'Procesador',
+        fields: ['cpu.usage', 'cpu.package.temp', 'cpu.power', 'cpu.freq'],
+        // Not each thread, core or CCD (cpu.thread.3.usage).
+        owns: id => id.startsWith('cpu.') && !/\.\d+\./.test(id),
+    },
+    {
+        key: 'memory', kind: 'fixed', title: 'Memoria',
+        fields: ['memory.usage', 'memory.used'],
+        owns: id => id.startsWith('memory.') && !id.startsWith('memory.swap.') && !id.startsWith('memory.module.'),
+    },
+    {key: 'swap', kind: 'fixed', title: 'Swap', fields: ['memory.swap.usage'], owns: id => id.startsWith('memory.swap.')},
+    {key: 'gpu', kind: 'device', group: 'gpu', fields: ['usage', 'busy', 'temp', 'power', 'vram_used']},
+    {key: 'disk', kind: 'device', group: 'disk', fields: ['busy', 'temp', 'read', 'write']},
+    {key: 'battery', kind: 'group', group: 'battery', title: 'Batería', fields: ['percent', 'state', 'rate', 'time_to_empty']},
+    {key: 'fans', kind: 'fixed', title: 'Ventiladores', fields: ['hwmon.*.fan*'], owns: id => matches('hwmon.*.fan*', id)},
+    {key: 'peripheral', kind: 'group', group: 'peripheral', title: 'Periféricos', fields: ['battery']},
 ];
 
 function deviceTitle(group, device, metric, count) {
@@ -411,42 +428,188 @@ function deviceTitle(group, device, metric, count) {
     case 'battery':
         return `Batería${suffix}`;
     case 'peripheral':
-        return shortDeviceName(metric.label.replace(/^Batería: /, ''));
+        // "Batería: MX Master 4" or "MX Master 4: conexión".
+        return shortDeviceName(metric.label.replace(/^Batería: /, '').replace(/: .*$/, ''));
     default:
         return device;
     }
 }
 
-function deviceRows(spec, metrics) {
+/** The devices of `group`: `device → (field → metric)`, in list order. */
+function devicesOf(group, metrics) {
     const devices = new Map();
     for (const metric of metrics) {
-        const [group, device, ...rest] = metric.id.split('.');
-        if (group !== spec.group)
+        const [first, device, ...rest] = metric.id.split('.');
+        if (first !== group || device === undefined || rest.length === 0)
             continue;
         if (!devices.has(device))
             devices.set(device, new Map());
         devices.get(device).set(rest.join('.'), metric);
     }
+    return devices;
+}
+
+/**
+ * How many devices of the same kind as `device` there are: GPUs of the same
+ * vendor are told apart by number ("GPU AMD 2"), other devices by name.
+ */
+function sameKind(group, device, devices) {
+    if (group !== 'gpu')
+        return devices.size;
+    const vendor = device.replace(/\d+$/, '');
+    return [...devices.keys()].filter(d => d.replace(/\d+$/, '') === vendor).length;
+}
+
+/**
+ * The menu's rows for the available metrics, arranged as the `menu-rows`
+ * setting says: `[{key, spec, device, title, shown, fields}]`, in menu
+ * order. `key` names the row in the setting (`cpu`, `gpu.nvidia0`,
+ * `peripheral`); `device` is set for a row of one device. Rows the setting
+ * does not name (every row by default, a device plugged in later) are shown
+ * with their default values, after the named ones and in their default
+ * order.
+ *
+ * @param {object[]} metrics from ListMetrics
+ * @param {Array} [saved] the setting: `[key, shown, fields]` entries
+ * @returns {object[]}
+ */
+export function menuLayout(metrics, saved = []) {
     const rows = [];
-    for (const [device, fields] of devices) {
-        const items = spec.fields.map(field => fields.get(field)).filter(Boolean);
-        if (items.length === 0)
+    for (const spec of MENU_ROWS) {
+        if (spec.kind === 'fixed') {
+            if (metrics.some(m => spec.owns(m.id)))
+                rows.push({key: spec.key, spec, device: null, title: spec.title});
             continue;
-        // GPUs of the same vendor are told apart by number ("GPU AMD 2"),
-        // other devices by name when there are several.
-        const vendor = device.replace(/\d+$/, '');
-        const sameKind = spec.group === 'gpu'
-            ? [...devices.keys()].filter(d => d.replace(/\d+$/, '') === vendor).length
-            : devices.size;
-        rows.push({
-            title: deviceTitle(spec.group, device, items[0], sameKind),
-            items,
-            state: fields.get('state') && spec.group === 'gpu' ? fields.get('state') : null,
-            icon: tagIcon(items[0], metrics),
-            bar: items[0].unit === 'percent' ? items[0] : null,
-        });
+        }
+        const devices = devicesOf(spec.group, metrics);
+        if (spec.kind === 'group') {
+            if (devices.size > 0)
+                rows.push({key: spec.key, spec, device: null, title: spec.title});
+            continue;
+        }
+        for (const [device, fields] of devices) {
+            const first = fields.values().next().value;
+            rows.push({
+                key: `${spec.group}.${device}`,
+                spec,
+                device,
+                title: deviceTitle(spec.group, device, first, sameKind(spec.group, device, devices)),
+            });
+        }
     }
-    return rows;
+    const named = new Map(saved.map(([key, shown, fields], index) => [key, {shown, fields, index}]));
+    return rows
+        .map((row, index) => {
+            const entry = named.get(row.key);
+            return {
+                row: {...row, shown: entry?.shown ?? true, fields: entry?.fields ?? row.spec.fields},
+                order: entry?.index ?? saved.length + index,
+            };
+        })
+        .sort((a, b) => a.order - b.order)
+        .map(({row}) => row);
+}
+
+/**
+ * The values a menu row can offer in the preferences, `[{field, metric}]`:
+ * numbers and short states, as in the panel's picker. Those it shows by
+ * default come first. A GPU's power state is not one: the row says "En
+ * reposo" by itself.
+ *
+ * @param {object} row from menuLayout
+ * @param {object[]} metrics from ListMetrics
+ * @returns {object[]}
+ */
+export function menuCandidates(row, metrics) {
+    let found;
+    if (row.spec.kind === 'fixed') {
+        found = metrics.filter(m => row.spec.owns(m.id) && fitsPanel(m)).map(m => [m.id, m]);
+    } else {
+        const devices = devicesOf(row.spec.group, metrics);
+        const lists = row.device === null ? [...devices.values()] : [devices.get(row.device) ?? new Map()];
+        const fields = new Map();
+        for (const list of lists) {
+            for (const [field, metric] of list) {
+                const powerState = row.spec.group === 'gpu' && field === 'state';
+                if (!powerState && fitsPanel(metric) && !fields.has(field))
+                    fields.set(field, metric);
+            }
+        }
+        found = [...fields];
+    }
+    const rank = ([field]) => {
+        const index = row.spec.fields.findIndex(pattern => matches(pattern, field));
+        return index < 0 ? row.spec.fields.length : index;
+    };
+    return found
+        .map((entry, index) => ({entry, index}))
+        .sort((a, b) => rank(a.entry) - rank(b.entry) || a.index - b.index)
+        .map(({entry: [field, metric]}) => ({field, metric}));
+}
+
+/**
+ * The name of a value in the preferences. A peripheral's metrics name the
+ * device ("Batería: MX Master 4"), but the row stands for all of them.
+ *
+ * @param {object} row from menuLayout
+ * @param {object} metric `{label}`
+ * @returns {string}
+ */
+export function candidateLabel(row, metric) {
+    if (row.spec.key !== 'peripheral')
+        return metric.label;
+    if (metric.label.startsWith('Batería: '))
+        return 'Batería';
+    const rest = metric.label.split(': ').slice(1).join(': ');
+    return rest ? rest[0].toUpperCase() + rest.slice(1) : metric.label;
+}
+
+/**
+ * The values a row shows, as candidate fields in its order (its patterns
+ * are expanded).
+ *
+ * @param {object} row from menuLayout
+ * @param {object[]} candidates from menuCandidates
+ * @returns {string[]}
+ */
+export function chosenFields(row, candidates) {
+    const chosen = [];
+    for (const pattern of row.fields) {
+        for (const {field} of candidates) {
+            if (matches(pattern, field) && !chosen.includes(field))
+                chosen.push(field);
+        }
+    }
+    return chosen;
+}
+
+/**
+ * A row's values with `field` added at the end, or taken out.
+ *
+ * @param {object} row from menuLayout
+ * @param {object[]} candidates from menuCandidates
+ * @param {string} field
+ * @returns {string[]}
+ */
+export function toggleField(row, candidates, field) {
+    const chosen = chosenFields(row, candidates);
+    return chosen.includes(field) ? chosen.filter(f => f !== field) : [...chosen, field];
+}
+
+/**
+ * The `menu-rows` value for `layout`. Rows of devices that are not here now
+ * (an external disk, a peripheral) keep what was saved for them.
+ *
+ * @param {object[]} layout from menuLayout, possibly rearranged
+ * @param {Array} [saved] the setting it came from
+ * @returns {Array} `[key, shown, fields]` entries
+ */
+export function layoutValue(layout, saved = []) {
+    const here = new Set(layout.map(row => row.key));
+    return [
+        ...layout.map(row => [row.key, row.shown, row.fields]),
+        ...saved.filter(([key]) => !here.has(key)),
+    ];
 }
 
 /**
@@ -456,27 +619,42 @@ function deviceRows(spec, metrics) {
  * the row's icon (see tagIcon) and `bar` the percentage drawn as a bar.
  *
  * @param {object[]} metrics from ListMetrics
+ * @param {Array} [saved] the `menu-rows` setting (see menuLayout)
  * @returns {object[]}
  */
-export function summaryRows(metrics) {
-    const rows = [];
-    for (const spec of SUMMARY_ROWS) {
-        if (spec.group) {
-            rows.push(...deviceRows(spec, metrics));
-            continue;
-        }
-        const items = resolve(spec.fields, metrics);
+export function summaryRows(metrics, saved = []) {
+    const out = [];
+    const push = (title, items, state) => {
         if (items.length > 0) {
-            rows.push({
-                title: spec.title,
+            out.push({
+                title,
                 items,
-                state: null,
+                state,
                 icon: tagIcon(items[0], metrics),
                 bar: items[0].unit === 'percent' ? items[0] : null,
             });
         }
+    };
+    for (const row of menuLayout(metrics, saved)) {
+        if (!row.shown)
+            continue;
+        const {spec} = row;
+        if (spec.kind === 'fixed') {
+            push(row.title, resolve(row.fields, metrics).filter(m => spec.owns(m.id)), null);
+            continue;
+        }
+        const devices = devicesOf(spec.group, metrics);
+        const shown = row.device === null ? [...devices.keys()] : [row.device];
+        for (const device of shown) {
+            const fields = devices.get(device);
+            const items = row.fields.map(field => fields.get(field)).filter(Boolean);
+            const title = row.device === null && items.length > 0
+                ? deviceTitle(spec.group, device, items[0], sameKind(spec.group, device, devices))
+                : row.title;
+            push(title, items, spec.group === 'gpu' ? fields.get('state') ?? null : null);
+        }
     }
-    return rows;
+    return out;
 }
 
 /**

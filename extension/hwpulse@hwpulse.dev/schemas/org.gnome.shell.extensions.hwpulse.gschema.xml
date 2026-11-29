@@ -33,5 +33,10 @@
       <default>'right'</default>
       <summary>Zona de la barra donde se coloca el indicador</summary>
     </key>
+    <key name="menu-rows" type="a(sbas)">
+      <default>[]</default>
+      <summary>Filas del menú</summary>
+      <description>Orden, visibilidad y valores de las filas del menú: (fila, visible, valores). La fila es cpu, memory, swap, fans, battery, peripheral, o gpu.DISPOSITIVO y disk.DISPOSITIVO. Los valores son identificadores o patrones en las filas fijas, y lo que sigue al dispositivo en las demás (usage, temp…). Las filas que no aparecen se muestran con sus valores por defecto, después de las nombradas. Vacía: el menú por defecto.</description>
+    </key>
   </schema>
 </schemalist>

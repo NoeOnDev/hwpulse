@@ -6,8 +6,9 @@ import {existsSync} from 'node:fs';
 import {test} from 'node:test';
 
 import {
-    ICON_DIR, alertClass, colourThresholds, columnClass, fitsPanel, foldText, formatValue, gpuStateOf, groupForPanel,
-    groupsThatFit, matches, panelGroupKey, resolve, shortDeviceName, shortTag, summaryRows, summaryText, tagIcon,
+    ICON_DIR, alertClass, candidateLabel, chosenFields, colourThresholds, columnClass, fitsPanel, foldText, formatValue,
+    gpuStateOf, groupForPanel, groupsThatFit, layoutValue, matches, menuCandidates, menuLayout, panelGroupKey, resolve,
+    shortDeviceName, shortTag, summaryRows, summaryText, tagIcon, toggleField,
 } from '../hwpulse@hwpulse.dev/format.js';
 
 const metric = (id, unit, label = '') => ({id, unit, label});
@@ -264,4 +265,104 @@ test('the panel drops its last groups when they do not fit', () => {
     assert.equal(fit(50), 1);
     assert.equal(groupsThatFit([], 10, 30, 0), 0);
     assert.equal(groupsThatFit([100], 10, 30, 100), 1);
+});
+
+/** A machine like the reference one, for the menu settings. */
+const machine = () => [
+    metric('cpu.usage', 'percent', 'Uso total'), metric('cpu.freq', 'megahertz', 'Frecuencia media'),
+    metric('cpu.package.temp', 'celsius', 'Temperatura del paquete'), metric('cpu.load.1', 'none', 'Carga media (1 min)'),
+    metric('cpu.thread.0.usage', 'percent', 'Uso del hilo 0'), metric('cpu.core.0.temp', 'celsius', 'Núcleo 0'),
+    metric('memory.usage', 'percent', 'Uso de RAM'), metric('memory.used', 'bytes', 'RAM usada'),
+    metric('memory.swap.usage', 'percent', 'Uso de swap'), metric('memory.module.0.size', 'bytes', 'Módulo 0'),
+    metric('gpu.intel0.busy', 'percent', 'Actividad de la iGPU'), metric('gpu.intel0.freq', 'megahertz', 'Frecuencia'),
+    metric('gpu.nvidia0.state', 'none', 'Estado'), metric('gpu.nvidia0.usage', 'percent', 'Uso de la GPU'),
+    metric('gpu.nvidia0.temp', 'celsius', 'Temperatura de la GPU'), metric('gpu.nvidia0.pstate', 'count', 'Estado P'),
+    metric('gpu.nvidia0.clock_graphics', 'megahertz', 'Frecuencia del núcleo'),
+    metric('disk.nvme0n1.busy', 'percent', 'Actividad del SSD'), metric('disk.nvme0n1.model', 'none', 'Modelo'),
+    metric('hwmon.hp.fan1', 'rpm', 'Ventilador 1'), metric('hwmon.hp.fan2', 'rpm', 'Ventilador 2'),
+    metric('hwmon.acpitz.temp1', 'celsius', 'Placa'),
+    metric('peripheral.mx_master_4.battery', 'percent', 'Batería: MX Master 4'),
+    metric('peripheral.mx_master_4.connection', 'none', 'MX Master 4: conexión'),
+    metric('peripheral.mx_keys_mini.battery', 'percent', 'Batería: MX Keys Mini'),
+];
+
+test('the menu layout has a row per component, and one per GPU and disk', () => {
+    const layout = menuLayout(machine());
+    assert.deepEqual(layout.map(r => r.key), [
+        'cpu', 'memory', 'swap', 'gpu.intel0', 'gpu.nvidia0', 'disk.nvme0n1', 'fans', 'peripheral',
+    ]);
+    assert.deepEqual(layout.map(r => r.title), [
+        'Procesador', 'Memoria', 'Swap', 'iGPU Intel', 'GPU NVIDIA', 'SSD', 'Ventiladores', 'Periféricos',
+    ]);
+    assert.ok(layout.every(r => r.shown));
+    // Without settings, the menu is the default one.
+    assert.deepEqual(summaryRows(machine()).map(r => r.title), [
+        'Procesador', 'Memoria', 'Swap', 'iGPU Intel', 'GPU NVIDIA', 'SSD', 'Ventiladores', 'MX Master 4', 'MX Keys Mini',
+    ]);
+});
+
+test('the setting hides, reorders and picks the values of rows', () => {
+    const saved = [
+        ['gpu.nvidia0', true, ['temp', 'clock_graphics']],
+        ['cpu', true, ['cpu.package.temp', 'cpu.load.1']],
+        ['gpu.intel0', false, ['busy']],
+        ['swap', false, ['memory.swap.usage']],
+        ['peripheral', false, ['battery']],
+    ];
+    const rows = summaryRows(machine(), saved);
+    // Named rows first, in their order; the others after, in the default one.
+    assert.deepEqual(rows.map(r => r.title), ['GPU NVIDIA', 'Procesador', 'Memoria', 'SSD', 'Ventiladores']);
+    assert.deepEqual(rows[0].items.map(m => m.id), ['gpu.nvidia0.temp', 'gpu.nvidia0.clock_graphics']);
+    // The first value is not a percentage: no bar. The power state stays.
+    assert.equal(rows[0].bar, null);
+    assert.equal(rows[0].state.id, 'gpu.nvidia0.state');
+    assert.deepEqual(rows[1].items.map(m => m.id), ['cpu.package.temp', 'cpu.load.1']);
+    // A row without values is not shown.
+    assert.equal(summaryRows(machine(), [['cpu', true, []]])[0].title, 'Memoria');
+    // A row never takes another's metrics: not a thread through a pattern.
+    assert.deepEqual(summaryRows(machine(), [['cpu', true, ['cpu.*.usage', 'cpu.usage']]])[0].items.map(m => m.id),
+        ['cpu.usage']);
+});
+
+test('each row offers its numbers and short states, defaults first', () => {
+    const metrics = machine();
+    const layout = menuLayout(metrics);
+    const offered = key => menuCandidates(layout.find(r => r.key === key), metrics).map(c => c.field);
+    // Not each thread or core; the load is a short state.
+    assert.deepEqual(offered('cpu'), ['cpu.usage', 'cpu.package.temp', 'cpu.freq', 'cpu.load.1']);
+    // The memory modules are details of the Memoria page, not values.
+    assert.deepEqual(offered('memory'), ['memory.usage', 'memory.used']);
+    // Neither the power state nor a counter.
+    assert.deepEqual(offered('gpu.nvidia0'), ['usage', 'temp', 'clock_graphics']);
+    assert.deepEqual(offered('disk.nvme0n1'), ['busy']);
+    assert.deepEqual(offered('fans'), ['hwmon.hp.fan1', 'hwmon.hp.fan2']);
+    assert.deepEqual(offered('peripheral'), ['battery']);
+    const peripheral = layout.find(r => r.key === 'peripheral');
+    assert.equal(candidateLabel(peripheral, metric('x', 'percent', 'Batería: MX Master 4')), 'Batería');
+    assert.equal(candidateLabel(peripheral, metric('x', 'none', 'MX Master 4: conexión')), 'Conexión');
+    assert.equal(candidateLabel(layout[0], metrics[0]), 'Uso total');
+});
+
+test('choosing values expands patterns and keeps their order', () => {
+    const metrics = machine();
+    const layout = menuLayout(metrics);
+    const fans = layout.find(r => r.key === 'fans');
+    const candidates = menuCandidates(fans, metrics);
+    assert.deepEqual(chosenFields(fans, candidates), ['hwmon.hp.fan1', 'hwmon.hp.fan2']);
+    // One fan out of the pattern.
+    assert.deepEqual(toggleField(fans, candidates, 'hwmon.hp.fan1'), ['hwmon.hp.fan2']);
+    const gpu = layout.find(r => r.key === 'gpu.nvidia0');
+    const offered = menuCandidates(gpu, metrics);
+    // Defaults the GPU does not have are dropped; a new value goes last.
+    assert.deepEqual(toggleField(gpu, offered, 'clock_graphics'), ['usage', 'temp', 'clock_graphics']);
+});
+
+test('saving keeps the rows of devices that are not here now', () => {
+    const metrics = machine();
+    const saved = [['disk.sdb', false, ['temp']], ['cpu', false, ['cpu.usage']]];
+    const layout = menuLayout(metrics, saved);
+    const value = layoutValue(layout, saved);
+    assert.deepEqual(value[0], ['cpu', false, ['cpu.usage']]);
+    assert.deepEqual(value.at(-1), ['disk.sdb', false, ['temp']]);
+    assert.equal(value.length, layout.length + 1);
 });
