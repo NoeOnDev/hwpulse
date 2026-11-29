@@ -1,0 +1,78 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Publishes the packages of the latest release as a signed APT repository on
+# GitHub Pages (https://noeondev.github.io/hwpulse), so that
+# `sudo apt install hwpulse` works and updates arrive with the system's.
+#
+# It runs when a release is published, and by hand from the Actions tab.
+# It needs, once: Pages set to deploy from GitHub Actions, and the secret
+# APT_SIGNING_KEY with the armoured secret key that signs the repository
+# (CONTRIBUTING.md says how to create both).
+name: apt-repo
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  # A release event runs on the tag, and the Pages environment only accepts
+  # deployments from the default branch: run the same workflow from there.
+  from-main:
+    if: github.event_name == 'release'
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+    steps:
+      - name: Run this workflow on the default branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: gh workflow run apt-repo.yml --repo "$GITHUB_REPOSITORY" --ref "$DEFAULT_BRANCH"
+
+  publish:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Download the packages of the latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download --pattern '*.deb' --dir debs
+          ls -l debs
+
+      - name: Import the key that signs the repository
+        env:
+          APT_SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}
+        run: |
+          if [ -z "$APT_SIGNING_KEY" ]; then
+            echo "::error::The secret APT_SIGNING_KEY is not set; see CONTRIBUTING.md"
+            exit 1
+          fi
+          printf '%s\n' "$APT_SIGNING_KEY" | gpg --batch --import
+
+      - name: Build the repository
+        run: scripts/build-apt-repo.sh debs site
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+
+      - name: Deploy to GitHub Pages
+        id: deploy
+        uses: actions/deploy-pages@v5

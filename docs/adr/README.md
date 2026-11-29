@@ -35,3 +35,4 @@ Cada decisión importante se documenta en un archivo numerado con su contexto, l
 | [0029](0029-translations.md) | Textos en inglés en el código y traducciones aparte | Aceptada |
 | [0030](0030-shell-versions.md) | La extensión admite GNOME Shell 46 a 50 | Aceptada |
 | [0031](0031-final-review.md) | Revisión final antes de publicar: valores que no son actuales, daemon ausente y retoques de la interfaz | Aceptada |
+| [0032](0032-apt-repository.md) | Repositorio APT propio en GitHub Pages | Aceptada |

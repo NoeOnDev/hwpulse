@@ -1,0 +1,35 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HwPulse APT repository</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 44rem; margin: 3rem auto; padding: 0 1rem; }
+  pre { padding: .75rem 1rem; border: 1px solid color-mix(in srgb, currentColor 25%, transparent); border-radius: 6px; overflow-x: auto; }
+  code { font: 14px/1.5 ui-monospace, monospace; }
+</style>
+</head>
+<body>
+<h1>HwPulse APT repository</h1>
+<p>
+  This is the package repository of <a href="https://github.com/NoeOnDev/hwpulse">HwPulse</a>,
+  a hardware monitor for GNOME. It carries the packages of the latest release, for Ubuntu 24.04
+  and later and the distributions based on them (amd64).
+</p>
+<p>Add the key that signs the repository, and the repository:</p>
+<pre><code>sudo wget -O /etc/apt/keyrings/hwpulse.gpg https://noeondev.github.io/hwpulse/hwpulse-archive-keyring.gpg
+echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/hwpulse.gpg] https://noeondev.github.io/hwpulse stable main" | sudo tee /etc/apt/sources.list.d/hwpulse.list
+sudo apt update</code></pre>
+<p>Then install everything, or only one part:</p>
+<pre><code>sudo apt install hwpulse</code></pre>
+<pre><code>sudo apt install hwpulse-cli</code></pre>
+<p>
+  The parts are <code>hwpulse-cli</code> (terminal), <code>hwpulse-app</code> (desktop app) and
+  <code>gnome-shell-extension-hwpulse</code> (top bar); each brings <code>hwpulse-daemon</code> with it.
+  See the <a href="https://github.com/NoeOnDev/hwpulse#install">README</a> for the details.
+</p>
+</body>
+</html>

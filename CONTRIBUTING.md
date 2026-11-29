@@ -123,6 +123,41 @@ scripts/pack-extension.sh
 1. Sube la versión en `Cargo.toml` (`[workspace.package]`) y en `metadata.json` de la extensión (`version-name`); `scripts/check.sh` comprueba que coincidan.
 2. Crea y sube la etiqueta `v<versión>`.
 3. El flujo `release` compila los paquetes y el zip de la extensión y los deja en un borrador de versión en GitHub, con sus sumas SHA-256. Escribe sus notas y publícalo.
+4. Al publicarlo, el flujo `apt-repo` arma el repositorio APT con los paquetes de esa versión y lo despliega en GitHub Pages ([ADR 0032](docs/adr/0032-apt-repository.md)). Unos minutos después, `sudo apt update` ya ofrece la versión nueva.
+
+### El repositorio APT
+
+Se prepara una sola vez. Hacen falta la llave que firma el repositorio y GitHub Pages desplegando desde GitHub Actions.
+
+La llave es solo para esto, sin frase de paso (la usa el flujo) y sin caducidad:
+
+```bash
+gpg --batch --passphrase '' --quick-generate-key 'HwPulse APT repository' ed25519 sign never
+```
+
+Su parte secreta va al secreto `APT_SIGNING_KEY` del repositorio. Se queda también en tu llavero: guárdala, porque con ella se firman paquetes que otros equipos instalan como root.
+
+```bash
+gpg --armor --export-secret-keys 'HwPulse APT repository' | gh secret set APT_SIGNING_KEY --repo NoeOnDev/hwpulse
+```
+
+GitHub Pages se activa en Settings → Pages → Source: «GitHub Actions», o con:
+
+```bash
+gh api -X POST repos/NoeOnDev/hwpulse/pages -f build_type=workflow
+```
+
+El flujo también se puede lanzar a mano, para volver a publicar la última versión:
+
+```bash
+gh workflow run apt-repo.yml
+```
+
+Para armar el repositorio en tu equipo (necesita `apt-utils` y una llave secreta en tu llavero), en `target/apt-repo/`:
+
+```bash
+scripts/build-apt-repo.sh target/debian
+```
 
 ## Pruebas con datos reales
 

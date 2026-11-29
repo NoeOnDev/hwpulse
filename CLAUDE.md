@@ -10,7 +10,7 @@ Monitor de hardware en Rust: daemon de usuario + servicio de sistema mínimo + a
 - Instalar para el usuario (sin sudo): `scripts/dev-install.sh` · Medir consumo: `scripts/measure.sh 60 'cpu.*'`
 - Probar la extensión en un GNOME Shell anidado y aislado: `scripts/nested-shell.sh [--size 1280x400] [--sysroot fixtures/<equipo>]`
 - Probar el daemon contra fixtures: `cargo run -p hwpulsed -- --sysroot fixtures/<equipo>`
-- Paquetes: `scripts/build-deb.sh` (seis `.deb`, uno por componente; necesita `dpkg-dev` y `gettext`) · Extensión sola: `scripts/pack-extension.sh`
+- Paquetes: `scripts/build-deb.sh` (seis `.deb`, uno por componente; necesita `dpkg-dev` y `gettext`) · Extensión sola: `scripts/pack-extension.sh` · Repositorio APT (lo publica el flujo `apt-repo`): `scripts/build-apt-repo.sh <carpeta de .deb>`
 - El único `unsafe` permitido es `perf_event_open` en `hwpulse-privd/src/pmu.rs`
 
 ## Reglas que no se rompen
