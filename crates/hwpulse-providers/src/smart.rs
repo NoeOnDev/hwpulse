@@ -221,8 +221,12 @@ impl crate::Provider for SmartProvider {
             return false;
         }
         self.seen_generation = shared.generation;
+        let before = std::mem::take(&mut self.metrics);
         self.rebuild(&shared.drives);
-        true
+        // UDisks2 reports every partition, filesystem and mount job, and
+        // most leave the NVMe drives as they were: not news, or clients
+        // would rebuild for each.
+        !crate::same_ids(&before, &self.metrics)
     }
 
     fn read(&mut self, wanted: &[bool], out: &mut Readings) -> Result<(), ProviderError> {
@@ -699,5 +703,30 @@ mod tests {
             .unwrap()
             .label;
         assert_eq!(label, "Vida útil gastada (nvme1n1)");
+    }
+
+    #[test]
+    fn only_a_drive_coming_or_going_is_news() {
+        let mut provider = provider_with(vec![drive()]);
+        let bump = |provider: &SmartProvider| lock(&provider.shared).generation += 1;
+
+        // A USB stick's partitions and mount jobs: UDisks2 is scanned
+        // again and the NVMe drive is still the only one.
+        bump(&provider);
+        assert!(!provider.refresh());
+
+        let mut second = drive();
+        second.block = "nvme1n1".into();
+        lock(&provider.shared)
+            .drives
+            .insert("/drive1".into(), second);
+        bump(&provider);
+        assert!(provider.refresh());
+        assert!(
+            provider
+                .metrics
+                .iter()
+                .any(|m| m.id.as_str() == "disk.nvme1n1.smart.percent_used")
+        );
     }
 }
