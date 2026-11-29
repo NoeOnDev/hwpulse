@@ -28,3 +28,4 @@ Cada decisión importante se documenta en un archivo numerado con su contexto, l
 | [0022](0022-fine-performance.md) | Rendimiento fino: sin copias por ciclo, una conexión al bus del sistema y procesos más baratos | Aceptada; matizada por la 0024 |
 | [0023](0023-minor-hardening.md) | Mejoras menores: límites por cliente, menos registro, menos permisos y el acceso a los periféricos | Aceptada; matizada por la 0024 |
 | [0024](0024-gpu-processes-only.md) | Sin vista de procesos: solo los procesos de la GPU | Aceptada |
+| [0025](0025-menu-rows.md) | Menú de la barra configurable | Aceptada |

@@ -164,7 +164,7 @@ Modelo de **suscripción**: los clientes piden lo que muestran y el daemon solo 
 - Formato ESM (GNOME 45+), con `PanelMenu.Button`, etiquetas `St` y `PopupMenu`.
 - **No calcula nada**: muestra lo que envía el daemon y solo actualiza las etiquetas que cambiaron.
 - **Barra configurable** desde sus preferencias (`prefs.js` con libadwaita): elegir qué métricas aparecen, orden, iconos y umbrales de color.
-- **Al hacer clic**: menú resumen con una fila por componente y sus valores clave (CPU, RAM, cada GPU, cada disco, batería, ventiladores, periféricos), con scroll si no cabe en la pantalla; cada fila abre la app en su página (desde su `.desktop`, con la página en `HWPULSE_PAGE`). Debajo, "Abrir HwPulse" y "Preferencias".
+- **Al hacer clic**: menú resumen con una fila por componente y sus valores clave (CPU, RAM, cada GPU, cada disco, batería, ventiladores, periféricos), con scroll si no cabe en la pantalla; cada fila abre la app en su página (desde su `.desktop`, con la página en `HWPULSE_PAGE`). Debajo, "Abrir HwPulse" y "Preferencias". Las filas, su orden y sus valores se eligen en las preferencias (página «Menú», [ADR 0025](adr/0025-menu-rows.md)).
 - **Al desactivarse o bloquearse la pantalla**, cancela su suscripción.
 - **Riesgo a validar pronto:** cómo y dónde se integra con el panel de Zorin.
 
@@ -362,6 +362,11 @@ Por partes, cada una con su revisión y su commit:
 - **Página Gráficos:** bajo las gráficas de la GPU NVIDIA, los procesos que la usan, con su uso, su VRAM y el icono de su aplicación. Unos 2,3 ms por consulta, cada 2 s y solo con la página a la vista.
 - **Servicio con privilegios:** suelta todas sus capacidades al abrir sus fuentes y no ve otros procesos. Ya no tiene acción de polkit ni archivo de estado. `systemd-analyze security` pasa de 1,2 a **0,9 SAFE**.
 - **Probado instalado:** la lista muestra los 8 procesos que usan la GPU, Frigate (root) incluido. El servicio corre con `CapPrm`, `CapEff` y `CapAmb` a 0, y siguen llegando el consumo RAPL, los motores de la iGPU y los módulos de RAM. Al actualizar, `/var/lib/hwpulse` desaparece.
+
+**Estado 11b (2026-11-29):** completada ([ADR 0025](adr/0025-menu-rows.md)).
+- **Página «Menú» de las preferencias de la extensión:** cada fila se muestra u oculta con su interruptor, se ordena con flechas y, desplegada, deja elegir sus valores entre los números y estados cortos que ofrece el equipo. «Restablecer» vuelve al menú por defecto.
+- **Una fila por GPU y por disco**, cada una con sus propios valores. Las baterías y los periféricos, en cambio, se configuran juntos.
+- **Probado en el GNOME Shell anidado** con el hardware real: el menú por defecto no cambia, el menú sigue una configuración guardada y se rehace si está abierto, y las preferencias cambian la visibilidad, el orden y los valores. Las preferencias se manejaron por accesibilidad, sin el ratón.
 
 ### Pendiente sin fase
 
