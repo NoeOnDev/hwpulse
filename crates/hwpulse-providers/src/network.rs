@@ -11,7 +11,9 @@ use std::time::Instant;
 use hwpulse_core::{Category, MetricDescriptor, Tier, Unit};
 
 use crate::sysfs::{CachedFile, read_trimmed};
-use crate::{ProviderError, Readings, SysRoot, TextValue, any_wanted, descriptor, is_wanted};
+use crate::{
+    ProviderError, Readings, SysRoot, TextValue, any_wanted, descriptor, is_wanted, same_ids,
+};
 
 /// Virtual interfaces that only add noise (containers, bridges, loopback).
 fn is_interesting(name: &str) -> bool {
@@ -102,11 +104,6 @@ impl Rescan {
         };
         std::mem::replace(&mut self.seen, current) != current
     }
-}
-
-/// Whether two lists of metrics have the same ids, in order.
-fn same_ids(a: &[MetricDescriptor], b: &[MetricDescriptor]) -> bool {
-    a.iter().map(|m| &m.id).eq(b.iter().map(|m| &m.id))
 }
 
 /// Download and upload rate of each interface.

@@ -24,6 +24,12 @@ pub struct Hotplug {
     pub drm: Arc<AtomicU64>,
     /// Network interfaces coming and going (USB Ethernet, tethering, VPNs).
     pub net: Arc<AtomicU64>,
+    /// Disks (USB drives, SD cards, NVMe in a Thunderbolt enclosure).
+    pub block: Arc<AtomicU64>,
+    /// Sensor chips (a fan controller, an external GPU's).
+    pub hwmon: Arc<AtomicU64>,
+    /// PCI devices (an external GPU behind Thunderbolt).
+    pub pci: Arc<AtomicU64>,
 }
 
 /// Starts a thread that blocks on udev events (no CPU while idle) and,
@@ -40,6 +46,9 @@ pub fn watch_hotplug(changes: Arc<Notify>) -> Option<Hotplug> {
             .and_then(|b| b.match_subsystem("usb"))
             .and_then(|b| b.match_subsystem("drm"))
             .and_then(|b| b.match_subsystem("net"))
+            .and_then(|b| b.match_subsystem("block"))
+            .and_then(|b| b.match_subsystem("hwmon"))
+            .and_then(|b| b.match_subsystem("pci"))
             .and_then(udev::MonitorBuilder::listen);
         let socket = match socket {
             Ok(socket) => {
@@ -60,25 +69,33 @@ pub fn watch_hotplug(changes: Arc<Notify>) -> Option<Hotplug> {
             // A plug produces a burst of events (device, interfaces…):
             // wait for it to settle and report it once.
             std::thread::sleep(Duration::from_millis(300));
-            let (mut usb, mut drm, mut net) = (false, false, false);
+            let mut seen = [false; 6];
             for event in socket.iter() {
-                match event.subsystem().and_then(|s| s.to_str()) {
-                    Some("usb") => usb = true,
-                    Some("drm") => drm = true,
-                    Some("net") => net = true,
-                    _ => {}
+                let index = match event.subsystem().and_then(|s| s.to_str()) {
+                    Some("usb") => 0,
+                    Some("drm") => 1,
+                    Some("net") => 2,
+                    Some("block") => 3,
+                    Some("hwmon") => 4,
+                    Some("pci") => 5,
+                    _ => continue,
+                };
+                seen[index] = true;
+            }
+            let all = [
+                &counters.usb,
+                &counters.drm,
+                &counters.net,
+                &counters.block,
+                &counters.hwmon,
+                &counters.pci,
+            ];
+            for (counter, seen) in all.into_iter().zip(seen) {
+                if seen {
+                    counter.fetch_add(1, Ordering::Relaxed);
                 }
             }
-            if usb {
-                counters.usb.fetch_add(1, Ordering::Relaxed);
-            }
-            if drm {
-                counters.drm.fetch_add(1, Ordering::Relaxed);
-            }
-            if net {
-                counters.net.fetch_add(1, Ordering::Relaxed);
-            }
-            if usb || drm || net {
+            if seen.contains(&true) {
                 changes.notify_one();
             }
         }

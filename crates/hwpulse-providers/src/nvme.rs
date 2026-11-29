@@ -123,6 +123,32 @@ impl NvmeTempProvider {
     }
 }
 
+impl crate::rediscover::Adopt for NvmeTempProvider {
+    /// A drive that stayed keeps its last read, its activity and its
+    /// temperatures: discovering again must not send it a command (ADR
+    /// 0019), as a new provider's first read would.
+    fn adopt(&mut self, mut old: Self) {
+        for drive in &mut self.drives {
+            let Some(before) = old.drives.iter_mut().find(|o| o.block == drive.block) else {
+                continue;
+            };
+            drive.last_io = before.last_io;
+            drive.last_read = before.last_read;
+            drive.untracked = before.untracked;
+            for sensor in &mut drive.sensors {
+                let id = &self.metrics[sensor.index].id;
+                if let Some(same) = before
+                    .sensors
+                    .iter()
+                    .find(|o| old.metrics[o.index].id == *id)
+                {
+                    sensor.cached = same.cached;
+                }
+            }
+        }
+    }
+}
+
 impl crate::Provider for NvmeTempProvider {
     fn name(&self) -> &'static str {
         "nvme"
@@ -270,6 +296,22 @@ mod tests {
         std::fs::write(&stats, " 259 0 nvme0n1 11 0 108 0 10 0 100 0 0 1 0\n").unwrap();
         let later = hour + Duration::from_secs(10);
         assert_eq!(temperature(&mut provider, later, &composite), [45.0]);
+    }
+
+    #[test]
+    fn discovering_again_does_not_ask_a_drive_that_stayed() {
+        use crate::rediscover::Adopt;
+        let (dir, hwmon, _) = drive();
+        let root = SysRoot::new(dir.path());
+        let mut old = NvmeTempProvider::discover(&root).unwrap().unwrap();
+        let start = Instant::now();
+        assert_eq!(temperature(&mut old, start, &[true, false]), [40.0]);
+        // Another drive's event: discovered again, this one stayed idle.
+        std::fs::write(hwmon.join("temp1_input"), "45000\n").unwrap();
+        let mut fresh = NvmeTempProvider::discover(&root).unwrap().unwrap();
+        fresh.adopt(old);
+        let later = start + Duration::from_secs(60);
+        assert_eq!(temperature(&mut fresh, later, &[true, false]), [40.0]);
     }
 
     #[test]

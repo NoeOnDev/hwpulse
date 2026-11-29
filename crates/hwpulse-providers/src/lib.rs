@@ -32,6 +32,7 @@ mod nvidia;
 mod nvme;
 mod privileged;
 mod process;
+mod rediscover;
 mod runtime_pm;
 mod smart;
 mod snapshot;
@@ -41,6 +42,7 @@ mod upower;
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
 
 use hwpulse_core::{Category, MetricDescriptor, MetricId, Tier, Unit, Value};
 
@@ -249,97 +251,169 @@ impl std::fmt::Debug for Discovered {
     }
 }
 
-/// Creates every provider that finds something to report on this machine.
+/// Creates every provider that finds something to report on this machine,
+/// and those that wait for a device to be plugged in (ADR 0026).
 ///
 /// Must be called inside a Tokio runtime when `options.upower` is set.
 pub fn discover(options: &DiscoveryOptions) -> Discovered {
     let root = &options.root;
-    let mut providers: Vec<Box<dyn Provider>> = Vec::new();
+    // Re-scan displays, devices, network interfaces, disks, sensor chips
+    // and GPUs when udev reports a plug (real system only).
+    let hotplug = if root.is_host() {
+        watch_hotplug(Arc::clone(&options.changes))
+    } else {
+        None
+    };
+    let mut found = Found::default();
+    local_providers(&mut found, options, hotplug.as_ref());
     let mut logitech = None;
-    let mut add =
-        |result: Result<Option<Box<dyn Provider>>, ProviderError>, name: &str| match result {
+    if options.upower {
+        // UDisks2, BlueZ and fwupd live on the system bus like UPower.
+        let (changes, bus) = (&options.changes, &options.system_bus);
+        let upower = UpowerProvider::spawn(Arc::clone(changes), bus.clone());
+        found.add(Ok(Some(Box::new(upower))), "upower");
+        let smart = SmartProvider::spawn(Arc::clone(changes), bus.clone());
+        found.add(Ok(Some(Box::new(smart))), "smart");
+        let bluetooth = bluetooth::spawn(Arc::clone(changes), bus.clone());
+        found.add(Ok(Some(Box::new(bluetooth))), "bluetooth");
+        let firmware = firmware::spawn(Arc::clone(changes), bus.clone());
+        found.add(Ok(Some(Box::new(firmware))), "firmware");
+        let audio = audio::spawn(Arc::clone(changes));
+        found.add(Ok(Some(Box::new(audio))), "audio");
+        let (provider, control) = logitech::spawn(Arc::clone(changes));
+        logitech = control;
+        found.add(Ok(Some(Box::new(provider))), "logitech");
+    }
+    if options.privileged {
+        let provider =
+            PrivilegedProvider::spawn(Arc::clone(&options.changes), options.system_bus.clone());
+        found.add(Ok(Some(Box::new(provider))), "privileged");
+    }
+    if root.is_host() {
+        found.add(boxed(SelfProvider::discover(root)), "self");
+    }
+    // One line for all of them: the journal reaches the SSD. Those that
+    // only wait for a device to be plugged in are named apart.
+    let names: Vec<&str> = found
+        .providers
+        .iter()
+        .map(|p| p.name())
+        .filter(|name| !found.waiting.contains(name))
+        .collect();
+    tracing::info!(
+        providers = %names.join(" "),
+        waiting = %found.waiting.join(" "),
+        "providers found"
+    );
+    Discovered {
+        providers: found.providers,
+        logitech,
+    }
+}
+
+/// The providers that read sysfs and procfs: processor, memory, disks,
+/// sensors, GPUs, network, displays and devices.
+fn local_providers(found: &mut Found, options: &DiscoveryOptions, hotplug: Option<&Hotplug>) {
+    let root = &options.root;
+    // The udev counters a kind of device is looked for again on.
+    let on = |pick: fn(&Hotplug) -> Vec<&Arc<AtomicU64>>| {
+        hotplug.map(|h| pick(h).into_iter().map(Arc::clone).collect())
+    };
+    found.add(boxed(CpuProvider::discover(root)), "cpu");
+    found.add(boxed(MemoryProvider::discover(root)), "memory");
+    let disk = on(|h| vec![&h.block]);
+    found.rediscovered(("disk", Tier::Fast), root, DiskProvider::discover, disk);
+    // An NVMe drive's sensors come with its block device.
+    let nvme = on(|h| vec![&h.block, &h.hwmon]);
+    found.rediscovered(("nvme", Tier::Slow), root, NvmeTempProvider::discover, nvme);
+    let hwmon = on(|h| vec![&h.hwmon]);
+    found.rediscovered(
+        ("hwmon", Tier::Medium),
+        root,
+        HwmonProvider::discover,
+        hwmon,
+    );
+    let igpu = on(|h| vec![&h.drm]);
+    found.rediscovered(("igpu", Tier::Fast), root, IntelGpuProvider::discover, igpu);
+    let amdgpu = on(|h| vec![&h.drm]);
+    found.rediscovered(
+        ("amdgpu", Tier::Fast),
+        root,
+        AmdGpuProvider::discover,
+        amdgpu,
+    );
+    let net = hotplug.map(|h| Arc::clone(&h.net));
+    let traffic = NetworkTrafficProvider::discover(root, net.clone());
+    found.add(boxed(traffic), "net");
+    found.add(boxed(NetworkLinkProvider::discover(root, net)), "net-link");
+    found.add(boxed(SystemProvider::discover(root)), "system");
+    let drm = hotplug.map_or_else(Default::default, |h| Arc::clone(&h.drm));
+    let display = if options.upower {
+        DisplayProvider::discover_with_compositor(root, drm, Arc::clone(&options.changes))
+    } else {
+        DisplayProvider::discover(root, drm)
+    };
+    found.add(boxed(display), "display");
+    let usb = hotplug.map(|h| Arc::clone(&h.usb));
+    found.add(boxed(DevicesProvider::discover(root, usb)), "devices");
+    if options.nvidia {
+        // An NVIDIA card behind Thunderbolt shows up as a PCI device.
+        let nvidia = on(|h| vec![&h.drm, &h.pci]);
+        found.rediscovered(
+            ("nvidia", Tier::Fast),
+            root,
+            NvidiaProvider::discover,
+            nvidia,
+        );
+    }
+}
+
+/// The providers found so far, and those of them still waiting for a
+/// device.
+#[derive(Default)]
+struct Found {
+    providers: Vec<Box<dyn Provider>>,
+    waiting: Vec<&'static str>,
+}
+
+impl Found {
+    fn add(&mut self, result: Result<Option<Box<dyn Provider>>, ProviderError>, name: &str) {
+        match result {
             Ok(Some(provider)) => {
                 tracing::debug!(
                     provider = provider.name(),
                     metrics = provider.metrics().len(),
                     "provider ready"
                 );
-                providers.push(provider);
+                self.providers.push(provider);
             }
             Ok(None) => tracing::debug!(provider = name, "nothing to report on this machine"),
             Err(error) => tracing::warn!(provider = name, %error, "provider disabled"),
-        };
+        }
+    }
 
-    add(boxed(CpuProvider::discover(root)), "cpu");
-    add(boxed(MemoryProvider::discover(root)), "memory");
-    add(boxed(DiskProvider::discover(root)), "disk");
-    add(boxed(NvmeTempProvider::discover(root)), "nvme");
-    add(boxed(HwmonProvider::discover(root)), "hwmon");
-    add(boxed(IntelGpuProvider::discover(root)), "igpu");
-    add(boxed(AmdGpuProvider::discover(root)), "amdgpu");
-    // Re-scan displays, devices and network interfaces when udev reports
-    // a plug (real system only).
-    let hotplug = if root.is_host() {
-        watch_hotplug(Arc::clone(&options.changes))
-    } else {
-        None
-    };
-    let net = hotplug.as_ref().map(|h| Arc::clone(&h.net));
-    add(
-        boxed(NetworkTrafficProvider::discover(root, net.clone())),
-        "net",
-    );
-    add(boxed(NetworkLinkProvider::discover(root, net)), "net-link");
-    add(boxed(SystemProvider::discover(root)), "system");
-    let drm = hotplug
-        .as_ref()
-        .map_or_else(Default::default, |h| Arc::clone(&h.drm));
-    let display = if options.upower {
-        DisplayProvider::discover_with_compositor(root, drm, Arc::clone(&options.changes))
-    } else {
-        DisplayProvider::discover(root, drm)
-    };
-    add(boxed(display), "display");
-    add(
-        boxed(DevicesProvider::discover(root, hotplug.map(|h| h.usb))),
-        "devices",
-    );
-    if options.nvidia {
-        add(boxed(NvidiaProvider::discover(root)), "nvidia");
-    }
-    if options.upower {
-        // UDisks2, BlueZ and fwupd live on the system bus like UPower.
-        let (changes, bus) = (&options.changes, &options.system_bus);
-        let upower = UpowerProvider::spawn(Arc::clone(changes), bus.clone());
-        add(Ok(Some(Box::new(upower))), "upower");
-        let smart = SmartProvider::spawn(Arc::clone(changes), bus.clone());
-        add(Ok(Some(Box::new(smart))), "smart");
-        let bluetooth = bluetooth::spawn(Arc::clone(changes), bus.clone());
-        add(Ok(Some(Box::new(bluetooth))), "bluetooth");
-        let firmware = firmware::spawn(Arc::clone(changes), bus.clone());
-        add(Ok(Some(Box::new(firmware))), "firmware");
-        add(
-            Ok(Some(Box::new(audio::spawn(Arc::clone(changes))))),
-            "audio",
-        );
-        let (provider, control) = logitech::spawn(Arc::clone(changes));
-        logitech = control;
-        add(Ok(Some(Box::new(provider))), "logitech");
-    }
-    if options.privileged {
-        let provider =
-            PrivilegedProvider::spawn(Arc::clone(&options.changes), options.system_bus.clone());
-        add(Ok(Some(Box::new(provider))), "privileged");
-    }
-    if root.is_host() {
-        add(boxed(SelfProvider::discover(root)), "self");
-    }
-    // One line for all of them: the journal reaches the SSD.
-    let names: Vec<&str> = providers.iter().map(|p| p.name()).collect();
-    tracing::info!(providers = %names.join(" "), "providers found");
-    Discovered {
-        providers,
-        logitech,
+    /// Adds a provider of devices that come and go, discovered again when
+    /// udev reports a change in `watched` (ADR 0026). Without udev (a
+    /// fixture, or no udev socket) it is discovered once, like the others.
+    fn rediscovered<P: Provider + rediscover::Adopt + 'static>(
+        &mut self,
+        (name, tier): (&'static str, Tier),
+        root: &SysRoot,
+        discover: rediscover::Discover<P>,
+        watched: Option<Vec<Arc<AtomicU64>>>,
+    ) {
+        let result = discover(root).map(|found| {
+            let Some(watched) = watched else {
+                return found.map(|p| Box::new(p) as Box<dyn Provider>);
+            };
+            if found.is_none() {
+                self.waiting.push(name);
+            }
+            let provider =
+                rediscover::Rediscovered::new(name, tier, root, discover, watched, found);
+            Some(Box::new(provider) as Box<dyn Provider>)
+        });
+        self.add(result, name);
     }
 }
 
@@ -347,6 +421,11 @@ fn boxed<P: Provider + 'static>(
     result: Result<Option<P>, ProviderError>,
 ) -> Result<Option<Box<dyn Provider>>, ProviderError> {
     result.map(|p| p.map(|p| Box::new(p) as Box<dyn Provider>))
+}
+
+/// Whether two lists of metrics have the same ids, in order.
+pub(crate) fn same_ids(a: &[MetricDescriptor], b: &[MetricDescriptor]) -> bool {
+    a.iter().map(|m| &m.id).eq(b.iter().map(|m| &m.id))
 }
 
 /// Builds a descriptor from id segments, logging and skipping invalid ids.

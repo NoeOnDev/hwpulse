@@ -96,6 +96,22 @@ impl DiskProvider {
     }
 }
 
+impl crate::rediscover::Adopt for DiskProvider {
+    /// The disks that stayed keep their counters and the time they were
+    /// read, so their next rate covers the time since that read. A new
+    /// disk has its first rate on its second read.
+    fn adopt(&mut self, old: Self) {
+        for disk in &mut self.disks {
+            disk.previous = old
+                .disks
+                .iter()
+                .find(|o| o.name == disk.name)
+                .and_then(|o| o.previous);
+        }
+        self.last_read = old.last_read;
+    }
+}
+
 impl crate::Provider for DiskProvider {
     fn name(&self) -> &'static str {
         "disk"
