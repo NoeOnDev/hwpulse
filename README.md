@@ -12,7 +12,7 @@
   <b>English</b> · <a href="README.es.md">Español</a>
 </p>
 
-![The top bar, its menu, and the app opening on the Processor page](docs/media/demo.webp)
+https://github.com/user-attachments/assets/72714347-2181-4a1f-a997-907b96955256
 
 HwPulse reads your hardware in real time without getting in its way: it never starts a process to read a value, never wakes a GPU or a wireless device that is asleep, reads only what is being shown or watched by an alert, and keeps its history in memory instead of writing it to the SSD.
 
