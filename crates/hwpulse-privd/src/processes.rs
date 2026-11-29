@@ -2,9 +2,10 @@
 
 //! Disk I/O of every process, for the process list (ADR 0012).
 //!
-//! `/proc/<pid>/io` of another user's process needs `CAP_SYS_PTRACE`. The
-//! unit grants it, but the service gives it up at start-up (`capset`, which
-//! can only drop) unless the administrator enabled "system processes" with
+//! `/proc/<pid>/io` of another user's process needs `CAP_SYS_PTRACE`, and
+//! `CAP_DAC_READ_SEARCH` to open it (it is `0400`). The unit grants both,
+//! but the service gives them up at start-up (`capset`, which can only
+//! drop) unless the administrator enabled "system processes" with
 //! [`STATE_FILE`]. Enabling asks polkit for the administrator password;
 //! after the change the service exits so the next start applies it.
 
@@ -37,28 +38,34 @@ pub(crate) fn store(state: &Path, enabled: bool) -> std::io::Result<()> {
     }
 }
 
-/// Keeps `CAP_SYS_PTRACE` only when enabled; returns whether the service
-/// can read every process.
-pub(crate) fn apply_choice(enabled: bool) -> bool {
+/// Gives up the capabilities the service no longer needs once its sources
+/// are open: `CAP_PERFMON` always (the counters are open), and
+/// `CAP_DAC_READ_SEARCH` with `CAP_SYS_PTRACE` unless the system processes'
+/// disk I/O is enabled: another user's `/proc/<pid>/io` is `0400` and needs
+/// both. Called before any other thread exists, since each thread has its
+/// own capabilities. Returns whether the service can read every process.
+pub(crate) fn keep_needed_capabilities(root_processes: bool) -> bool {
     let Ok(current) = rustix::thread::capabilities(None) else {
         return false;
     };
-    let has = current.permitted.contains(CapabilitySet::SYS_PTRACE);
-    if enabled || !has {
-        return enabled && has;
+    let for_processes = CapabilitySet::DAC_READ_SEARCH | CapabilitySet::SYS_PTRACE;
+    let served = root_processes && current.permitted.contains(for_processes);
+    let mut unneeded = CapabilitySet::PERFMON;
+    if !served {
+        unneeded |= for_processes;
     }
-    let without = |set: CapabilitySet| set.difference(CapabilitySet::SYS_PTRACE);
-    let dropped = CapabilitySets {
+    let without = |set: CapabilitySet| set.difference(unneeded);
+    let kept = CapabilitySets {
         effective: without(current.effective),
         permitted: without(current.permitted),
         inheritable: without(current.inheritable),
     };
-    if let Err(error) = rustix::thread::set_capabilities(None, dropped) {
-        // Without capset the capability stays, but it is never used: the
-        // process list is only served when enabled.
-        tracing::warn!(%error, "cannot drop CAP_SYS_PTRACE");
+    if let Err(error) = rustix::thread::set_capabilities(None, kept) {
+        // Without capset they stay, but nothing uses them: the counters are
+        // open, and the process list is only served when enabled.
+        tracing::warn!(%error, "cannot drop unneeded capabilities");
     }
-    false
+    served
 }
 
 /// `(pid, read_bytes, write_bytes)` of every process whose counters can be

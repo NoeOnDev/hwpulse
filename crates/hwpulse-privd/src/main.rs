@@ -86,11 +86,17 @@ fn main() -> anyhow::Result<()> {
     if dump {
         return print_dump(sources);
     }
+    // Everything that needed a capability is open: keep only what serving
+    // needs, before the runtime or the bus connection exist.
+    let root_processes = processes::keep_needed_capabilities(processes::enabled_on_disk(
+        Path::new(processes::STATE_FILE),
+    ));
+    tracing::info!(root_processes, "system processes option");
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .context("cannot start the Tokio runtime")?
-        .block_on(serve(sources))
+        .block_on(serve(sources, root_processes))
 }
 
 fn print_dump(mut sources: Sources) -> anyhow::Result<()> {
@@ -106,11 +112,8 @@ fn print_dump(mut sources: Sources) -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn serve(sources: Sources) -> anyhow::Result<()> {
+async fn serve(sources: Sources, root_processes: bool) -> anyhow::Result<()> {
     let last_call = Arc::new(Mutex::new(Instant::now()));
-    let root_processes =
-        processes::apply_choice(processes::enabled_on_disk(Path::new(processes::STATE_FILE)));
-    tracing::info!(root_processes, "system processes option");
     let restart = Arc::new(tokio::sync::Notify::new());
     let service = Service {
         sources: Arc::new(Mutex::new(sources)),
