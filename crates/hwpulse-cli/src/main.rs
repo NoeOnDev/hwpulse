@@ -171,16 +171,13 @@ async fn run(command: Command) -> anyhow::Result<()> {
 
     match command {
         Command::List { patterns } => {
-            for info in select(&metrics, &patterns) {
+            for info in select_reporting(&metrics, &patterns, &mut io::stderr())? {
                 let (id, label, unit, category, tier) = info;
                 writeln!(out, "{id:<40} {category:<12} {tier:<7} {unit:<17} {label}")?;
             }
         }
         Command::Get { patterns } => {
-            let selected = select(&metrics, &patterns);
-            if selected.is_empty() {
-                bail!("no metric matches {patterns:?}");
-            }
+            let selected = select_reporting(&metrics, &patterns, &mut io::stderr())?;
             let ids: Vec<&str> = selected.iter().map(|m| m.0.as_str()).collect();
             let values = daemon.get_snapshot(&ids).await?;
             print_values(&mut out, &selected, &values)?;
@@ -294,7 +291,7 @@ async fn export(
     format: Format,
 ) -> anyhow::Result<String> {
     let mut histories = Vec::new();
-    for (id, label, unit, ..) in select(metrics, patterns) {
+    for (id, label, unit, ..) in select_reporting(metrics, patterns, &mut io::stderr())? {
         let samples = daemon.get_history(id, seconds).await?;
         if !samples.is_empty() {
             let unit = Unit::from_wire(unit).unwrap_or(Unit::None);
@@ -389,15 +386,13 @@ async fn watch(
     patterns: &[String],
     interval: u32,
 ) -> anyhow::Result<()> {
-    let patterns: Vec<String> = if patterns.is_empty() {
-        OVERVIEW.iter().map(|p| (*p).to_owned()).collect()
+    // The overview leaves out what this machine lacks without a word.
+    let selected = if patterns.is_empty() {
+        let overview: Vec<String> = OVERVIEW.iter().map(|p| (*p).to_owned()).collect();
+        select(metrics, &overview)
     } else {
-        patterns.to_vec()
+        select_reporting(metrics, patterns, &mut io::stderr())?
     };
-    let selected = select(metrics, &patterns);
-    if selected.is_empty() {
-        bail!("no metric matches {patterns:?}");
-    }
     let ids: Vec<&str> = selected.iter().map(|m| m.0.as_str()).collect();
     let mut samples = daemon.receive_sample().await?;
     let subscription = daemon.subscribe(&ids, interval).await?;
@@ -449,6 +444,103 @@ fn select<'a>(metrics: &'a [MetricInfo], patterns: &[String]) -> Vec<&'a MetricI
         .collect()
 }
 
+/// Like [`select`], but a pattern that matches nothing is not dropped in
+/// silence: it is reported on `warnings`, with a likely fix (`mem.*` →
+/// `memory.*`). When none of them matches, that is the error.
+fn select_reporting<'a>(
+    metrics: &'a [MetricInfo],
+    patterns: &[String],
+    warnings: &mut impl Write,
+) -> anyhow::Result<Vec<&'a MetricInfo>> {
+    let selected = select(metrics, patterns);
+    let unmatched: Vec<String> = patterns
+        .iter()
+        .filter(|p| !metrics.iter().any(|m| pattern_matches(p, &m.0)))
+        .map(|p| match suggestion(p, metrics) {
+            Some(fix) => format!("no metric matches {p:?}; did you mean {fix:?}?"),
+            None => format!("no metric matches {p:?}; `hwpulse list` shows them all"),
+        })
+        .collect();
+    if selected.is_empty() && !unmatched.is_empty() {
+        bail!("{}", unmatched.join("\n"));
+    }
+    for text in unmatched {
+        writeln!(warnings, "hwpulse: {text}")?;
+    }
+    Ok(selected)
+}
+
+/// A pattern close to `pattern` that does match, if there is an obvious
+/// one: the nearest group for its first part (`mem.*` → `memory.*`,
+/// `memroy.used` → `memory.used`, `mem` → `memory.*`), or any device or
+/// part in between (`gpu.temp` → `gpu.*.temp`).
+fn suggestion(pattern: &str, metrics: &[MetricInfo]) -> Option<String> {
+    let matches = |candidate: &str| metrics.iter().any(|m| pattern_matches(candidate, &m.0));
+    let (first, rest) = pattern.split_once('.').unwrap_or((pattern, ""));
+    if first.is_empty() || first.contains('*') {
+        return None;
+    }
+    let mut groups: Vec<&str> = metrics
+        .iter()
+        .filter_map(|m| m.0.split('.').next())
+        .filter(|group| *group != first)
+        .collect();
+    groups.sort_unstable();
+    groups.dedup();
+    // A group that starts the same (mem → memory, gpus → gpu) is the
+    // closest; otherwise a couple of typos at most.
+    let closeness = |group: &str| {
+        if group.starts_with(first) || first.starts_with(group) {
+            0
+        } else {
+            edit_distance(first, group)
+        }
+    };
+    let nearest = groups
+        .into_iter()
+        .map(|group| (closeness(group), group.len(), group))
+        .filter(|(distance, ..)| *distance <= 2)
+        .min();
+    if let Some((_, _, group)) = nearest {
+        let fixed = if rest.is_empty() {
+            format!("{group}.*")
+        } else {
+            format!("{group}.{rest}")
+        };
+        if matches(&fixed) {
+            return Some(fixed);
+        }
+    }
+    let (_, last) = rest.rsplit_once('.').unwrap_or(("", rest));
+    if !last.is_empty() && !pattern.contains('*') {
+        let fixed = format!("{first}.*.{last}");
+        if matches(&fixed) {
+            return Some(fixed);
+        }
+    }
+    None
+}
+
+/// Levenshtein distance: insertions, deletions and substitutions.
+fn edit_distance(a: &str, b: &str) -> usize {
+    let b: Vec<char> = b.chars().collect();
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, ca) in a.chars().enumerate() {
+        let mut diagonal = row[0];
+        row[0] = i + 1;
+        for (j, cb) in b.iter().enumerate() {
+            let above = row[j + 1];
+            row[j + 1] = if ca == *cb {
+                diagonal
+            } else {
+                1 + diagonal.min(row[j]).min(above)
+            };
+            diagonal = above;
+        }
+    }
+    row[b.len()]
+}
+
 fn print_values(
     out: &mut impl Write,
     selected: &[&MetricInfo],
@@ -464,4 +556,80 @@ fn print_values(
         writeln!(out, "{label:<38} {text:>14}   \x1b[2m{id}\x1b[0m")?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn metrics() -> Vec<MetricInfo> {
+        [
+            "cpu.usage",
+            "cpu.package.temp",
+            "memory.used",
+            "memory.swap.usage",
+            "gpu.nvidia0.temp",
+            "disk.nvme0n1.read",
+        ]
+        .iter()
+        .map(|id| {
+            let info = |s: &str| s.to_owned();
+            (info(id), info(""), info("none"), info("cpu"), info("fast"))
+        })
+        .collect()
+    }
+
+    #[test]
+    fn suggests_the_nearest_group_or_a_wildcard() {
+        let metrics = metrics();
+        let suggest = |p: &str| suggestion(p, &metrics);
+        assert_eq!(suggest("mem.*").as_deref(), Some("memory.*"));
+        assert_eq!(suggest("mem").as_deref(), Some("memory.*"));
+        assert_eq!(suggest("memroy.used").as_deref(), Some("memory.used"));
+        assert_eq!(suggest("gpus.*.temp").as_deref(), Some("gpu.*.temp"));
+        assert_eq!(suggest("gpu.temp").as_deref(), Some("gpu.*.temp"));
+        // Nothing obvious: no guess.
+        assert_eq!(suggest("cpu.package.temperature"), None);
+        assert_eq!(suggest("sensors.*"), None);
+        assert_eq!(suggest("*.nothing"), None);
+    }
+
+    #[test]
+    fn edit_distances() {
+        assert_eq!(edit_distance("memroy", "memory"), 2);
+        assert_eq!(edit_distance("dsk", "disk"), 1);
+        assert_eq!(edit_distance("", "gpu"), 3);
+        assert_eq!(edit_distance("cpu", "cpu"), 0);
+    }
+
+    #[test]
+    fn unmatched_patterns_are_reported_not_dropped() {
+        let metrics = metrics();
+        let patterns = |list: &[&str]| list.iter().map(|p| (*p).to_owned()).collect::<Vec<_>>();
+        let mut warnings = Vec::new();
+        let selected =
+            select_reporting(&metrics, &patterns(&["cpu.usage", "mem.*"]), &mut warnings).unwrap();
+        assert_eq!(selected.len(), 1);
+        assert_eq!(
+            String::from_utf8(warnings).unwrap(),
+            "hwpulse: no metric matches \"mem.*\"; did you mean \"memory.*\"?\n"
+        );
+        // Nothing matches: an error, with every pattern in it.
+        let error = select_reporting(&metrics, &patterns(&["mem.*", "zz"]), &mut Vec::new())
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("\"memory.*\"") && error.contains("`hwpulse list`"),
+            "{error}"
+        );
+        // No patterns: everything, without a word.
+        let mut warnings = Vec::new();
+        assert_eq!(
+            select_reporting(&metrics, &[], &mut warnings)
+                .unwrap()
+                .len(),
+            metrics.len()
+        );
+        assert_eq!(warnings, b"");
+    }
 }
