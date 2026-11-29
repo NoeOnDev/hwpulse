@@ -71,7 +71,7 @@ La lógica pura (formato de valores, patrones, avisos) vive en `format.js` y se 
 cargo run -p hwpulse-app
 ```
 
-Necesita el daemon instalado (`scripts/dev-install.sh`) o en marcha. `hwpulse-app --page=cpu` (o `gpu`, `power`, `procesos`…) abre directamente esa página, también si la app ya está abierta; `HWPULSE_PAGE=cpu` hace lo mismo. Útil para revisar o capturar una en concreto.
+Necesita el daemon instalado (`scripts/dev-install.sh`) o en marcha. `hwpulse-app --page=cpu` (o `gpu`, `power`, `storage`…) abre directamente esa página, también si la app ya está abierta; `HWPULSE_PAGE=cpu` hace lo mismo. Útil para revisar o capturar una en concreto.
 
 ## Construir el paquete
 

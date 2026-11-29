@@ -26,7 +26,7 @@ Monitor de hardware completo para Linux/GNOME: un widget en la barra superior co
                  ┌──────────────────────────────────────────┐
                  │  hwpulse-privd  (servicio de sistema)    │
                  │  usuario "hwpulse" + capacidades mínimas │
-                 │  RAPL · PMU i915 · DMI · procesos root   │
+                 │  RAPL · PMU i915 · DMI                   │
                  └───────────────────┬──────────────────────┘
                                      │ D-Bus de sistema (solo lectura)
                                      ▼
@@ -64,7 +64,7 @@ hwpulse/
 │   ├── debian/                # metadatos de cargo-deb, postinst, postrm
 │   ├── systemd/               # hwpulsed.service (usuario), hwpulse-privd.service (sistema)
 │   ├── dbus/                  # políticas y archivos de activación
-│   └── polkit/                # reglas para acciones (autoprueba SMART)
+│   └── udev/                  # acceso a los periféricos Logitech (HID++)
 ├── fixtures/                  # copias reales de /sys y /proc para pruebas
 ├── scripts/                   # captura de fixtures, instalación de desarrollo, benchmarks
 └── docs/
@@ -114,12 +114,12 @@ Modificadores: **con batería** todo sube un nivel; **con la pantalla bloqueada*
 | `cpu.power` | RAPL `energy_uj` (diferencia; vatios promediados ≥ 1 s) | bar | **privd** |
 | `mem` | `/proc/meminfo`, `/proc/<pid>/status` | bar | No |
 | `mem.modules` | SPD `ee1004` (un módulo visible) y DMI (ambos) | once | DMI: **privd** |
-| `nvidia` | NVML con `nvml-wrapper` (handle abierto una vez) | bar; procesos en medium | No |
-| `igpu` | `gt_act_freq_mhz`, `rc6_residency_ms` (uso ≈ 1 − ΔRC6/Δt), fdinfo de tus procesos | bar | No |
+| `nvidia` | NVML con `nvml-wrapper` (handle abierto una vez) | bar; sus procesos, bajo demanda | No |
+| `igpu` | `gt_act_freq_mhz`, `rc6_residency_ms` (uso ≈ 1 − ΔRC6/Δt) | bar | No |
 | `igpu.engines` | PMU i915 (perf events): render, copia, vídeo, vídeo-enhance de todo el sistema | bar | **privd** (`CAP_PERFMON`) |
 | `nvme` | hwmon (temperaturas), condicionado a actividad | slow | No |
 | `nvme.smart` | **UDisks2** `NVMe.Controller` (`SmartGetAttributes`, `SmartSelftestStart`) | event | No (polkit para la autoprueba) |
-| `disk` | `/proc/diskstats`, `/proc/<pid>/io` de tus procesos | bar | No; procesos de root vía **privd** |
+| `disk` | `/proc/diskstats` | bar | No |
 | `hwmon` | `hp-wmi` (ventiladores), `acpitz` | medium | No |
 | `power` | UPower (batería, cargador, historial) | event | No |
 | `bluetooth` | BlueZ (adaptador, dispositivos, batería, perfil y códec) | event | No |
@@ -152,7 +152,7 @@ Modelo de **suscripción**: los clientes piden lo que muestran y el daemon solo 
 ## Servicio con privilegios (`hwpulse-privd`)
 
 - **Usuario de sistema propio `hwpulse`**, creado por el `postinst` del .deb. No corre como root.
-- **Capacidades:** `CAP_DAC_READ_SEARCH` (RAPL, DMI) y `CAP_PERFMON` (PMU i915). `CAP_SYS_PTRACE` solo si se activa la opción de "procesos de root"; desactivada por defecto.
+- **Capacidades:** `CAP_DAC_READ_SEARCH` (RAPL, DMI) y `CAP_PERFMON` (PMU i915), solo para abrir esas fuentes al arrancar; después las suelta todas ([ADR 0024](adr/0024-gpu-processes-only.md)).
 - **Aislamiento con systemd:** `NoNewPrivileges`, `ProtectSystem=strict`, `ProtectHome`, `PrivateTmp`, `RestrictAddressFamilies=AF_UNIX`, `SystemCallFilter=@system-service`, `MemoryMax=32M`.
 - **Activación por D-Bus:** arranca cuando el daemon lo pide y **se cierra tras 60 s sin clientes**.
 - **API de solo lectura**, sin acciones ni comandos. Los vatios se entregan **promediados en ventanas de al menos 1 s**, lo que neutraliza el canal lateral PLATYPUS. Límite de frecuencia de consultas por cliente.
@@ -164,7 +164,7 @@ Modelo de **suscripción**: los clientes piden lo que muestran y el daemon solo 
 - Formato ESM (GNOME 45+), con `PanelMenu.Button`, etiquetas `St` y `PopupMenu`.
 - **No calcula nada**: muestra lo que envía el daemon y solo actualiza las etiquetas que cambiaron.
 - **Barra configurable** desde sus preferencias (`prefs.js` con libadwaita): elegir qué métricas aparecen, orden, iconos y umbrales de color.
-- **Al hacer clic**: menú resumen con una fila por componente y sus valores clave (CPU, RAM, cada GPU, cada disco, batería, ventiladores, periféricos), con scroll si no cabe en la pantalla; cada fila abre la app en su página (`hwpulse-app --page=<categoría>`). Debajo, "Abrir HwPulse" y "Preferencias".
+- **Al hacer clic**: menú resumen con una fila por componente y sus valores clave (CPU, RAM, cada GPU, cada disco, batería, ventiladores, periféricos), con scroll si no cabe en la pantalla; cada fila abre la app en su página (desde su `.desktop`, con la página en `HWPULSE_PAGE`). Debajo, "Abrir HwPulse" y "Preferencias".
 - **Al desactivarse o bloquearse la pantalla**, cancela su suscripción.
 - **Riesgo a validar pronto:** cómo y dónde se integra con el panel de Zorin.
 
@@ -236,7 +236,7 @@ Cada fase termina con una demostración en este equipo y una medición del consu
 
 **Hecho cuando:** tras instalar el .deb, los vatios del CPU, el uso por motor de la iGPU y los dos módulos de RAM aparecen **sin pedir contraseña**, y `systemd-analyze security hwpulse-privd` da una puntuación baja (buena).
 
-**Estado (2026-11-27):** completada. Tras `apt install` del paquete, el daemon activa `hwpulse-privd` por D-Bus sin contraseña y ofrece el consumo RAPL (paquete 19,4 W, igual que `turbostat`), los cuatro motores de la iGPU (vídeo 3,7 %, igual que `intel_gpu_top`) y los dos módulos de RAM con los mismos datos que `dmidecode`. `systemd-analyze security` da **1,0 OK** (UPower 2,4, fwupd 4,5, udisks2 9,6 en el mismo equipo). La zona `psys` marca ~0 W con el cargador conectado en el equipo de referencia (`turbostat` coincide); queda por comprobar con batería. Pendiente para más adelante: E/S y uso de GPU de procesos de root (`CAP_SYS_PTRACE`, opcional).
+**Estado (2026-11-27):** completada. Tras `apt install` del paquete, el daemon activa `hwpulse-privd` por D-Bus sin contraseña y ofrece el consumo RAPL (paquete 19,4 W, igual que `turbostat`), los cuatro motores de la iGPU (vídeo 3,7 %, igual que `intel_gpu_top`) y los dos módulos de RAM con los mismos datos que `dmidecode`. `systemd-analyze security` da **1,0 OK** (UPower 2,4, fwupd 4,5, udisks2 9,6 en el mismo equipo). La zona `psys` marca ~0 W con el cargador conectado en el equipo de referencia (`turbostat` coincide); queda por comprobar con batería. Pendiente para más adelante: E/S y uso de GPU de procesos de root (`CAP_SYS_PTRACE`, opcional; hecho en la 8c).
 
 ### Fase 5 — Resto de fuentes
 - SMART por UDisks2 (con autoprueba vía polkit), BlueZ, red, audio, pantallas, USB y PCI con udev, fwupd, inventario completo.
@@ -255,7 +255,7 @@ Pendiente: la autoprueba SMART necesita la contraseña de administrador (polkit 
 
 **Hecho cuando:** los datos coinciden con `solaar show` y consultar un dispositivo dormido no lo despierta en bucle.
 
-**Estado (2026-11-27):** completada (solo lectura). Cliente HID++ 2.0 propio (`hidpp.rs`) para dispositivos Logitech conectados directamente por Bluetooth: firmware, DPI, SmartShift y fuerza de la rueda, desplazamiento, háptica, retroiluminación, teclas Fn, canal Easy-Switch y equipos emparejados; mismos datos que `solaar show` en el MX Master 4 y el MX Keys Mini. Cada dispositivo se lee una sola vez al conectarse (evento `hidraw` de udev); si no responde (dormido) se reintenta a los 1, 5 y 15 minutos y luego se espera a la próxima conexión. HwPulse nunca escribe en el dispositivo (solaar, en cambio, reescribe el nombre del equipo emparejado si no coincide). El paquete instala una regla udev que da acceso a esos nodos al usuario de la sesión activa, igual que solaar pero limitada a Bluetooth. Pendiente: receptores Unifying/Bolt (USB) y cambiar ajustes desde la app.
+**Estado (2026-11-27):** completada (solo lectura). Cliente HID++ 2.0 propio (`hidpp.rs`) para dispositivos Logitech conectados directamente por Bluetooth: firmware, DPI, SmartShift y fuerza de la rueda, desplazamiento, háptica, retroiluminación, teclas Fn, canal Easy-Switch y equipos emparejados; mismos datos que `solaar show` en el MX Master 4 y el MX Keys Mini. Cada dispositivo se lee una sola vez al conectarse (evento `hidraw` de udev); si no responde (dormido) se reintenta a los 1, 5 y 15 minutos y luego se espera a la próxima conexión. HwPulse nunca escribe en el dispositivo (solaar, en cambio, reescribe el nombre del equipo emparejado si no coincide). El paquete instala una regla udev que da acceso a esos nodos al usuario de la sesión activa, igual que solaar pero limitada a Bluetooth. Pendiente: receptores Unifying/Bolt (USB) y cambiar ajustes desde la app (hechos en la 8a y la 8b).
 
 ### Fase 7 — Pulido y extras
 Se hace por partes, cada una con su revisión y su commit:
@@ -337,6 +337,38 @@ Revisión de punta a punta de la app y de la extensión en un GNOME Shell anidad
 **Estado 9d (2026-11-27):** completada. La página Procesos tiene un buscador (nombre, usuario o PID), ordena por cualquier columna al pulsar su cabecera (una flecha marca la columna y el sentido; pulsar otra vez invierte el orden) y muestra el icono de la aplicación de cada proceso, buscado entre las aplicaciones instaladas por su ejecutable o su identificador; los procesos sin aplicación llevan un icono genérico atenuado. El desplegable "Ordenar por" desaparece. Probado en el GNOME Shell anidado: buscar "frig" deja solo los procesos de Frigate y la cabecera "Memoria" los ordena de mayor a menor.
 
 **Fase 9 completada.**
+
+### Fase 10 — Revisión de punta a punta
+
+Revisión del código completo (daemon, proveedores, servicio con privilegios, app, extensión y paquete), en cinco partes:
+
+- **10a — Dejar en paz al hardware** ([ADR 0019](adr/0019-hardware-left-alone.md)): nada despierta una GPU o un dispositivo suspendido, un SSD sin actividad ni un periférico dormido, y las llamadas a los servicios del escritorio no los arrancan.
+- **10b — Ninguna lectura que nadie necesite** ([ADR 0020](adr/0020-no-reads-nobody-needs.md)): nada se lee con la pantalla bloqueada, la app se pausa en cuanto su página no se ve y la barra lee solo lo visible.
+- **10c — Errores de comportamiento** ([ADR 0021](adr/0021-correct-behaviour.md)): arranque con la sesión, alertas, solo valores actuales y dispositivos que llegan después.
+- **10d — Rendimiento fino** ([ADR 0022](adr/0022-fine-performance.md)): sin copias por ciclo, una conexión al bus del sistema y procesos más baratos.
+- **10e — Mejoras menores** ([ADR 0023](adr/0023-minor-hardening.md)): límites por cliente, menos registro, menos permisos en el servicio con privilegios y el acceso a los periféricos documentado.
+
+**Fase 10 completada (2026-11-29).** Cada parte, probada con el paquete instalado en el equipo de referencia.
+
+### Fase 11 — Más centrada en el hardware
+
+Por partes, cada una con su revisión y su commit:
+
+- **11a — Quitar la vista de procesos:** la página Procesos, `hwpulse top`, `GetProcesses` y la E/S de los procesos del sistema. El Monitor del sistema de GNOME, que traen Ubuntu y Zorin, ya muestra la CPU, la memoria y el disco de cada proceso. Se conservan, en la página Gráficos, los procesos que usan la GPU NVIDIA (NVML, sin permisos), que el Monitor del sistema no muestra.
+- **11b — Menú de la barra personalizable:** en las preferencias de la extensión, mostrar u ocultar cada fila del menú (procesador, memoria, swap, cada GPU, cada disco, batería, ventiladores y periféricos), elegir sus valores entre los que ofrece el equipo y ordenarlas. Hoy las filas son una tabla fija en `format.js`; pasaría a GSettings, con esa tabla como valor por defecto. El menú solo lee mientras está abierto, así que más valores no cuestan nada con el menú cerrado.
+- **11c — CLI:** avisar cuando un patrón no coincide con ninguna métrica. Hoy `hwpulse get 'mem.*'` no escribe nada, sin decir que las métricas se llaman `memory.*`.
+
+**Estado 11a (2026-11-29):** completada ([ADR 0024](adr/0024-gpu-processes-only.md)).
+- **Página Gráficos:** bajo las gráficas de la GPU NVIDIA, los procesos que la usan, con su uso, su VRAM y el icono de su aplicación. Unos 2,3 ms por consulta, cada 2 s y solo con la página a la vista.
+- **Servicio con privilegios:** suelta todas sus capacidades al abrir sus fuentes y no ve otros procesos. Ya no tiene acción de polkit ni archivo de estado. `systemd-analyze security` pasa de 1,2 a **0,9 SAFE**.
+- **Probado instalado:** la lista muestra los 8 procesos que usan la GPU, Frigate (root) incluido. El servicio corre con `CapPrm`, `CapEff` y `CapAmb` a 0, y siguen llegando el consumo RAPL, los motores de la iGPU y los módulos de RAM. Al actualizar, `/var/lib/hwpulse` desaparece.
+
+### Pendiente sin fase
+
+- **Con otro hardware:**
+  - la zona `psys` con batería (Fase 4);
+  - un equipo AMD real: CPU, GPU y el consumo del CPU por RAPL de AMD en el servicio con privilegios ([ADR 0009](adr/0009-second-vendor-amd.md)).
+- **App:** colorear la línea de las gráficas al cruzar el umbral de su alerta ([ADR 0015](adr/0015-chart-design.md)).
 
 ## Pruebas
 

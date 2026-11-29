@@ -1,6 +1,6 @@
 # 0012 — Vista de procesos y E/S de los procesos del sistema
 
-**Estado:** Aceptada · 2026-11-27 · Concreta la opción de "procesos de root" del [ADR 0003](0003-privilege-model.md)
+**Estado:** Reemplazada por el [ADR 0024](0024-gpu-processes-only.md) · 2026-11-27 · Concreta la opción de "procesos de root" del [ADR 0003](0003-privilege-model.md)
 
 ## Contexto
 

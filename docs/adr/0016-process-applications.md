@@ -1,6 +1,6 @@
 # 0016 — A qué aplicación pertenece cada proceso
 
-**Estado:** Aceptada · 2026-11-28 · Amplía el [ADR 0012](0012-processes.md) (`GetProcesses`)
+**Estado:** Reemplazada por el [ADR 0024](0024-gpu-processes-only.md) · 2026-11-28 · Amplía el [ADR 0012](0012-processes.md) (`GetProcesses`)
 
 ## Contexto
 
