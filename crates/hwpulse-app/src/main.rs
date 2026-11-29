@@ -41,7 +41,9 @@ fn main() -> glib::ExitCode {
 
     let app = adw::Application::builder()
         .application_id(APP_ID)
-        .flags(gio::ApplicationFlags::HANDLES_COMMAND_LINE)
+        // The environment travels with a second launch's command line only
+        // with SEND_ENVIRONMENT: the panel menu names the page there.
+        .flags(gio::ApplicationFlags::HANDLES_COMMAND_LINE | gio::ApplicationFlags::SEND_ENVIRONMENT)
         .build();
     // A second launch (e.g. from the panel menu) reaches this instance: it
     // presents the open window, on the requested page if there is one.
