@@ -178,8 +178,8 @@ fn engine_specs(engines: &[String]) -> Vec<Spec> {
             let label = match engine.as_str() {
                 "render" => "iGPU: render 3D",
                 "copy" => "iGPU: copia de memoria",
-                "video" => "iGPU: decodificación de vídeo",
-                "video_enhance" => "iGPU: procesado de vídeo",
+                "video" => "iGPU: decodificación de video",
+                "video_enhance" => "iGPU: procesamiento de video",
                 _ => return None,
             };
             let segments = ["gpu", "intel0", engine.as_str()];

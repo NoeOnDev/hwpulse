@@ -196,7 +196,7 @@ impl Sender {
                     let text = error.to_string();
                     glib::g_warning!("hwpulse", "setting not changed: {text}");
                     dialog.add_toast(adw::Toast::new(if text.contains("did not answer") {
-                        "El dispositivo no respondió: muévelo o pulsa una tecla y vuelve a probar"
+                        "El dispositivo no respondió: muévelo o presiona una tecla y vuelve a intentarlo"
                     } else if text.contains("perfiles internos") {
                         "Desactiva antes los perfiles internos"
                     } else {

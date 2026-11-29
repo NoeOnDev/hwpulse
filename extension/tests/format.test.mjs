@@ -199,11 +199,11 @@ test('icons by component', () => {
 test('Bluetooth says what a peripheral is', () => {
     const metrics = [
         metric('peripheral.crusher_anc_2.battery', 'percent', 'Batería: Crusher ANC 2'),
-        metric('bluetooth.device.crusher_anc_2.state', 'none', 'Crusher ANC 2 (auriculares)'),
+        metric('bluetooth.device.crusher_anc_2.state', 'none', 'Crusher ANC 2 (audífonos)'),
         metric('peripheral.mx_keys_mini.battery', 'percent', 'Batería: MX Keys Mini'),
         metric('bluetooth.device.mx_keys_mini.state', 'none', 'MX Keys Mini (teclado)'),
         metric('peripheral.pad.battery', 'percent', 'Batería: Pad'),
-        metric('bluetooth.device.pad.state', 'none', 'Pad (mando)'),
+        metric('bluetooth.device.pad.state', 'none', 'Pad (control)'),
         metric('peripheral.thing.battery', 'percent', 'Batería: Thing'),
         metric('bluetooth.device.thing.state', 'none', 'Thing'),
     ];

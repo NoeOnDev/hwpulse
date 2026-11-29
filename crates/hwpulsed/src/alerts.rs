@@ -129,7 +129,7 @@ pub(crate) const RULES: &[Rule] = &[
         sustain_ms: 0,
         passive: false,
         summary: "El SSD informa de un problema",
-        advice: "Haz una copia de seguridad de tus datos cuanto antes.",
+        advice: "Haz un respaldo de tus datos lo antes posible.",
         urgent: true,
     },
     Rule {
@@ -144,7 +144,7 @@ pub(crate) const RULES: &[Rule] = &[
         sustain_ms: 0,
         passive: false,
         summary: "El SSD se acerca al final de su vida útil",
-        advice: "Conviene mantener copias de seguridad y planificar su sustitución.",
+        advice: "Conviene mantener respaldos y planear su reemplazo.",
         urgent: false,
     },
     Rule {
@@ -625,7 +625,7 @@ mod tests {
                 "Apagados inesperados",
                 Unit::Count,
             ),
-            descriptor("peripheral.mouse.battery", "Batería: Ratón", Unit::Percent),
+            descriptor("peripheral.mouse.battery", "Batería: Mouse", Unit::Percent),
         ]
     }
 

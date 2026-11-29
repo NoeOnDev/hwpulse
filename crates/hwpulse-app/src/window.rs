@@ -484,7 +484,7 @@ impl MainWindow {
             .icon_name("dialog-warning-symbolic")
             .title("El daemon de HwPulse no responde")
             .description(
-                "Comprueba que está instalado (scripts/dev-install.sh) y vuelve a intentarlo.",
+                "Verifica que esté instalado (scripts/dev-install.sh) y vuelve a intentarlo.",
             )
             .child(&retry)
             .build();

@@ -116,7 +116,7 @@ fn read_pointer(device: &mut Device, found: &mut Found<'_>) {
             SettingKind::Toggle,
             (mode == 1).to_string(),
             None,
-            "Activos: el ratón usa la sensibilidad y la tasa guardadas en su memoria",
+            "Activos: el mouse usa la sensibilidad y la tasa guardadas en su memoria",
         );
     }
     if let (Some(choices), Some(current)) = (
@@ -233,7 +233,7 @@ fn read_keys(device: &mut Device, found: &mut Found<'_>) {
     {
         found.add(
             "fn_direct",
-            "F1–F12 sin pulsar Fn",
+            "F1–F12 sin presionar Fn",
             SettingKind::Toggle,
             (state == 0).to_string(),
             None,

@@ -183,7 +183,7 @@ class MetricsGroup {
                 + 'Si no caben todas, la barra oculta las últimas.',
         });
         this._addButton = new Gtk.Button({
-            child: new Adw.ButtonContent({icon_name: 'list-add-symbolic', label: 'Añadir'}),
+            child: new Adw.ButtonContent({icon_name: 'list-add-symbolic', label: 'Agregar'}),
             css_classes: ['flat'],
             sensitive: false,
             tooltip_text: 'Consultando al daemon…',
@@ -199,7 +199,7 @@ class MetricsGroup {
     setAvailable(metrics) {
         this._available = metrics ?? [];
         this._addButton.sensitive = this._available.length > 0;
-        this._addButton.tooltip_text = metrics ? 'Añadir una métrica a la barra' : 'El daemon de HwPulse no responde';
+        this._addButton.tooltip_text = metrics ? 'Agregar una métrica a la barra' : 'El daemon de HwPulse no responde';
         this._rebuild();
     }
 
@@ -296,7 +296,7 @@ class MetricsGroup {
      * dialog stays open to pick several.
      */
     _pick() {
-        const dialog = new Adw.Dialog({title: 'Añadir a la barra', content_width: 520, content_height: 640});
+        const dialog = new Adw.Dialog({title: 'Agregar a la barra', content_width: 520, content_height: 640});
         const search = new Gtk.SearchEntry({placeholder_text: 'Buscar por nombre o identificador'});
         const list = new Gtk.ListBox({css_classes: ['boxed-list'], selection_mode: Gtk.SelectionMode.NONE});
         list.set_placeholder(new Gtk.Label({

@@ -195,14 +195,14 @@ fn path_of<'a>(props: &'a Properties, key: &str) -> Option<&'a str> {
 /// Spanish noun for BlueZ's device `Icon`.
 fn kind(icon: &str) -> Option<&'static str> {
     Some(match icon {
-        "input-mouse" => "ratón",
+        "input-mouse" => "mouse",
         "input-keyboard" => "teclado",
-        "input-gaming" => "mando",
+        "input-gaming" => "control",
         "input-tablet" => "tableta",
-        "audio-headset" | "audio-headphones" => "auriculares",
-        "audio-card" => "altavoz",
+        "audio-headset" | "audio-headphones" => "audífonos",
+        "audio-card" => "bocina",
         "phone" => "teléfono",
-        "computer" => "ordenador",
+        "computer" => "computadora",
         _ => return None,
     })
 }
@@ -472,7 +472,7 @@ mod tests {
             .iter()
             .find(|e| e.segments.join(".") == "bluetooth.device.mx_master_4.state")
             .unwrap();
-        assert_eq!(mouse.label, "MX Master 4 (ratón)");
+        assert_eq!(mouse.label, "MX Master 4 (mouse)");
     }
 
     fn change(path: &str, interface: &str, key: &str) -> zbus::Message {

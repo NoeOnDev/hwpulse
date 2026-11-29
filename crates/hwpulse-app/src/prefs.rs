@@ -164,12 +164,12 @@ fn general_page(
     let source = match (on_battery, power_saver) {
         (true, _) => "Ahora funciona con batería.",
         (false, true) => "Ahora está activo el perfil «Ahorro de energía».",
-        (false, false) => "Ahora está enchufado.",
+        (false, false) => "Ahora está conectado a la corriente.",
     };
     let saver_row = adw::SwitchRow::builder()
         .title("Modo batería")
         .subtitle(format!(
-            "Con el portátil desenchufado o el perfil «Ahorro de energía» de GNOME, HwPulse \
+            "Con la laptop desconectada de la corriente o el perfil «Ahorro de energía» de GNOME, HwPulse \
              lee y envía los datos la mitad de veces. {source}"
         ))
         .active(saver)

@@ -119,17 +119,17 @@ export const ICON_DIR = 'icons/hicolor/scalable/status';
 
 /**
  * Icon of each kind of Bluetooth device, by the noun the daemon puts after
- * its name: "Crusher ANC 2 (auriculares)".
+ * its name: "Crusher ANC 2 (audífonos)".
  */
 const KIND_ICONS = {
-    'ratón': 'input-mouse-symbolic',
+    'mouse': 'input-mouse-symbolic',
     'teclado': 'input-keyboard-symbolic',
-    'mando': 'input-gaming-symbolic',
+    'control': 'input-gaming-symbolic',
     'tableta': 'input-tablet-symbolic',
-    'auriculares': 'audio-headphones-symbolic',
-    'altavoz': 'audio-speakers-symbolic',
+    'audífonos': 'audio-headphones-symbolic',
+    'bocina': 'audio-speakers-symbolic',
     'teléfono': 'phone-symbolic',
-    'ordenador': 'computer-symbolic',
+    'computadora': 'computer-symbolic',
 };
 
 /**
@@ -145,7 +145,7 @@ function peripheralIcon(metric, metrics) {
         return KIND_ICONS[kind];
     if (/\bkeys?\b|keyboard|teclado/i.test(metric.label))
         return 'input-keyboard-symbolic';
-    if (/head(set|phones?)|earbuds|\bbuds\b|auricular/i.test(metric.label))
+    if (/head(set|phones?)|earbuds|\bbuds\b|aud[ií]fono|auricular/i.test(metric.label))
         return 'audio-headphones-symbolic';
     return 'input-mouse-symbolic';
 }

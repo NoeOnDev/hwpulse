@@ -262,7 +262,7 @@ fn health_text(warnings: &[String]) -> String {
         .map(|w| match w.as_str() {
             "spare" => "reserva baja",
             "temperature" => "temperatura",
-            "degraded" => "fiabilidad degradada",
+            "degraded" => "confiabilidad degradada",
             "readonly" => "solo lectura",
             "volatile_mem" => "memoria volátil",
             "pmr_readonly" => "PMR de solo lectura",

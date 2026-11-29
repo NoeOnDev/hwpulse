@@ -194,7 +194,7 @@ impl DisplayProvider {
                 sanitize_segment(name)
             };
             let title = if *internal {
-                "Pantalla del portátil".to_owned()
+                "Pantalla de la laptop".to_owned()
             } else {
                 edid.as_ref()
                     .and_then(|e| e.name.clone())
@@ -260,7 +260,7 @@ impl DisplayProvider {
                 let file = CachedFile::open_optional(dir.join("brightness"))?;
                 let m = descriptor(
                     &["display", "backlight"],
-                    "Brillo de la pantalla del portátil".into(),
+                    "Brillo de la pantalla de la laptop".into(),
                     Unit::Percent,
                     Category::Displays,
                     Tier::Medium,
