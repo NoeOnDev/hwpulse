@@ -368,6 +368,10 @@ Por partes, cada una con su revisión y su commit:
 - **Una fila por GPU y por disco**, cada una con sus propios valores. Las baterías y los periféricos, en cambio, se configuran juntos.
 - **Probado en el GNOME Shell anidado** con el hardware real: el menú por defecto no cambia, el menú sigue una configuración guardada y se rehace si está abierto, y las preferencias cambian la visibilidad, el orden y los valores. Las preferencias se manejaron por accesibilidad, sin el ratón.
 
+**Estado 11c (2026-11-29):** completada. `list`, `get`, `watch` y `export` avisan por la salida de error de cada patrón que no coincide con ninguna métrica, con un arreglo probable si lo hay: el grupo más parecido (`mem.*` → `memory.*`, `memroy.used` → `memory.used`) o un comodín en medio (`gpu.temp` → `gpu.*.temp`). Si ninguno coincide, es un error (salida 1); si alguno sí, se muestran sus valores y la salida es 0. `watch` sin patrones no avisa de lo que el equipo no tiene.
+
+**Fase 11 completada.**
+
 ### Pendiente sin fase
 
 - **Con otro hardware:**
