@@ -62,10 +62,22 @@ Se desarrolló y se probó en una HP Victus 16 (Intel Core i5-11400H, Intel UHD 
 
 HwPulse necesita **GNOME Shell 46 a 50**. Los paquetes se construyen en **Ubuntu 24.04** y se probaron ahí, en Ubuntu 26.04 y en Zorin OS 18.
 
-Descarga los archivos `.deb` de la [última versión](https://github.com/NoeOnDev/hwpulse/releases/latest) en una carpeta vacía y, desde esa carpeta, instálalos:
+Agrega la llave que firma el repositorio de paquetes de HwPulse:
 
 ```bash
-sudo apt install ./*.deb
+sudo wget -O /etc/apt/keyrings/hwpulse.gpg https://noeondev.github.io/hwpulse/hwpulse-archive-keyring.gpg
+```
+
+Agrega el repositorio:
+
+```bash
+echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/hwpulse.gpg] https://noeondev.github.io/hwpulse stable main" | sudo tee /etc/apt/sources.list.d/hwpulse.list
+```
+
+E instala:
+
+```bash
+sudo apt update && sudo apt install hwpulse
 ```
 
 Después cierra la sesión y vuelve a entrar, y activa la extensión si no lo estaba:
@@ -74,24 +86,34 @@ Después cierra la sesión y vuelve a entrar, y activa la extensión si no lo es
 gnome-extensions enable hwpulse@noeondev.github.io
 ```
 
+Las versiones nuevas llegan con las actualizaciones del sistema.
+
 ### Solo una parte
 
-Cada parte es un paquete. Todas necesitan `hwpulse-daemon`, que va con ellas.
+Cada parte es un paquete, y trae consigo `hwpulse-daemon`, que es el que lee.
 
-| Quiero | Paquetes que instalo |
+| Quiero | Comando |
 |---|---|
-| Todo | los seis |
-| Solo la barra superior | `gnome-shell-extension-hwpulse`, `hwpulse-daemon` |
-| Solo la app | `hwpulse-app`, `hwpulse-daemon` |
-| Solo la terminal | `hwpulse-cli`, `hwpulse-daemon` |
+| Todo | `sudo apt install hwpulse` |
+| Solo la barra superior | `sudo apt install gnome-shell-extension-hwpulse` |
+| Solo la app | `sudo apt install hwpulse-app` |
+| Solo la terminal | `sudo apt install hwpulse-cli` |
 
-Por ejemplo, solo el cliente de terminal:
+`hwpulse-privd` es opcional. Es un servicio de sistema pequeño que agrega lo que necesita privilegios para leerse: los vatios del procesador, el uso de la GPU Intel por motor y los detalles de los módulos de memoria. Nada más se ejecuta como root. `apt` lo instala junto con el daemon; para dejarlo fuera, nómbralo con un signo menos:
 
 ```bash
-sudo apt install ./hwpulse-daemon_*.deb ./hwpulse-cli_*.deb
+sudo apt install hwpulse-cli hwpulse-privd-
 ```
 
-`hwpulse-privd` es opcional. Es un servicio de sistema pequeño que agrega lo que necesita privilegios para leerse: los vatios del procesador, el uso de la GPU Intel por motor y los detalles de los módulos de memoria. Nada más se ejecuta como root.
+### Sin el repositorio
+
+Descarga los archivos `.deb` de la [última versión](https://github.com/NoeOnDev/hwpulse/releases/latest) en una carpeta vacía y, desde esa carpeta, instálalos:
+
+```bash
+sudo apt install ./*.deb
+```
+
+Para una sola parte, descarga su paquete y `hwpulse-daemon`. Instaladas así, las versiones nuevas no llegan solas.
 
 ### Compilarlo
 
