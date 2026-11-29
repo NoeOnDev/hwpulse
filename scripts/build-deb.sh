@@ -145,6 +145,8 @@ begin hwpulse-app
 put 755 "$bin/hwpulse-app" usr/bin
 put_with_paths "packaging/desktop/$app_id.desktop" usr/share/applications
 put 644 "packaging/gsettings/$app_id.gschema.xml" usr/share/glib-2.0/schemas
+# What software centres show about the app.
+put 644 "packaging/metainfo/$app_id.metainfo.xml" usr/share/metainfo
 # The component icons, also when the extension is not installed.
 put 644 "$extension_src"/icons/hicolor/scalable/status/*.svg usr/share/hwpulse/icons/hicolor/scalable/status
 shlibs="$(shared_libraries "$bin/hwpulse-app")"

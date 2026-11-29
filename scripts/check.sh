@@ -42,6 +42,16 @@ done
 version="$(sed -n '/^\[workspace\.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)"
 grep -q "\"version-name\": \"$version\"" extension/hwpulse@noeondev.github.io/metadata.json ||
     { echo "metadata.json: version-name is not $version" >&2; exit 1; }
+metainfo="packaging/metainfo/io.github.NoeOnDev.HwPulse.metainfo.xml"
+grep -q "<release version=\"$version\"" "$metainfo" ||
+    { echo "$metainfo: no <release> for version $version" >&2; exit 1; }
+
+if command -v appstreamcli >/dev/null 2>&1; then
+    step "app metadata (AppStream)"
+    appstreamcli validate --no-net "$metainfo"
+else
+    printf '\n(skipping the AppStream validation: appstream is not installed)\n'
+fi
 
 if command -v msgfmt >/dev/null 2>&1; then
     step "translations: catalogue syntax"

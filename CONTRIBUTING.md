@@ -120,7 +120,7 @@ scripts/pack-extension.sh
 
 ## Publicar una versión
 
-1. Sube la versión en `Cargo.toml` (`[workspace.package]`) y en `metadata.json` de la extensión (`version-name`); `scripts/check.sh` comprueba que coincidan.
+1. Sube la versión en `Cargo.toml` (`[workspace.package]`) y en `metadata.json` de la extensión (`version-name`), y agrega su entrada `<release>` a los metadatos de la app (`packaging/metainfo/`), que es lo que muestran los centros de software; `scripts/check.sh` comprueba que coincidan.
 2. Crea y sube la etiqueta `v<versión>`.
 3. El flujo `release` compila los paquetes y el zip de la extensión y los deja en un borrador de versión en GitHub, con sus sumas SHA-256. Escribe sus notas y publícalo.
 4. Al publicarlo, el flujo `apt-repo` arma el repositorio APT con los paquetes de esa versión y lo despliega en GitHub Pages ([ADR 0032](docs/adr/0032-apt-repository.md)). Unos minutos después, `sudo apt update` ya ofrece la versión nueva.

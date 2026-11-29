@@ -1,0 +1,112 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: CC0-1.0 -->
+<!-- What software centres show about the app. Every release gets its entry
+     in <releases>; scripts/check.sh refuses a version that has none. -->
+<component type="desktop-application">
+  <id>io.github.NoeOnDev.HwPulse</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+
+  <name>HwPulse</name>
+  <summary>Temperatures, usage and power of your hardware</summary>
+  <summary xml:lang="es">Temperaturas, uso y consumo de tu hardware</summary>
+
+  <developer id="io.github.noeondev">
+    <name>NoeOnDev</name>
+  </developer>
+
+  <description>
+    <p>
+      HwPulse shows what your hardware is doing in real time, with a page per component,
+      charts of the last two minutes and the details of each device.
+    </p>
+    <p xml:lang="es">
+      HwPulse muestra lo que hace tu hardware en tiempo real, con una página por componente,
+      gráficas de los últimos dos minutos y los detalles de cada dispositivo.
+    </p>
+    <ul>
+      <li>Processor: usage and frequency of every thread, temperature of every core, power draw</li>
+      <li xml:lang="es">Procesador: uso y frecuencia de cada hilo, temperatura de cada núcleo, consumo</li>
+      <li>Graphics: usage, temperature, power and memory of Intel, NVIDIA and AMD GPUs</li>
+      <li xml:lang="es">Gráficos: uso, temperatura, consumo y memoria de las GPU Intel, NVIDIA y AMD</li>
+      <li>Storage: activity, temperature and the health that NVMe drives report</li>
+      <li xml:lang="es">Almacenamiento: actividad, temperatura y la salud que informan las unidades NVMe</li>
+      <li>Power: charge, health and cycles of the battery</li>
+      <li xml:lang="es">Energía: carga, salud y ciclos de la batería</li>
+      <li>Peripherals: batteries of wireless devices and the settings of Logitech mice and keyboards</li>
+      <li xml:lang="es">Periféricos: baterías de los dispositivos inalámbricos y ajustes de los mouses y teclados Logitech</li>
+      <li>Memory, sensors, fans, network, audio, displays and connected devices</li>
+      <li xml:lang="es">Memoria, sensores, ventiladores, red, audio, pantallas y dispositivos conectados</li>
+    </ul>
+    <p>
+      It warns with a notification when something stays too hot, when an SSD reports a problem
+      or when a peripheral runs low on battery. Reading stays out of the way of the hardware:
+      a GPU or a wireless device that is asleep is not woken up to be asked.
+    </p>
+    <p xml:lang="es">
+      Avisa con una notificación cuando algo sigue demasiado caliente, cuando un SSD informa de
+      un problema o cuando un periférico se queda con poca batería. Leer no estorba al hardware:
+      a una GPU o a un dispositivo inalámbrico en reposo no se le despierta para preguntarle.
+    </p>
+  </description>
+
+  <launchable type="desktop-id">io.github.NoeOnDev.HwPulse.desktop</launchable>
+  <provides>
+    <binary>hwpulse-app</binary>
+  </provides>
+
+  <url type="homepage">https://github.com/NoeOnDev/hwpulse</url>
+  <url type="bugtracker">https://github.com/NoeOnDev/hwpulse/issues</url>
+  <url type="vcs-browser">https://github.com/NoeOnDev/hwpulse</url>
+
+  <categories>
+    <category>System</category>
+    <category>Monitor</category>
+  </categories>
+  <keywords>
+    <keyword>hardware</keyword>
+    <keyword>temperature</keyword>
+    <keyword>cpu</keyword>
+    <keyword>gpu</keyword>
+    <keyword>ssd</keyword>
+    <keyword>sensors</keyword>
+    <keyword>battery</keyword>
+    <keyword>fan</keyword>
+  </keywords>
+
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+
+  <!-- The images of the first release: an address that does not change. -->
+  <screenshots>
+    <screenshot type="default">
+      <caption>One card per component; a click opens its page</caption>
+      <caption xml:lang="es">Una tarjeta por componente; un clic abre su página</caption>
+      <image type="source" width="1280" height="860">https://raw.githubusercontent.com/NoeOnDev/hwpulse/v0.1.0/docs/media/overview.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Usage and frequency of every thread, temperature of every core</caption>
+      <caption xml:lang="es">Uso y frecuencia de cada hilo, temperatura de cada núcleo</caption>
+      <image type="source" width="1280" height="860">https://raw.githubusercontent.com/NoeOnDev/hwpulse/v0.1.0/docs/media/processor.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Activity, temperature and the health the SSD reports</caption>
+      <caption xml:lang="es">Actividad, temperatura y la salud que informa el SSD</caption>
+      <image type="source" width="1280" height="860">https://raw.githubusercontent.com/NoeOnDev/hwpulse/v0.1.0/docs/media/storage.png</image>
+    </screenshot>
+  </screenshots>
+
+  <content_rating type="oars-1.1"/>
+
+  <releases>
+    <release version="0.1.0" date="2026-11-29">
+      <url type="details">https://github.com/NoeOnDev/hwpulse/releases/tag/v0.1.0</url>
+      <description>
+        <p>First release.</p>
+        <p xml:lang="es">Primera versión.</p>
+      </description>
+    </release>
+  </releases>
+</component>
