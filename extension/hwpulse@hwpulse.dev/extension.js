@@ -38,7 +38,9 @@ const BAR_CLASSES = {'hwpulse-warning': 'hwpulse-bar-warning', 'hwpulse-critical
 const STALE_GRACE_S = 8;
 const STALE_OPACITY = 128;
 // Room that must be left over before a group hidden for lack of space comes
-// back, so a value that changes width does not make it blink.
+// back, so a value that changes width does not make it blink. In logical
+// pixels: multiplied by the screen's scale, like the widths it is compared
+// with.
 const FIT_MARGIN_PX = 24;
 
 function setAlert(actor, className) {
@@ -277,8 +279,10 @@ class HwPulseIndicator extends PanelMenu.Button {
             content += marker + spacing;
         const available = room - (naturalWidth(box) - content);
         let fit = groupsThatFit(widths, spacing, marker, available);
-        if (fit > shown)
-            fit = Math.max(shown, groupsThatFit(widths, spacing, marker, available - FIT_MARGIN_PX));
+        if (fit > shown) {
+            const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
+            fit = Math.max(shown, groupsThatFit(widths, spacing, marker, available - FIT_MARGIN_PX * scale));
+        }
         if (fit === shown)
             return;
         let hidden = 0;
@@ -484,20 +488,21 @@ class HwPulseIndicator extends PanelMenu.Button {
         this.menu.addAction('Preferencias', () => this._extension.openPreferences());
     }
 
-    /** Opens the app, on the page of `category` if given (`--page`). */
+    /**
+     * Opens the app from its desktop file (its icon, its window in the
+     * dash, startup notification), on the page of `category` if given. The
+     * page goes in the launch's environment, which the app reads also when
+     * it is already open.
+     */
     _openApp(category) {
         const app = Gio.DesktopAppInfo.new(APP_ID);
         if (app === null)
             return;
         const context = global.create_app_launch_context(0, -1);
+        if (category !== null)
+            context.setenv('HWPULSE_PAGE', category);
         try {
-            if (category === null) {
-                app.launch([], context);
-                return;
-            }
-            const command = `${GLib.shell_quote(app.get_executable())} --page=${GLib.shell_quote(category)}`;
-            Gio.AppInfo.create_from_commandline(command, 'HwPulse', Gio.AppInfoCreateFlags.NONE)
-                .launch([], context);
+            app.launch([], context);
         } catch (error) {
             console.warn(`HwPulse: cannot open the app: ${error.message}`);
         }
