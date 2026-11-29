@@ -24,8 +24,9 @@ Cada decisión importante se documenta en un archivo numerado con su contexto, l
 | [0018](0018-display-mode-from-compositor.md) | La resolución en uso se pregunta al compositor | Aceptada |
 | [0019](0019-hardware-left-alone.md) | Dejar en paz al hardware: suspensión, sensores, SSD y periféricos | Aceptada |
 | [0020](0020-no-reads-nobody-needs.md) | Ninguna lectura que nadie necesite | Aceptada |
-| [0021](0021-correct-behaviour.md) | Errores de comportamiento: arranque con la sesión, alertas, valores actuales y dispositivos que llegan después | Aceptada |
+| [0021](0021-correct-behaviour.md) | Errores de comportamiento: arranque con la sesión, alertas, valores actuales y dispositivos que llegan después | Aceptada; matizada por la 0026 |
 | [0022](0022-fine-performance.md) | Rendimiento fino: sin copias por ciclo, una conexión al bus del sistema y procesos más baratos | Aceptada; matizada por la 0024 |
 | [0023](0023-minor-hardening.md) | Mejoras menores: límites por cliente, menos registro, menos permisos y el acceso a los periféricos | Aceptada; matizada por la 0024 |
 | [0024](0024-gpu-processes-only.md) | Sin vista de procesos: solo los procesos de la GPU | Aceptada |
 | [0025](0025-menu-rows.md) | Menú de la barra configurable | Aceptada |
+| [0026](0026-hotplugged-devices.md) | Discos, sensores y GPU conectados en caliente | Aceptada |
