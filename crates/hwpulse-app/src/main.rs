@@ -12,10 +12,12 @@ mod peripherals;
 mod prefs;
 mod window;
 
-use std::ffi::OsString;
+use std::io::Write;
+use std::ops::ControlFlow;
 
 use adw::prelude::*;
 use gtk::{gio, glib};
+use hwpulse_i18n::tr;
 
 use crate::page::PageKind;
 
@@ -47,12 +49,43 @@ fn main() -> glib::ExitCode {
         // with SEND_ENVIRONMENT: the panel menu names the page there.
         .flags(gio::ApplicationFlags::HANDLES_COMMAND_LINE | gio::ApplicationFlags::SEND_ENVIRONMENT)
         .build();
+    // Declared, so `--help` lists them and a mistyped option is an error
+    // instead of a window that opens as if nothing had been asked.
+    app.add_main_option(
+        "page",
+        glib::Char::from(b'p'),
+        glib::OptionFlags::NONE,
+        glib::OptionArg::String,
+        tr("Open on this page (overview, cpu, memory, gpu, storage…)"),
+        Some(tr("PAGE")),
+    );
+    app.add_main_option(
+        "version",
+        glib::Char::from(b'v'),
+        glib::OptionFlags::NONE,
+        glib::OptionArg::None,
+        tr("Show the version and exit"),
+        None,
+    );
+    app.connect_handle_local_options(|_, options| {
+        if options.contains("version") {
+            // Nothing else to do if it cannot be written.
+            writeln!(
+                std::io::stdout(),
+                "hwpulse-app {}",
+                env!("CARGO_PKG_VERSION")
+            )
+            .ok();
+            return ControlFlow::Break(glib::ExitCode::SUCCESS);
+        }
+        ControlFlow::Continue(())
+    });
     // A second launch (e.g. from the panel menu) reaches this instance: it
     // presents the open window, on the requested page if there is one.
     app.connect_command_line(|app, command_line| {
         // The environment of the launch that sent the command line, not
         // this (first) instance's.
-        let page = requested_page(&command_line.arguments()).or_else(|| {
+        let page = requested_page(&command_line.options_dict()).or_else(|| {
             command_line
                 .getenv("HWPULSE_PAGE")
                 .and_then(|name| PageKind::from_slug(name.as_str()))
@@ -65,19 +98,9 @@ fn main() -> glib::ExitCode {
 }
 
 /// The page named by `--page=<slug>` or `--page <slug>`, if valid.
-fn requested_page(arguments: &[OsString]) -> Option<PageKind> {
-    let mut arguments = arguments.iter().skip(1).filter_map(|a| a.to_str());
-    while let Some(argument) = arguments.next() {
-        let name = match argument.strip_prefix("--page") {
-            Some("") => arguments.next(),
-            Some(rest) => rest.strip_prefix('='),
-            None => None,
-        };
-        if let Some(page) = name.and_then(PageKind::from_slug) {
-            return Some(page);
-        }
-    }
-    None
+fn requested_page(options: &glib::VariantDict) -> Option<PageKind> {
+    let name = options.lookup::<String>("page").ok().flatten()?;
+    PageKind::from_slug(&name)
 }
 
 #[cfg(test)]
@@ -86,30 +109,24 @@ mod tests {
 
     use super::*;
 
-    fn page(arguments: &[&str]) -> Option<PageKind> {
-        let arguments: Vec<OsString> = arguments.iter().map(OsString::from).collect();
-        requested_page(&arguments)
+    /// The options as `GLib` hands them over once it has parsed the command
+    /// line: `--page=gpu` and `--page gpu` are both `page` → `gpu`.
+    fn page(name: Option<&str>) -> Option<PageKind> {
+        let options = glib::VariantDict::new(None);
+        if let Some(name) = name {
+            options.insert("page", name);
+        }
+        requested_page(&options)
     }
 
     #[test]
-    fn page_argument() {
-        assert_eq!(page(&["hwpulse-app"]), None);
-        assert_eq!(
-            page(&["hwpulse-app", "--page=gpu"]),
-            Some(PageKind::Category(Category::Gpu))
-        );
-        assert_eq!(
-            page(&["hwpulse-app", "--page", "cpu"]),
-            Some(PageKind::Category(Category::Cpu))
-        );
+    fn page_option() {
+        assert_eq!(page(None), None);
+        assert_eq!(page(Some("gpu")), Some(PageKind::Category(Category::Gpu)));
+        assert_eq!(page(Some("cpu")), Some(PageKind::Category(Category::Cpu)));
         // The process list is gone (ADR 0024).
-        assert_eq!(page(&["hwpulse-app", "--page", "processes"]), None);
-        assert_eq!(
-            page(&["hwpulse-app", "--page=overview"]),
-            Some(PageKind::Overview)
-        );
-        assert_eq!(page(&["hwpulse-app", "--page=nothing"]), None);
-        assert_eq!(page(&["hwpulse-app", "--page"]), None);
-        assert_eq!(page(&["hwpulse-app", "--pages=gpu"]), None);
+        assert_eq!(page(Some("processes")), None);
+        assert_eq!(page(Some("overview")), Some(PageKind::Overview));
+        assert_eq!(page(Some("nothing")), None);
     }
 }

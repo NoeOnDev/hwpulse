@@ -164,15 +164,36 @@ fn scale(unit: Unit, extent: Option<(f64, f64)>) -> (f64, f64) {
         let low = (min / step).floor() * step;
         (step >= smallest && low + 2.0 * step >= max).then_some((low, low + 2.0 * step))
     };
-    let found = if matches!(unit, Unit::Bytes | Unit::BytesPerSecond) {
-        // Sizes read in binary multiples: 512 KiB, 1 MiB, 2 MiB…
-        (9..=60).find_map(|power| range_of(2_f64.powi(power)))
-    } else {
-        (-1..=12)
+    let found = match unit {
+        // Rates read in binary multiples: 512 KiB/s, 1 MiB/s, 2 MiB/s…
+        Unit::BytesPerSecond => (9..=60).find_map(|power| range_of(2_f64.powi(power))),
+        // Amounts read with one decimal of their multiple (17.2 GiB): the
+        // scale goes up in tenths of it at least, so its three numbers
+        // are never the same one three times.
+        Unit::Bytes => {
+            let (one, _) = byte_multiple(max);
+            (-1..=3)
+                .flat_map(|power| [1.0, 2.0, 5.0].map(|digit| digit * 10_f64.powi(power) * one))
+                .find_map(range_of)
+        }
+        _ => (-1..=12)
             .flat_map(|power| [1.0, 2.0, 2.5, 5.0].map(|digit| digit * 10_f64.powi(power)))
-            .find_map(range_of)
+            .find_map(range_of),
     };
     found.unwrap_or((min, max.max(min + smallest)))
+}
+
+/// The binary multiple an amount of bytes reads in, as [`Unit::format`]
+/// picks it, with its symbol: MiB at least, the smallest step of a scale.
+fn byte_multiple(bytes: f64) -> (f64, &'static str) {
+    const GIB: f64 = 1_073_741_824.0;
+    if bytes >= 1024.0 * GIB {
+        (1024.0 * GIB, "TiB")
+    } else if bytes >= GIB {
+        (GIB, "GiB")
+    } else {
+        (1_048_576.0, "MiB")
+    }
 }
 
 /// A number of a scale that reaches `top`: no decimals where they would
@@ -192,6 +213,11 @@ fn tick_label(unit: Unit, value: f64, top: f64) -> String {
         }
         // Rates start at zero and go up in powers of two: whole numbers.
         Unit::BytesPerSecond => unit.format(value).replacen(".0 ", " ", 1),
+        // One multiple for the whole scale: 0.9 / 1.0 / 1.1 GiB.
+        Unit::Bytes => {
+            let (one, symbol) = byte_multiple(top);
+            format!("{:.1} {symbol}", value / one)
+        }
         _ => unit.format(value),
     }
 }
@@ -864,6 +890,36 @@ mod tests {
         );
         // Nothing read yet: still a scale to show.
         assert_eq!(scale(Unit::Rpm, None), (0.0, 1000.0));
+    }
+
+    #[test]
+    fn memory_scales_never_repeat_a_number() {
+        let gib = 1_073_741_824.0;
+        let mib = 1_048_576.0;
+        let labels = |min: f64, max: f64| {
+            let (low, high) = scale(Unit::Bytes, Some((min, max)));
+            [low, f64::midpoint(low, high), high].map(|value| tick_label(Unit::Bytes, value, high))
+        };
+        // RAM in cache that barely moves: tenths of a GiB, not 9.7 / 9.7 / 9.7.
+        assert_eq!(
+            labels(9.70 * gib, 9.71 * gib),
+            ["9.6 GiB", "9.7 GiB", "9.8 GiB"]
+        );
+        assert_eq!(
+            labels(17.0 * gib, 17.3 * gib),
+            ["16.5 GiB", "17.0 GiB", "17.5 GiB"]
+        );
+        // The daemon's own memory, in MiB.
+        assert_eq!(
+            labels(38.2 * mib, 38.6 * mib),
+            ["38.0 MiB", "39.0 MiB", "40.0 MiB"]
+        );
+        // Across a multiple: one symbol for the three.
+        let across = labels(1000.0 * mib, 1100.0 * mib);
+        assert!(
+            across.iter().all(|label| label.ends_with("GiB")),
+            "{across:?}"
+        );
     }
 
     #[test]

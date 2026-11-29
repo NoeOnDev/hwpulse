@@ -1,7 +1,7 @@
 {
     "uuid": "hwpulse@noeondev.github.io",
     "name": "HwPulse",
-    "description": "Temperatures, usage and power of the hardware in the top bar, with a summary on click. Requires the HwPulse daemon.",
+    "description": "Temperatures, usage and power of the hardware in the top bar, with a summary on click. Requires the HwPulse daemon (package hwpulse-daemon), from https://github.com/NoeOnDev/hwpulse.",
     "shell-version": [
         "46",
         "47",

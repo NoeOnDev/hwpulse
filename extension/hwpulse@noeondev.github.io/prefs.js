@@ -53,7 +53,8 @@ export default class HwPulsePreferences extends ExtensionPreferences {
             (singular, plural, n) => this.ngettext(singular, plural, n));
         // Fits a 768 px screen under the top bar; the page scrolls.
         window.set_default_size(680, 700);
-        const page = new Adw.PreferencesPage({title: _('Top bar'), icon_name: 'utilities-system-monitor-symbolic'});
+        // An icon every theme has: Adwaita ships no `utilities-system-monitor`.
+        const page = new Adw.PreferencesPage({title: _('Top bar'), icon_name: 'computer-symbolic'});
         window.add(page);
         const menu = new MenuPage(settings, this.dir);
         window.add(menu.page);
@@ -259,7 +260,8 @@ class MetricsGroup {
             // The component too: "Total usage" alone does not say of what.
             const component = categoryTitle(matched[0]?.category);
             const subtitle = component ? `${component} · ${pattern}` : pattern;
-            const row = new Adw.ActionRow({title, subtitle});
+            // Names are not markup: "Bowers & Wilkins" has an ampersand.
+            const row = new Adw.ActionRow({title, subtitle, use_markup: false});
             const button = (icon, tooltip, sensitive, action) => {
                 const b = new Gtk.Button({
                     icon_name: icon,
@@ -328,7 +330,7 @@ class MetricsGroup {
         const metrics = this._available.filter(fitsPanel).sort((a, b) =>
             (order.get(a.category) ?? 99) - (order.get(b.category) ?? 99));
         const rows = metrics.map(metric => {
-            const row = new Adw.ActionRow({title: metric.label, activatable: true});
+            const row = new Adw.ActionRow({title: metric.label, activatable: true, use_markup: false});
             row._metric = metric;
             row._search = foldText(`${metric.label} ${metric.id}`);
             row._check = new Gtk.Image({icon_name: 'object-select-symbolic'});
@@ -554,6 +556,7 @@ class MenuPage {
                 const value = new Adw.SwitchRow({
                     title: candidateLabel(entry, metric),
                     active: chosen.includes(field),
+                    use_markup: false,
                 });
                 value.connect('notify::active', () => {
                     entry.fields = toggleField(entry, candidates, field);

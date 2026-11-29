@@ -539,8 +539,8 @@ msgid "no driver"
 msgstr "sin controlador"
 
 #: crates/hwpulse-providers/src/upower.rs
-msgid "Charger connected ({})"
-msgstr "Cargador conectado ({})"
+msgid "Charger ({})"
+msgstr "Cargador ({})"
 
 #: crates/hwpulse-providers/src/upower.rs
 msgid "Battery charge"
@@ -1514,6 +1514,21 @@ msgstr "Autoprueba corta: unos minutos, sin afectar a los datos. Pide la contras
 msgid "Computer"
 msgstr "Equipo"
 
+#. Heading of the tiles with the usage and the frequency of each thread of the processor.
+#: crates/hwpulse-app/src/page.rs
+msgid "Threads"
+msgstr "Hilos"
+
+#. Heading of the list with the charge of each peripheral.
+#: crates/hwpulse-app/src/page.rs
+msgid "Batteries"
+msgstr "Baterías"
+
+#. Heading of the list of power adapters.
+#: crates/hwpulse-app/src/page.rs
+msgid "Chargers"
+msgstr "Cargadores"
+
 #: crates/hwpulse-app/src/page.rs
 msgid "Peripheral settings"
 msgstr "Ajustes de los periféricos"
@@ -1565,8 +1580,8 @@ msgid "Configure peripherals"
 msgstr "Configurar periféricos"
 
 #: crates/hwpulse-app/src/peripherals.rs
-msgid "Changes are saved in the device itself."
-msgstr "Los cambios se guardan en el propio dispositivo."
+msgid "Changes are saved in the device itself. A device that is off or asleep is listed here once it wakes up."
+msgstr "Los cambios se guardan en el propio dispositivo. Un dispositivo apagado o en reposo aparece aquí en cuanto se enciende o se mueve."
 
 #: crates/hwpulse-app/src/peripherals.rs
 msgid "Configure…"
@@ -1655,8 +1670,8 @@ msgid "HwPulse warns with a notification even when the app is closed. Each alert
 msgstr "HwPulse avisa con una notificación aunque la app esté cerrada. Cada alerta avisa una vez y no se repite antes de 10 minutos."
 
 #: crates/hwpulse-app/src/prefs.rs
-msgid "Only while the top bar or another window shows the GPU, so that the NVIDIA driver is not loaded all the time"
-msgstr "Solo mientras la barra u otra ventana muestran la GPU, para no tener el driver de NVIDIA cargado todo el tiempo"
+msgid "Only while the top bar or another window shows the GPU, so that it is not kept awake just to watch it"
+msgstr "Solo mientras la barra u otra ventana muestran la GPU, para no mantenerla despierta solo por vigilarla"
 
 #: crates/hwpulse-app/src/prefs.rs
 msgid "Could not save the change"
@@ -1674,7 +1689,7 @@ msgstr "Umbral ({})"
 
 #: crates/hwpulse-app/src/prefs.rs
 msgid "Every 0.5 s"
-msgstr "Cada 0,5 s"
+msgstr "Cada 0.5 s"
 
 #: crates/hwpulse-app/src/prefs.rs
 msgid "Every 1 s"
@@ -1689,7 +1704,7 @@ msgstr "Cada 2 s"
 #: crates/hwpulse-app/src/prefs.rs
 msgctxt "decimal number"
 msgid "{}.{}"
-msgstr "{},{}"
+msgstr "{}.{}"
 
 #. Why the refresh interval is doubled; followed by ": updates every … s".
 #: crates/hwpulse-app/src/window.rs
@@ -1731,8 +1746,8 @@ msgid "The HwPulse daemon is not responding"
 msgstr "El daemon de HwPulse no responde"
 
 #: crates/hwpulse-app/src/window.rs
-msgid "Check that it is installed (scripts/dev-install.sh) and try again."
-msgstr "Verifica que esté instalado (scripts/dev-install.sh) y vuelve a intentarlo."
+msgid "Check that the hwpulse-daemon package is installed and that its service runs (systemctl --user status hwpulsed), then try again."
+msgstr "Verifica que el paquete hwpulse-daemon esté instalado y que su servicio esté en marcha (systemctl --user status hwpulsed), y vuelve a intentarlo."
 
 #: crates/hwpulse-app/src/window.rs
 msgid "Self-test started: it takes a few minutes"
@@ -1779,3 +1794,17 @@ msgid "History of {} metric exported"
 msgid_plural "History of {} metrics exported"
 msgstr[0] "Historial de {} métrica exportado"
 msgstr[1] "Historial de {} métricas exportado"
+
+#. Help of the --page option of the app; the names in parentheses are typed as they are.
+#: crates/hwpulse-app/src/main.rs
+msgid "Open on this page (overview, cpu, memory, gpu, storage…)"
+msgstr "Abrir en esta página (overview, cpu, memory, gpu, storage…)"
+
+#. Placeholder of the value of --page in the help of the app.
+#: crates/hwpulse-app/src/main.rs
+msgid "PAGE"
+msgstr "PÁGINA"
+
+#: crates/hwpulse-app/src/main.rs
+msgid "Show the version and exit"
+msgstr "Mostrar la versión y salir"

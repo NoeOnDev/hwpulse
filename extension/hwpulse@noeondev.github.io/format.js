@@ -29,6 +29,9 @@ const N_ = text => text;
 export function setTranslator(gettext = null, ngettextFunction = null) {
     _ = gettext ?? untranslated;
     ngettext = ngettextFunction ?? untranslatedPlural;
+    // Nothing kept from one use to the next when the extension is disabled.
+    if (gettext === null)
+        PATTERNS.clear();
 }
 
 /**
@@ -91,7 +94,11 @@ function formatDuration(seconds) {
     const minutes = Math.round(seconds / 60);
     if (minutes < 60)
         return `${minutes} min`;
-    return `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
+    const hours = Math.floor(minutes / 60);
+    if (hours < 48)
+        return `${hours} h ${minutes % 60} min`;
+    // Days of uptime: minutes say nothing (as the daemon's clients do).
+    return `${Math.floor(hours / 24)} d ${hours % 24} h`;
 }
 
 /**
@@ -292,10 +299,14 @@ export function shortTag(metric) {
         // in the top bar, like "CPU" or "RAM".
         return _('Net');
     case 'hwmon':
-        return field?.startsWith('fan') ? 'Fan' : 'Temp';
+        // Translators: short tags before the speed of a fan and before a
+        // temperature of the board in the top bar, like "CPU" or "RAM".
+        return field?.startsWith('fan') ? _('Fan') : _('Temp');
     case 'battery':
     case 'power':
-        return 'Bat';
+        // Translators: short tag before the charge of the battery in the
+        // top bar, like "CPU" or "RAM".
+        return _('Bat');
     case 'peripheral':
         return shortDeviceName(batteryDevice(metric.label) ?? metric.label);
     case 'hwpulse':

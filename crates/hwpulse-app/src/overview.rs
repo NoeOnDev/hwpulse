@@ -254,7 +254,7 @@ pub(crate) fn device_title(group: &str, device: &str, all: &[String]) -> String 
 
 /// The device a label of the daemon names after a colon ("Battery: MX
 /// Keys" → "MX Keys"), whatever the language of the label.
-fn device_of(label: &str) -> &str {
+pub(crate) fn device_of(label: &str) -> &str {
     label.split_once(": ").map_or(label, |(_, device)| device)
 }
 

@@ -3,7 +3,9 @@
 //! HwPulse terminal client.
 
 use std::collections::HashMap;
-use std::io::{self, BufWriter, Write};
+use std::io::{self, BufWriter, IsTerminal, Write};
+use std::process::ExitCode;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use anyhow::{Context, bail};
@@ -46,8 +48,10 @@ enum Command {
     },
     /// Show how much each provider costs to read.
     Stats,
-    /// Write the history kept by the daemon (numbers only) as CSV or JSON.
-    /// The daemon keeps the last 600 samples of each metric read recently.
+    /// Write the history kept by the daemon as CSV or JSON.
+    ///
+    /// Numbers only. The daemon keeps the last 600 samples of each metric
+    /// read recently.
     Export {
         /// Patterns where `*` matches anything (default: every metric).
         patterns: Vec<String>,
@@ -61,22 +65,26 @@ enum Command {
         #[arg(short, long)]
         output: Option<std::path::PathBuf>,
     },
-    /// Show the power source and the battery saver, or change the saver
-    /// (`hwpulse power --saver off`).
+    /// Show the power source and the battery saver, or change the saver.
+    ///
+    /// For example: `hwpulse power --saver off`.
     Power {
         /// Slower reads while on battery.
         #[arg(long)]
         saver: Option<Toggle>,
     },
     /// Start a short SMART self-test on an NVMe drive (e.g. `nvme0n1`).
+    ///
     /// Asks for the administrator password; progress shows in
     /// `hwpulse get 'disk.*.smart.selftest'`.
     Selftest {
         /// Drive name, as in `disk.<name>.smart.*`.
         disk: String,
     },
-    /// Show the settings of the Logitech devices, or change one
-    /// (`hwpulse peripherals set g304_lightspeed_wireless_gaming_mouse dpi 1600`).
+    /// Show the settings of the Logitech devices, or change one.
+    ///
+    /// For example:
+    /// `hwpulse peripherals set g304_lightspeed_wireless_gaming_mouse dpi 1600`.
     Peripherals {
         #[command(subcommand)]
         action: Option<PeripheralAction>,
@@ -115,8 +123,9 @@ enum PeripheralAction {
 
 #[derive(Debug, Subcommand)]
 enum AlertAction {
-    /// Enable, disable or change the threshold of a rule (e.g.
-    /// `hwpulse alerts set cpu_temp --threshold 90`).
+    /// Enable, disable or change the threshold of a rule.
+    ///
+    /// For example: `hwpulse alerts set cpu_temp --threshold 90`.
     Set {
         /// Rule id, as shown by `hwpulse alerts`.
         rule: String,
@@ -150,16 +159,55 @@ const OVERVIEW: [&str; 14] = [
     "hwpulse.self.*",
 ];
 
-fn main() -> anyhow::Result<()> {
+fn main() -> ExitCode {
     // What is printed for people is in their language; the help that clap
     // writes and the exported data are not translated.
     hwpulse_i18n::init();
     let cli = Cli::parse();
-    tokio::runtime::Builder::new_current_thread()
+    let result = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
-        .context(tr("cannot start the Tokio runtime"))?
-        .block_on(run(cli.command))
+        .context(tr("cannot start the Tokio runtime"))
+        .and_then(|runtime| runtime.block_on(run(cli.command)));
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        // Whoever read the output had enough (`hwpulse list | head`): that
+        // is not an error to report.
+        Err(error) if is_broken_pipe(&error) => ExitCode::SUCCESS,
+        Err(error) => {
+            // Nothing else to do if even this cannot be written.
+            writeln!(io::stderr(), "Error: {error:?}").ok();
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Whether `error` is a write to a pipe nobody reads any more.
+fn is_broken_pipe(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
+        cause
+            .downcast_ref::<io::Error>()
+            .is_some_and(|io| io.kind() == io::ErrorKind::BrokenPipe)
+    })
+}
+
+/// Whether the output is a terminal that takes colours: not a pipe or a
+/// file, and `NO_COLOR` is not set (<https://no-color.org>).
+fn styled() -> bool {
+    static STYLED: OnceLock<bool> = OnceLock::new();
+    *STYLED.get_or_init(|| {
+        io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty())
+    })
+}
+
+/// `text` dimmed on a terminal, as it is anywhere else: the ids next to
+/// the names, there to copy, not to read first.
+fn dim(text: &str) -> String {
+    if styled() {
+        format!("\x1b[2m{text}\x1b[0m")
+    } else {
+        text.to_owned()
+    }
 }
 
 async fn run(command: Command) -> anyhow::Result<()> {
@@ -374,7 +422,7 @@ async fn print_peripherals(out: &mut impl Write, daemon: &DaemonProxy<'_>) -> an
     for (device, name, key, _label, kind, value, min, max, step, choices, locked, _note) in settings
     {
         if device != last_device {
-            writeln!(out, "\n{name}  \x1b[2m{device}\x1b[0m")?;
+            writeln!(out, "\n{name}  {}", dim(&device))?;
             last_device = device;
         }
         let accepted = match kind.as_str() {
@@ -430,7 +478,7 @@ async fn print_alerts(out: &mut impl Write, daemon: &DaemonProxy<'_>) -> anyhow:
     }
     for (rule, metric, text) in active {
         let active = tr("ACTIVE");
-        writeln!(out, "{active} {rule}: {text}   \x1b[2m{metric}\x1b[0m")?;
+        writeln!(out, "{active} {rule}: {text}   {}", dim(&metric))?;
     }
     Ok(())
 }
@@ -467,11 +515,17 @@ async fn watch(
                 }
                 silent = false;
                 let mut out = BufWriter::new(io::stdout().lock());
-                // Clear the screen and move to the top-left corner.
-                write!(out, "\x1b[2J\x1b[H")?;
-                let heading = trf("HwPulse · every {} ms · Ctrl+C to quit", &[&interval]);
-                writeln!(out, "{heading}\n")?;
+                if styled() {
+                    // Clear the screen and move to the top-left corner.
+                    write!(out, "\x1b[2J\x1b[H")?;
+                    let heading = trf("HwPulse · every {} ms · Ctrl+C to quit", &[&interval]);
+                    writeln!(out, "{heading}\n")?;
+                }
                 print_values(&mut out, &selected, &args.values)?;
+                if !styled() {
+                    // In a pipe or a file: one block after another.
+                    writeln!(out)?;
+                }
                 out.flush()?;
             }
             _ = interrupt.recv() => break,
@@ -620,14 +674,25 @@ fn print_values(
     selected: &[&MetricInfo],
     values: &HashMap<String, zbus::OwnedVariant>,
 ) -> io::Result<()> {
-    for (id, label, unit, ..) in selected {
-        let unit = Unit::from_wire(unit).unwrap_or(Unit::None);
-        let text = match values.get(id).and_then(value_from_variant) {
-            Some(Value::Number(n)) => unit.format(n),
-            Some(Value::Text(t)) => t.to_string(),
-            None => "—".to_owned(),
-        };
-        writeln!(out, "{label:<38} {text:>14}   \x1b[2m{id}\x1b[0m")?;
+    let texts: Vec<String> = selected
+        .iter()
+        .map(|(id, _, unit, ..)| {
+            let unit = Unit::from_wire(unit).unwrap_or(Unit::None);
+            match values.get(id).and_then(value_from_variant) {
+                Some(Value::Number(n)) => unit.format(n),
+                Some(Value::Text(t)) => t.to_string(),
+                None => "—".to_owned(),
+            }
+        })
+        .collect();
+    // The columns stay in line whatever is listed: a long name or a long
+    // text (the model of a memory module) widens its column.
+    let label_w = selected.iter().map(|m| char_width(&m.1)).max();
+    let label_w = label_w.unwrap_or(0).max(38);
+    let text_w = texts.iter().map(|text| char_width(text)).max();
+    let text_w = text_w.unwrap_or(0).max(14);
+    for ((id, label, ..), text) in selected.iter().zip(&texts) {
+        writeln!(out, "{label:<label_w$} {text:>text_w$}   {}", dim(id))?;
     }
     Ok(())
 }

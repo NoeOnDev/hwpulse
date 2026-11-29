@@ -2,6 +2,7 @@
 name = "hwpulse-app"
 description = "HwPulse desktop app built with GTK4 and libadwaita."
 version.workspace = true
+repository.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true

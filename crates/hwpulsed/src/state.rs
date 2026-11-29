@@ -656,8 +656,9 @@ impl State {
         }
     }
 
-    /// Latest values of `ids`, reading their providers now if they were not
-    /// read within their tier's minimum interval.
+    /// Current values of `ids`, reading their providers now if they were not
+    /// read within their tier's minimum interval. A metric its provider no
+    /// longer gives is left out.
     pub(crate) fn snapshot(
         &mut self,
         ids: &[String],
@@ -704,10 +705,15 @@ impl State {
                 slot.release_at = Some(now + RELEASE_GRACE);
             }
         }
+        // Only what the latest read of each provider gave: a value it did
+        // not give again (a GPU that fell asleep) is not the current one.
         requested
             .into_iter()
             .filter_map(|i| {
                 let entry = &self.entries[i];
+                if entry.read != self.slots[entry.slot].reads_done {
+                    return None;
+                }
                 entry
                     .last
                     .as_ref()
@@ -1094,6 +1100,16 @@ mod tests {
         assert!(state.collect_tick(later, 1000).0.is_empty());
         // Its last value is still there for whoever asks for it.
         assert!(state.latest(&MetricId::new("gpu.m0").unwrap()).is_some());
+        // But a snapshot is of the current values: a page opened now must
+        // not show the temperature of before as live.
+        let much_later = later + Duration::from_secs(5);
+        assert_eq!(state.snapshot(&ids(&["gpu.m0"]), much_later, 6000).len(), 0);
+        *awake.lock().unwrap() = true;
+        let awake_again = much_later + Duration::from_secs(5);
+        assert_eq!(
+            state.snapshot(&ids(&["gpu.m0"]), awake_again, 11_000).len(),
+            1
+        );
     }
 
     #[test]

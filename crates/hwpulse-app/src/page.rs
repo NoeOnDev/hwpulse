@@ -3,7 +3,7 @@
 //! One page of the app: the metrics of a category laid out as chart cards,
 //! compact tiles (per thread / per core) and a details list.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -182,8 +182,14 @@ impl PageKind {
 /// How a metric is shown.
 enum Layout {
     Card,
-    Tile { group: String, name: String },
+    Tile {
+        group: String,
+        name: String,
+    },
     Detail,
+    /// A row with a meter: the charge of a battery, which moves too
+    /// slowly for a chart of two minutes to be anything but a flat line.
+    Meter,
 }
 
 fn layout(metric: &Metric, overview: bool) -> Layout {
@@ -198,16 +204,26 @@ fn layout(metric: &Metric, overview: bool) -> Layout {
             other => other,
         };
         let (group, name) = match *kind {
+            // The usage of a thread and its frequency share one tile.
+            "thread" if field == "usage" => (tr("Threads").to_owned(), trf("Thread {}", &[number])),
             "thread" => (trf("{} per thread", &[&what]), trf("Thread {}", &[number])),
             "ccd" => (trf("{} per CCD", &[&what]), trf("CCD {}", &[number])),
             _ => (trf("{} per core", &[&what]), trf("Core {}", &[number])),
         };
         return Layout::Tile { group, name };
     }
+    // The charge of a battery, of the computer or of a peripheral.
+    let charge = matches!(
+        segments.as_slice(),
+        ["battery", _, "percent"] | ["peripheral", _, "battery"]
+    );
+    if charge && metric.unit == Unit::Percent {
+        return Layout::Meter;
+    }
     // Inventories and slowly-changing health data read better as a list.
     let listed = metric.id.contains(".smart.")
-        // Peripheral settings (DPI, backlight…) rarely change; batteries are charted.
-        || (metric.category == Some(Category::Peripherals) && !metric.id.ends_with(".battery"))
+        // Peripheral settings (DPI, backlight…) rarely change.
+        || metric.category == Some(Category::Peripherals)
         || matches!(
             metric.category,
             Some(Category::Audio | Category::Displays | Category::Devices | Category::System)
@@ -225,7 +241,10 @@ fn layout(metric: &Metric, overview: bool) -> Layout {
             | Unit::Rpm
     ) || (metric.unit == Unit::Bytes
         && matches!(field, "used" | "available" | "cached" | "vram_used"));
-    if chartable && !STATIC_FIELDS.contains(&field) {
+    // What the cores draw is nearly all of what the processor draws: a
+    // second chart of the same curve says less than the number in the list.
+    let repeated = metric.id == "cpu.power_cores";
+    if chartable && !repeated && !STATIC_FIELDS.contains(&field) {
         Layout::Card
     } else {
         Layout::Detail
@@ -260,11 +279,52 @@ struct Tile {
     metric: Metric,
     value: gtk::Label,
     level: Option<gtk::LevelBar>,
+    /// A second, smaller value under the meter (a thread's frequency
+    /// under its usage); hidden unless the tile has one.
+    extra: gtk::Label,
 }
 
 struct Detail {
     metric: Metric,
     value: gtk::Label,
+    /// The meter of a battery's charge.
+    level: Option<gtk::LevelBar>,
+}
+
+/// The chart cards of one device, under its heading.
+struct Section {
+    /// The device it belongs to (`net.wlo1`), empty for none.
+    key: String,
+    /// A network interface that is down hides its charts.
+    connected: Cell<bool>,
+    heading: gtk::Label,
+    flow: gtk::FlowBox,
+    /// The places of its cards in the grid.
+    cards: Vec<gtk::Widget>,
+    /// Whether it has a heading to show when it is not the only one.
+    titled: bool,
+}
+
+/// Shows the sections that have a card to show, and their headings when
+/// there are several of them: a grid without cards still takes its spacing
+/// on the page, and a heading over the only charts of a page (a battery
+/// whose computer gives no total power) says nothing.
+fn show_sections(sections: &[Section]) {
+    // Their own flag, not `is_visible`: that one is false for a card whose
+    // grid is still hidden.
+    let shown: Vec<bool> = sections
+        .iter()
+        .map(|section| {
+            section.connected.get() && section.cards.iter().any(gtk::Widget::get_visible)
+        })
+        .collect();
+    let several = shown.iter().filter(|shown| **shown).count() > 1;
+    for (section, shown) in sections.iter().zip(shown) {
+        section.flow.set_visible(shown);
+        section
+            .heading
+            .set_visible(shown && several && section.titled);
+    }
 }
 
 /// A built page and the widgets to update.
@@ -274,6 +334,11 @@ pub(crate) struct Page {
     ids: Vec<String>,
     cards: HashMap<String, Card>,
     tiles: HashMap<String, Tile>,
+    /// Second value of a tile → id of the tile's metric.
+    tile_extras: HashMap<String, String>,
+    /// Threshold of the alert that watches the processor's temperature, if
+    /// it is on: the temperatures of its cores are coloured by it.
+    cpu_temp_alert: Cell<Option<f64>>,
     details: HashMap<String, Detail>,
     /// Secondary values of the overview cards.
     chips: HashMap<String, Chip>,
@@ -281,9 +346,9 @@ pub(crate) struct Page {
     pairs: HashMap<String, String>,
     /// GPU power state → the card it puts to sleep.
     sleepers: HashMap<String, String>,
-    /// Device sections (`net.wlo1` → heading and cards), hidden while the
-    /// network interface is disconnected.
-    sections: HashMap<String, (gtk::Label, gtk::FlowBox, bool)>,
+    /// The chart cards by device (`net.wlo1`, `gpu.nvidia0`), each under
+    /// its heading; see [`show_sections`].
+    section_parts: Rc<Vec<Section>>,
     /// Overview cards and the page each one opens.
     targets: Rc<Vec<(gtk::FlowBoxChild, PageKind)>>,
     overview: Option<gtk::FlowBox>,
@@ -317,11 +382,13 @@ impl Page {
             ids: Vec::new(),
             cards: HashMap::new(),
             tiles: HashMap::new(),
+            tile_extras: HashMap::new(),
+            cpu_temp_alert: Cell::new(None),
             details: HashMap::new(),
             chips: HashMap::new(),
             pairs: HashMap::new(),
             sleepers: HashMap::new(),
-            sections: HashMap::new(),
+            section_parts: Rc::new(Vec::new()),
             targets: Rc::new(Vec::new()),
             overview: None,
             self_tests: Vec::new(),
@@ -424,6 +491,8 @@ impl Page {
                     metric: main.clone(),
                     value,
                     level: Some(level),
+                    // The overview's battery has nothing under its meter.
+                    extra: gtk::Label::new(None),
                 },
             );
         } else {
@@ -558,18 +627,20 @@ impl Page {
                     self.cards.insert(metric.id.clone(), card);
                 }
                 Layout::Tile { group, name } => {
-                    let flow =
-                        if let Some((_, flow)) = tile_groups.iter().find(|(g, _)| *g == group) {
-                            flow.clone()
-                        } else {
-                            let flow = flow_box(12, 6);
-                            tile_groups.push((group, flow.clone()));
-                            flow
-                        };
-                    let (widget, tile) = build_tile(metric, &name);
-                    flow.insert(&widget, -1);
+                    self.add_tile(metric, group, &name, &mut tile_groups);
+                }
+                Layout::Meter => {
+                    let (row, detail) = build_meter(metric);
+                    // The batteries of the peripherals get a list of their
+                    // own, apart from their settings.
+                    let key = if metric.category == Some(Category::Peripherals) {
+                        "batteries"
+                    } else {
+                        metric.id.as_str()
+                    };
+                    detail_group(&mut detail_groups, key).add(&row);
                     self.ids.push(metric.id.clone());
-                    self.tiles.insert(metric.id.clone(), tile);
+                    self.details.insert(metric.id.clone(), detail);
                 }
                 Layout::Detail => {
                     let (row, detail) = build_detail(metric);
@@ -608,18 +679,52 @@ impl Page {
         }
     }
 
+    /// Adds the tile of `metric` to its group, or, for the frequency of a
+    /// thread, its value to the tile of that thread's usage.
+    fn add_tile(
+        &mut self,
+        metric: &Metric,
+        group: String,
+        name: &str,
+        tile_groups: &mut Vec<(String, gtk::FlowBox)>,
+    ) {
+        self.ids.push(metric.id.clone());
+        if let Some(usage) = thread_usage_id(&metric.id)
+            && let Some(tile) = self.tiles.get(&usage)
+        {
+            tile.extra.set_visible(true);
+            self.tile_extras.insert(metric.id.clone(), usage);
+            return;
+        }
+        let flow = if let Some((_, flow)) = tile_groups.iter().find(|(g, _)| *g == group) {
+            flow.clone()
+        } else {
+            let flow = flow_box(12, 6);
+            tile_groups.push((group, flow.clone()));
+            flow
+        };
+        let (widget, tile) = build_tile(metric, name);
+        flow.insert(&widget, -1);
+        self.tiles.insert(metric.id.clone(), tile);
+    }
+
     /// The chart cards of each device, under its heading when there are
     /// several, and the process list of each NVIDIA GPU under its charts.
     fn append_sections(&mut self, sections: Vec<(String, String, gtk::FlowBox)>) {
         // Headings only tell devices apart: one device needs none.
         let headed = sections.len() > 1;
+        let mut parts = Vec::new();
         for (key, title, flow) in sections {
             let heading = gtk::Label::builder()
                 .label(&title)
                 .xalign(0.0)
-                .visible(headed)
                 .css_classes(["title-4"])
                 .build();
+            // Four charts read better as two rows of two than as three
+            // and one alone.
+            if std::iter::successors(flow.first_child(), gtk::Widget::next_sibling).count() == 4 {
+                flow.set_max_children_per_line(2);
+            }
             self.content.append(&heading);
             self.content.append(&flow);
             if let Some(device) = key.strip_prefix("gpu.")
@@ -629,10 +734,33 @@ impl Page {
                 self.content.append(list.widget());
                 self.gpu_processes.push((device.to_owned(), list));
             }
-            // Kept even without a heading: a single interface that goes
-            // down hides its charts too.
-            self.sections.insert(key, (heading, flow, headed));
+            parts.push(Section {
+                key,
+                connected: Cell::new(true),
+                // A section of no device has no title: an empty heading
+                // would only leave a gap.
+                titled: headed && !title.is_empty(),
+                heading,
+                cards: std::iter::successors(flow.first_child(), gtk::Widget::next_sibling)
+                    .collect(),
+                flow,
+            });
         }
+        // Cards stay hidden until their metric has a value, so what a
+        // section shows is only known as values arrive: each card that
+        // appears has the headings looked at again. The page owns the
+        // sections; the cards only know them weakly.
+        let parts = Rc::new(parts);
+        show_sections(&parts);
+        for card in parts.iter().flat_map(|section| &section.cards) {
+            let parts = Rc::downgrade(&parts);
+            card.connect_visible_notify(move |_| {
+                if let Some(parts) = parts.upgrade() {
+                    show_sections(&parts);
+                }
+            });
+        }
+        self.section_parts = parts;
     }
 
     pub(crate) fn widget(&self) -> &gtk::ScrolledWindow {
@@ -665,6 +793,37 @@ impl Page {
     /// The self-test buttons, by drive name (`nvme0n1`).
     pub(crate) fn self_test_buttons(&self) -> &[(String, gtk::Button)] {
         &self.self_tests
+    }
+
+    /// Sets the threshold of the processor's temperature alert (`None`
+    /// when the rule is off): the temperatures of the cores turn amber and
+    /// red by it from their next value on.
+    pub(crate) fn set_cpu_temp_alert(&self, threshold: Option<f64>) {
+        self.cpu_temp_alert.set(threshold);
+    }
+
+    /// The alert threshold that colours `metric`, if any. The rule watches
+    /// the temperature of the whole processor, which is never below that
+    /// of its hottest core: a core in red means the alert is at hand too.
+    fn alert_for(&self, metric: &Metric) -> Option<f64> {
+        let part_of_cpu = metric.unit == Unit::Celsius
+            && (metric.id.starts_with("cpu.core.") || metric.id.starts_with("cpu.ccd."));
+        self.cpu_temp_alert.get().filter(|_| part_of_cpu)
+    }
+
+    /// The shortest interval any of the page's live data is read at, in
+    /// milliseconds: asking for less changes nothing on screen.
+    pub(crate) fn fastest_interval_ms(&self) -> u32 {
+        let fastest = self
+            .cards
+            .values()
+            .map(|card| &card.metric)
+            .chain(self.tiles.values().map(|tile| &tile.metric))
+            .map(|metric| metric.tier.min_interval())
+            .min();
+        fastest.map_or(0, |interval| {
+            u32::try_from(interval.as_millis()).unwrap_or(u32::MAX)
+        })
     }
 
     /// Whether the page shows changing data (charts or tiles). A page of
@@ -752,16 +911,30 @@ impl Page {
                 if let (Some(level), Value::Number(n)) = (&tile.level, value) {
                     level.set_value(n.clamp(0.0, level.max_value()));
                 }
+                if let Value::Number(n) = value {
+                    tile.colour(self.alert_for(&tile.metric), *n);
+                }
+            } else if let Some(tile) = self
+                .tile_extras
+                .get(id)
+                .and_then(|main| self.tiles.get(main))
+            {
+                if let Value::Number(megahertz) = value {
+                    set_text(&tile.extra, &gigahertz_text(*megahertz));
+                }
             } else if let Some(detail) = self.details.get(id) {
                 set_text(&detail.value, &value_text(&detail.metric, Some(value)));
+                if let (Some(level), Value::Number(n)) = (&detail.level, value) {
+                    level.set_value(n.clamp(0.0, level.max_value()));
+                }
                 // A disconnected network interface hides its charts.
-                if let Some(base) = id.strip_suffix(".state")
-                    && let Some((heading, flow, headed)) = self.sections.get(base)
+                if id.starts_with("net.")
+                    && let Some(base) = id.strip_suffix(".state")
+                    && let Some(section) = self.section_parts.iter().find(|s| s.key == base)
                     && let Value::Text(state) = value
                 {
-                    let connected = !is_disconnected(state);
-                    heading.set_visible(connected && *headed);
-                    flow.set_visible(connected);
+                    section.connected.set(!is_disconnected(state));
+                    show_sections(&self.section_parts);
                 }
                 // No second test while one runs.
                 if let (Some(disk), Value::Text(text)) = (self_test_disk(id), value)
@@ -772,6 +945,67 @@ impl Page {
             }
         }
     }
+}
+
+/// How close a temperature is to its alert, as the top bar shows it
+/// (ADR 0014): amber from [`WARNING_MARGIN`] degrees before the threshold,
+/// red from the threshold on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Heat {
+    Normal,
+    Warning,
+    Critical,
+}
+
+/// Degrees before its alert at which a temperature turns amber.
+const WARNING_MARGIN: f64 = 10.0;
+
+fn heat(celsius: f64, threshold: Option<f64>) -> Heat {
+    match threshold {
+        Some(threshold) if celsius >= threshold => Heat::Critical,
+        Some(threshold) if celsius >= threshold - WARNING_MARGIN => Heat::Warning,
+        _ => Heat::Normal,
+    }
+}
+
+impl Tile {
+    /// Colours the value and its meter by how close it is to `threshold`.
+    fn colour(&self, threshold: Option<f64>, value: f64) {
+        let heat = heat(value, threshold);
+        for (class, wanted) in [
+            ("hwpulse-warning", Heat::Warning),
+            ("hwpulse-critical", Heat::Critical),
+        ] {
+            let on = heat == wanted;
+            if self.value.has_css_class(class) != on {
+                let widgets: [&gtk::Widget; 2] = [
+                    self.value.upcast_ref(),
+                    self.level
+                        .as_ref()
+                        .map_or(self.value.upcast_ref(), |level| level.upcast_ref()),
+                ];
+                for widget in widgets {
+                    if on {
+                        widget.add_css_class(class);
+                    } else {
+                        widget.remove_css_class(class);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// `cpu.thread.3.usage` for `cpu.thread.3.freq`.
+fn thread_usage_id(id: &str) -> Option<String> {
+    let number = id.strip_prefix("cpu.thread.")?.strip_suffix(".freq")?;
+    Some(format!("cpu.thread.{number}.usage"))
+}
+
+/// A frequency always in GHz ("0.80 GHz"), so a column of them compares at
+/// a glance.
+fn gigahertz_text(megahertz: f64) -> String {
+    format!("{:.2} GHz", megahertz / 1000.0)
 }
 
 impl Card {
@@ -818,6 +1052,8 @@ fn section_of(metric: &Metric, selected: &[&Metric]) -> (String, String) {
             .unwrap_or(device)
             .to_owned(),
         "battery" => tr("Battery").to_owned(),
+        // The draw of the whole machine, next to the battery's.
+        "power" => tr("Computer").to_owned(),
         _ => return (String::new(), String::new()),
     };
     (format!("{group}.{device}"), title)
@@ -842,12 +1078,17 @@ fn self_test_disk(id: &str) -> Option<&str> {
 }
 
 fn build_detail(metric: &Metric) -> (adw::ActionRow, Detail) {
+    // A long text (a model, a list of paired computers) gives way in a
+    // narrow window instead of pushing the row out of it.
     let value = gtk::Label::builder()
         .label("—")
         .css_classes(["numeric"])
+        .ellipsize(gtk::pango::EllipsizeMode::End)
         .build();
+    // The label is a name, not markup: "Bowers & Wilkins" has an ampersand.
     let row = adw::ActionRow::builder()
         .title(metric.label.as_str())
+        .use_markup(false)
         .build();
     row.add_suffix(&value);
     (
@@ -855,11 +1096,54 @@ fn build_detail(metric: &Metric) -> (adw::ActionRow, Detail) {
         Detail {
             metric: metric.clone(),
             value,
+            level: None,
         },
     )
 }
 
-/// The details group for a metric (by first id segment), created on first use.
+/// A row for the charge of a battery: its name, a meter and the
+/// percentage, like the desktop's own power settings list them.
+fn build_meter(metric: &Metric) -> (adw::ActionRow, Detail) {
+    // In the list of batteries the device's name says it all:
+    // "Battery: MX Master 4" → "MX Master 4".
+    let title = if metric.category == Some(Category::Peripherals) {
+        overview::device_of(&metric.label)
+    } else {
+        metric.label.as_str()
+    };
+    let row = adw::ActionRow::builder()
+        .title(title)
+        .use_markup(false)
+        .build();
+    let level = meter();
+    level.set_hexpand(false);
+    level.set_width_request(220);
+    // As wide as "100.0 %", so the meters of a list line up.
+    let value = gtk::Label::builder()
+        .label("—")
+        .xalign(1.0)
+        .width_chars(7)
+        .css_classes(["numeric"])
+        .build();
+    let suffix = gtk::Box::builder()
+        .spacing(12)
+        .valign(gtk::Align::Center)
+        .build();
+    suffix.append(&level);
+    suffix.append(&value);
+    row.add_suffix(&suffix);
+    (
+        row,
+        Detail {
+            metric: metric.clone(),
+            value,
+            level: Some(level),
+        },
+    )
+}
+
+/// The details group for a metric (by first id segment, or the whole of a
+/// key without dots), created on first use.
 fn detail_group(
     groups: &mut Vec<(String, adw::PreferencesGroup)>,
     id: &str,
@@ -885,6 +1169,9 @@ fn detail_title(group: &str) -> &'static str {
         "display" => tr("Displays"),
         "bluetooth" => "Bluetooth",
         "peripheral" => tr("Peripheral settings"),
+        "battery" => tr("Battery"),
+        "batteries" => tr("Batteries"),
+        "power" => tr("Chargers"),
         _ => tr("Details"),
     }
 }
@@ -987,8 +1274,8 @@ fn build_tile(metric: &Metric, name: &str) -> (gtk::Box, Tile) {
         .spacing(4)
         .margin_top(8)
         .margin_bottom(8)
-        .margin_start(10)
-        .margin_end(10)
+        .margin_start(8)
+        .margin_end(8)
         .build();
     inner.append(
         &gtk::Label::builder()
@@ -1012,11 +1299,19 @@ fn build_tile(metric: &Metric, name: &str) -> (gtk::Box, Tile) {
         gtk::LevelBar::builder()
             .min_value(0.0)
             .max_value(max)
+            .css_classes(["hwpulse-level"])
             .build()
     });
     if let Some(level) = &level {
         inner.append(level);
     }
+    let extra = gtk::Label::builder()
+        .label("—")
+        .xalign(0.0)
+        .visible(false)
+        .css_classes(["caption", "numeric", "dim-label"])
+        .build();
+    inner.append(&extra);
     tile.append(&inner);
     (
         tile,
@@ -1024,6 +1319,7 @@ fn build_tile(metric: &Metric, name: &str) -> (gtk::Box, Tile) {
             metric: metric.clone(),
             value,
             level,
+            extra,
         },
     )
 }
@@ -1043,15 +1339,59 @@ mod tests {
     }
 
     #[test]
+    fn temperatures_turn_amber_then_red_by_their_alert() {
+        assert_eq!(heat(84.0, Some(95.0)), Heat::Normal);
+        assert_eq!(heat(85.0, Some(95.0)), Heat::Warning);
+        assert_eq!(heat(94.9, Some(95.0)), Heat::Warning);
+        assert_eq!(heat(95.0, Some(95.0)), Heat::Critical);
+        // A rule that is off colours nothing.
+        assert_eq!(heat(105.0, None), Heat::Normal);
+    }
+
+    #[test]
     fn layouts() {
         let usage = metric("cpu.usage", Unit::Percent, Category::Cpu);
         assert!(matches!(layout(&usage, false), Layout::Card));
         let thread = metric("cpu.thread.3.usage", Unit::Percent, Category::Cpu);
         assert!(
-            matches!(layout(&thread, false), Layout::Tile { ref group, ref name } if group == "Usage per thread" && name == "Thread 3")
+            matches!(layout(&thread, false), Layout::Tile { ref group, ref name } if group == "Threads" && name == "Thread 3")
         );
+        // Its frequency goes in that same tile.
+        assert_eq!(
+            thread_usage_id("cpu.thread.3.freq").as_deref(),
+            Some("cpu.thread.3.usage")
+        );
+        assert_eq!(thread_usage_id("cpu.thread.3.usage"), None);
+        assert_eq!(thread_usage_id("cpu.freq"), None);
+        assert_eq!(gigahertz_text(800.0), "0.80 GHz");
+        assert_eq!(gigahertz_text(4340.0), "4.34 GHz");
+        // What the cores draw is listed, not charted a second time.
+        let cores = metric("cpu.power_cores", Unit::Watts, Category::Cpu);
+        assert!(matches!(layout(&cores, false), Layout::Detail));
+        let package = metric("cpu.power", Unit::Watts, Category::Cpu);
+        assert!(matches!(layout(&package, false), Layout::Card));
         let total = metric("memory.total", Unit::Bytes, Category::Memory);
         assert!(matches!(layout(&total, false), Layout::Detail));
+        // The charge of a battery is a row with a meter, not a chart; what
+        // it draws while discharging is still charted.
+        let charge = metric("battery.bat0.percent", Unit::Percent, Category::Power);
+        assert!(matches!(layout(&charge, false), Layout::Meter));
+        let mouse = metric(
+            "peripheral.mx_master_4.battery",
+            Unit::Percent,
+            Category::Peripherals,
+        );
+        assert!(matches!(layout(&mouse, false), Layout::Meter));
+        let rate = metric("battery.bat0.rate", Unit::Watts, Category::Power);
+        assert!(matches!(layout(&rate, false), Layout::Card));
+        let health = metric("battery.bat0.health", Unit::Percent, Category::Power);
+        assert!(matches!(layout(&health, false), Layout::Detail));
+        let dpi = metric(
+            "peripheral.mx_master_4.dpi",
+            Unit::None,
+            Category::Peripherals,
+        );
+        assert!(matches!(layout(&dpi, false), Layout::Detail));
         let state = metric("battery.bat0.state", Unit::None, Category::Power);
         assert!(matches!(layout(&state, false), Layout::Detail));
         let limit = metric("gpu.nvidia0.power_limit", Unit::Watts, Category::Gpu);

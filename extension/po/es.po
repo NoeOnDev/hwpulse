@@ -384,3 +384,22 @@ msgstr ""
 "Las temperaturas se ponen en ámbar 10 °C antes de su alerta y en rojo al "
 "alcanzarla; las baterías de los periféricos, en ámbar al bajar de la suya. "
 "Los umbrales se cambian en la app HwPulse: menú ☰ → Preferencias → Alertas."
+
+#. Short tag before the speed of a fan in the top bar, like "CPU" or "RAM".
+#: extension/hwpulse@noeondev.github.io/format.js
+msgid "Fan"
+msgstr "Vent"
+
+#. Short tag before a temperature of the board in the top bar.
+#: extension/hwpulse@noeondev.github.io/format.js
+msgid "Temp"
+msgstr "Temp"
+
+#. Short tag before the charge of the battery in the top bar.
+#: extension/hwpulse@noeondev.github.io/format.js
+msgid "Bat"
+msgstr "Bat"
+
+#: extension/hwpulse@noeondev.github.io/extension.js
+msgid "The HwPulse daemon is not installed (package hwpulse-daemon)"
+msgstr "El daemon de HwPulse no está instalado (paquete hwpulse-daemon)"

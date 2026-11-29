@@ -36,7 +36,12 @@ pub(crate) fn group(
     }
     let group = adw::PreferencesGroup::builder()
         .title(tr("Configure peripherals"))
-        .description(tr("Changes are saved in the device itself."))
+        // Why a mouse seen below (its last battery level) may be missing
+        // here: it is only asked for its settings while it is awake.
+        .description(tr(
+            "Changes are saved in the device itself. A device that is off or asleep is \
+             listed here once it wakes up.",
+        ))
         .build();
     for (device, name, count) in devices {
         let button = gtk::Button::builder()
@@ -45,6 +50,7 @@ pub(crate) fn group(
             .build();
         let row = adw::ActionRow::builder()
             .title(name.as_str())
+            .use_markup(false)
             .subtitle(trnf("{} setting", "{} settings", count, &[&count]))
             .activatable_widget(&button)
             .build();

@@ -159,11 +159,12 @@ fn format_duration(seconds: f64) -> String {
     if minutes < 60.0 {
         return format!("{minutes:.0} min");
     }
-    format!(
-        "{:.0} h {:.0} min",
-        (minutes / 60.0).floor(),
-        minutes % 60.0
-    )
+    let hours = (minutes / 60.0).floor();
+    if hours < 48.0 {
+        return format!("{hours:.0} h {:.0} min", minutes % 60.0);
+    }
+    // Days of uptime, years of an SSD powered on: minutes say nothing.
+    format!("{:.0} d {:.0} h", (hours / 24.0).floor(), hours % 24.0)
 }
 
 /// Group a metric belongs to, used to organize the UI.
@@ -355,6 +356,13 @@ mod tests {
         // Rounded before splitting into hours and minutes.
         assert_eq!(Unit::Seconds.format(7180.0), "2 h 0 min");
         assert_eq!(Unit::Seconds.format(3580.0), "1 h 0 min");
+        // Two days or more: days and hours, without minutes.
+        assert_eq!(Unit::Seconds.format(47.0 * 3600.0), "47 h 0 min");
+        assert_eq!(
+            Unit::Seconds.format(94.0 * 3600.0 + 49.0 * 60.0),
+            "3 d 22 h"
+        );
+        assert_eq!(Unit::Seconds.format(16_685.0 * 3600.0), "695 d 5 h");
         assert_eq!(Unit::Seconds.format(59.6), "1 min");
         assert_eq!(Unit::Count.format(26.0), "26");
         assert_eq!(Unit::Watts.format(19.58), "19.6 W");

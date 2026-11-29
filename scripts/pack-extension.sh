@@ -21,7 +21,10 @@ mkdir -p "$stage"
 (cd "$repo_root" &&
     git ls-files -z --cached --others --exclude-standard "extension/$uuid" |
     xargs -0 cp --parents -t target)
-glib-compile-schemas --strict "$stage/schemas"
+# The schema goes as XML only: GNOME Shell compiles it when it installs the
+# extension, and extensions.gnome.org rejects a compiled one. It is compiled
+# here just to refuse a schema that does not compile.
+glib-compile-schemas --strict --dry-run "$stage/schemas"
 "$repo_root/scripts/extension-locale.sh" "$stage"
 (cd "$stage" && zip -q -r "$zip" .)
 rm -rf "$stage"

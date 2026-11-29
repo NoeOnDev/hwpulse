@@ -337,8 +337,9 @@ impl crate::Provider for PrivilegedProvider {
                 Slot::Power(domain) => {
                     want_power = true;
                     fresh
-                        .then(|| shared.power.get(domain).map(|w| Value::Number(*w)))
+                        .then(|| plausible_power(&shared.power, domain))
                         .flatten()
+                        .map(Value::Number)
                 }
                 Slot::Engine(engine) => {
                     want_engines = true;
@@ -362,6 +363,17 @@ impl crate::Provider for PrivilegedProvider {
         }
         Ok(())
     }
+}
+
+/// The power of `domain`, unless it cannot be true. The firmware of some
+/// laptops leaves the counter of the whole machine (psys) almost still: a
+/// computer that draws less than its own processor is not shown at all,
+/// rather than as "0.1 W".
+fn plausible_power(power: &HashMap<String, f64>, domain: &str) -> Option<f64> {
+    let watts = *power.get(domain)?;
+    let below_its_part =
+        domain == "platform" && power.get("package").is_some_and(|package| watts < *package);
+    (!below_its_part).then_some(watts)
 }
 
 async fn run(shared: Arc<Mutex<Shared>>, wake: Arc<Notify>, changes: Arc<Notify>, bus: SystemBus) {
@@ -512,5 +524,23 @@ mod tests {
         assert_eq!(kind.1, Value::Text("DDR4 SODIMM".into()));
         let shared = lock(&provider.shared);
         assert!(shared.want_power);
+    }
+
+    #[test]
+    fn a_machine_cannot_draw_less_than_its_processor() {
+        let power = |platform: f64| -> HashMap<String, f64> {
+            [
+                ("package".to_owned(), 30.0),
+                ("platform".to_owned(), platform),
+            ]
+            .into()
+        };
+        // A counter the firmware does not move: not a reading.
+        assert_eq!(plausible_power(&power(0.1), "platform"), None);
+        assert_eq!(plausible_power(&power(0.1), "package"), Some(30.0));
+        assert_eq!(plausible_power(&power(48.5), "platform"), Some(48.5));
+        // Without the processor's to compare with, it is taken as it is.
+        let alone: HashMap<String, f64> = [("platform".to_owned(), 0.1)].into();
+        assert_eq!(plausible_power(&alone, "platform"), Some(0.1));
     }
 }

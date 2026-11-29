@@ -208,7 +208,12 @@ class HwPulseIndicator extends PanelMenu.Button {
         this._summarySection.removeAll();
         this._idleIcon.visible = false;
         this._warningIcon.visible = true;
-        this._statusItem.label.text = _('The HwPulse daemon is not responding');
+        // No service of that name at all: the extension was installed alone
+        // (from extensions.gnome.org) and the daemon it reads from was not.
+        const missing = error?.matches?.(Gio.DBusError, Gio.DBusError.SERVICE_UNKNOWN) ?? false;
+        this._statusItem.label.text = missing
+            ? _('The HwPulse daemon is not installed (package hwpulse-daemon)')
+            : _('The HwPulse daemon is not responding');
         this._statusItem.visible = true;
     }
 
@@ -305,6 +310,10 @@ class HwPulseIndicator extends PanelMenu.Button {
         this._client.unsubscribe(this._panelSubscription);
         this._panelSubscription = null;
         this._clearPanel();
+        // Without a daemon there is nothing to show next to the warning,
+        // whatever setting changed; the panel comes back with the daemon.
+        if (this._unavailable)
+            return;
 
         const selected = groupForPanel(resolve(this._settings.get_strv('panel-metrics'), this._metrics));
         const tagStyle = this._settings.get_string('tag-style');
@@ -561,10 +570,12 @@ class HwPulseIndicator extends PanelMenu.Button {
                 y_align: Clutter.ActorAlign.CENTER,
             }));
             const heading = new St.BoxLayout({
-                vertical: true,
                 y_align: Clutter.ActorAlign.CENTER,
                 style_class: 'hwpulse-summary-heading',
             });
+            // Through the layout: the `vertical` property of the box is
+            // deprecated in GNOME 50 and its `orientation` is not in 46.
+            heading.layout_manager.orientation = Clutter.Orientation.VERTICAL;
             const title = new St.Label({text: row.title, style_class: 'hwpulse-summary-title'});
             heading.add_child(title);
             item.label_actor = title;

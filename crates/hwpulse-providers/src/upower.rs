@@ -71,6 +71,9 @@ struct Device {
     native_path: String,
     model: String,
     percentage: f64,
+    /// How the charge is known (`BatteryLevel`): [`LEVEL_UNKNOWN`] when it
+    /// is not, and `Percentage` is then a filler.
+    battery_level: u32,
     state: u32,
     energy: f64,
     energy_full: f64,
@@ -102,6 +105,10 @@ enum Field {
 /// UPower device types.
 const KIND_LINE_POWER: u32 = 1;
 const KIND_BATTERY: u32 = 2;
+/// UPower `BatteryLevel`: the charge is not known at all.
+const LEVEL_UNKNOWN: u32 = 0;
+/// UPower `BatteryLevel`: the device gives a percentage, not a coarse level.
+const LEVEL_NONE: u32 = 1;
 
 impl UpowerProvider {
     /// Starts the background task. Metrics appear once UPower answered;
@@ -235,7 +242,7 @@ fn metric_specs(device: &Device) -> Vec<Spec> {
         return vec![(
             Field::Online,
             "online",
-            mark("Charger connected ({})"),
+            mark("Charger ({})"),
             Unit::None,
             Category::Power,
         )];
@@ -335,6 +342,10 @@ fn field_value(device: &Device, field: Field, text: &mut TextValue) -> Option<Va
     let number = |v: f64| Some(Value::Number(v));
     let positive_seconds = |s: i64| (s > 0).then_some(Value::Number(s as f64));
     match field {
+        // A device that does not say its charge (a mouse on AA cells that
+        // only reports "unknown"): UPower fills in 50 % and marks it to be
+        // ignored. Not a reading, so not a value.
+        Field::Percentage if device.battery_level == LEVEL_UNKNOWN => None,
         Field::Percentage => number(device.percentage),
         Field::State => Some(text.get(state_name(device.state))),
         Field::Energy => number(device.energy),
@@ -388,6 +399,8 @@ impl Device {
             native_path: text("NativePath"),
             model: text("Model"),
             percentage: get(props, "Percentage").unwrap_or(0.0),
+            // Missing in old UPower versions: the percentage is the charge.
+            battery_level: get(props, "BatteryLevel").unwrap_or(LEVEL_NONE),
             state: get(props, "State").unwrap_or(0),
             energy: get(props, "Energy").unwrap_or(0.0),
             energy_full: get(props, "EnergyFull").unwrap_or(0.0),
@@ -550,6 +563,7 @@ mod tests {
             native_path: "BAT0".into(),
             model: "Primary".into(),
             percentage: 100.0,
+            battery_level: LEVEL_NONE,
             state: 4,
             capacity: 105.2,
             cycles: 26,
@@ -565,6 +579,7 @@ mod tests {
             native_path: "hidpp_battery_2".into(),
             model: "MX Master 4".into(),
             percentage: 45.0,
+            battery_level: LEVEL_NONE,
             ..Device::default()
         }
     }
@@ -626,6 +641,27 @@ mod tests {
         assert_eq!(state.1, Value::Text("fully_charged".into()));
         // Time to empty is 0 while charged: not reported.
         assert!(crate::test_support::value_of(&values, "battery.bat0.time_to_empty").is_none());
+    }
+
+    #[test]
+    fn a_charge_upower_does_not_know_is_not_a_value() {
+        // The G304 only says "unknown": UPower's 50 % is a filler.
+        let unknown = Device {
+            model: "G304".into(),
+            percentage: 50.0,
+            battery_level: LEVEL_UNKNOWN,
+            ..mouse()
+        };
+        let mut provider = provider_with(vec![
+            ("/org/freedesktop/UPower/devices/mouse_a", mouse()),
+            ("/org/freedesktop/UPower/devices/mouse_b", unknown),
+        ]);
+        let values = crate::test_support::read_all(&mut provider);
+        assert_eq!(
+            crate::test_support::value_of(&values, "peripheral.mx_master_4.battery"),
+            Some(45.0)
+        );
+        assert!(crate::test_support::value_of(&values, "peripheral.g304.battery").is_none());
     }
 
     #[test]

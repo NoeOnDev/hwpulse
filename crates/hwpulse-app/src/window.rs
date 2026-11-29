@@ -28,6 +28,9 @@ use crate::prefs::{self, AppSettings};
 
 /// How far back "Export history" goes (the daemon keeps 600 samples).
 const EXPORT_SECONDS: u32 = 600;
+/// How long a daemon that left the bus is waited for before saying so:
+/// a restart (an upgrade, systemd after a crash) takes less.
+const DAEMON_GRACE: std::time::Duration = std::time::Duration::from_secs(4);
 
 const CSS: &str = "
 .hwpulse-card { min-width: 240px; }
@@ -36,6 +39,14 @@ const CSS: &str = "
 .hwpulse-plot { color: @accent_color; }
 /* Battery meters: a bar thick enough to compare at a glance. */
 .hwpulse-meter trough, .hwpulse-meter block { min-height: 8px; border-radius: 4px; }
+/* The meters of the tiles (usage per thread, temperature per core). */
+.hwpulse-level trough, .hwpulse-level block { min-height: 5px; border-radius: 3px; }
+/* A temperature near its alert, and at it: the meter and the number.
+   Some themes (Zorin) paint the meter with an image over its colour. */
+levelbar.hwpulse-warning block.filled { background-color: @warning_bg_color; background-image: none; }
+levelbar.hwpulse-critical block.filled { background-color: @error_bg_color; background-image: none; }
+label.hwpulse-warning { color: @warning_color; }
+label.hwpulse-critical { color: @error_color; }
 ";
 
 #[derive(Default)]
@@ -55,6 +66,14 @@ struct State {
     title: Option<adw::WindowTitle>,
     /// Page asked for on the command line before the sidebar was built.
     requested: Option<PageKind>,
+    /// The fastest the visible page's data can change, whatever the
+    /// interval asked for (fans are read every 2 s at most).
+    page_interval_ms: u32,
+    /// Whether the listeners of the daemon's signals are running: they
+    /// are started once, however many times the connection is retried.
+    listening: bool,
+    /// Whether the daemon is on the bus, as far as its name says.
+    daemon_gone: bool,
 }
 
 struct MainWindow {
@@ -194,7 +213,9 @@ fn show_about(parent: &adw::ApplicationWindow) {
              without harming it.",
         ))
         .license_type(gtk::License::Gpl30)
-        .developer_name("HwPulse")
+        .developer_name("NoeOnDev")
+        .website(env!("CARGO_PKG_REPOSITORY"))
+        .issue_url(concat!(env!("CARGO_PKG_REPOSITORY"), "/issues"))
         .build()
         .present(Some(parent));
 }
@@ -297,6 +318,8 @@ impl MainWindow {
         preferences.connect_activate(move |_, _| {
             let Some(window) = weak.upgrade() else { return };
             let Some(client) = window.state.borrow().client.clone() else {
+                // They are the daemon's to keep: say why nothing opens.
+                window.toast(tr("The HwPulse daemon is not responding"));
                 return;
             };
             let weak = Rc::downgrade(&window);
@@ -319,6 +342,8 @@ impl MainWindow {
         self.root.add_action(&about);
         if let Some(app) = self.root.application() {
             app.set_accels_for_action("win.preferences", &["<Control>comma"]);
+            // One window: closing it is quitting.
+            app.set_accels_for_action("window.close", &["<Control>w", "<Control>q"]);
         }
 
         let weak = Rc::downgrade(self);
@@ -332,6 +357,14 @@ impl MainWindow {
             };
             window.split.set_show_content(true);
             glib::spawn_future_local(show(window, kind, title));
+        });
+        // In a narrow window, going back to the list and choosing the same
+        // page again selects nothing new: show it all the same.
+        let weak = Rc::downgrade(self);
+        self.sidebar.connect_row_activated(move |_, _| {
+            if let Some(window) = weak.upgrade() {
+                window.split.set_show_content(true);
+            }
         });
 
         // Stop reading while nothing of the page is on screen; resume (with
@@ -388,7 +421,7 @@ impl MainWindow {
     /// subtitle and an export button.
     fn set_content(self: &Rc<Self>, title: &str, live: bool, child: &impl IsA<gtk::Widget>) {
         let subtitle = if live {
-            refresh_text(self.settings.interval_ms(), self.state.borrow().saving)
+            refresh_text(self.interval_shown(), self.state.borrow().saving)
         } else {
             String::new()
         };
@@ -418,8 +451,16 @@ impl MainWindow {
             (state.title.clone(), state.saving)
         };
         if let Some(title) = title {
-            title.set_subtitle(&refresh_text(self.settings.interval_ms(), saving));
+            title.set_subtitle(&refresh_text(self.interval_shown(), saving));
         }
+    }
+
+    /// The interval the visible page really refreshes at: the one of the
+    /// preferences, or the page's own when its data cannot come that often.
+    fn interval_shown(&self) -> u32 {
+        self.settings
+            .interval_ms()
+            .max(self.state.borrow().page_interval_ms)
     }
 
     fn toast(&self, text: &str) {
@@ -479,6 +520,19 @@ impl MainWindow {
 
     fn show_error(self: &Rc<Self>, error: &zbus::Error) {
         glib::g_warning!("hwpulse", "daemon unavailable: {error}");
+        self.show_unavailable();
+    }
+
+    /// The page shown instead of data that nobody is sending.
+    fn show_unavailable(self: &Rc<Self>) {
+        // Whatever was being read is over; a late answer must not bring
+        // the old page back.
+        {
+            let mut state = self.state.borrow_mut();
+            state.generation += 1;
+            state.subscription = None;
+            state.page = None;
+        }
         let retry = gtk::Button::builder()
             .label(tr("Retry"))
             .halign(gtk::Align::Center)
@@ -494,7 +548,8 @@ impl MainWindow {
             .icon_name("dialog-warning-symbolic")
             .title(tr("The HwPulse daemon is not responding"))
             .description(tr(
-                "Check that it is installed (scripts/dev-install.sh) and try again.",
+                "Check that the hwpulse-daemon package is installed and that its service \
+                 runs (systemctl --user status hwpulsed), then try again.",
             ))
             .child(&retry)
             .build();
@@ -503,23 +558,34 @@ impl MainWindow {
 }
 
 async fn start(window: Rc<MainWindow>) {
-    let client = match Client::connect().await {
-        Ok(client) => client,
-        Err(error) => return window.show_error(&error),
+    // A retry keeps the connection it has: the listeners started with it
+    // are the ones the daemon's signals reach.
+    let existing = window.state.borrow().client.clone();
+    let client = match existing {
+        Some(client) => client,
+        None => match Client::connect().await {
+            Ok(client) => client,
+            Err(error) => return window.show_error(&error),
+        },
     };
     let metrics = match client.metrics().await {
         Ok(metrics) => metrics,
         Err(error) => return window.show_error(&error),
     };
-    {
+    let listening = {
         let mut state = window.state.borrow_mut();
         state.client = Some(client.clone());
         state.metrics = metrics;
+        state.daemon_gone = false;
+        std::mem::replace(&mut state.listening, true)
+    };
+    if !listening {
+        glib::spawn_future_local(listen_samples(Rc::downgrade(&window), client.clone()));
+        glib::spawn_future_local(listen_changes(Rc::downgrade(&window), client.clone()));
+        glib::spawn_future_local(listen_restarts(Rc::downgrade(&window), client.clone()));
+        glib::spawn_future_local(listen_alerts(Rc::downgrade(&window), client.clone()));
+        glib::spawn_future_local(listen_power(Rc::downgrade(&window), client));
     }
-    glib::spawn_future_local(listen_samples(Rc::downgrade(&window), client.clone()));
-    glib::spawn_future_local(listen_changes(Rc::downgrade(&window), client.clone()));
-    glib::spawn_future_local(listen_restarts(Rc::downgrade(&window), client.clone()));
-    glib::spawn_future_local(listen_power(Rc::downgrade(&window), client));
     window.rebuild_sidebar();
     let requested = window.state.borrow_mut().requested.take();
     let current = requested.or(window.state.borrow().current);
@@ -548,6 +614,7 @@ async fn show(window: Rc<MainWindow>, kind: PageKind, title: &'static str) {
         return;
     }
     let page = Rc::new(Page::build(kind, &metrics));
+    window.state.borrow_mut().page_interval_ms = page.fastest_interval_ms();
     window.set_content(title, page.is_live(), page.widget());
     let weak = Rc::downgrade(&window);
     page.connect_open(move |kind| {
@@ -555,6 +622,9 @@ async fn show(window: Rc<MainWindow>, kind: PageKind, title: &'static str) {
             window.select(Some(kind));
         }
     });
+    if kind == PageKind::Category(Category::Cpu) {
+        glib::spawn_future_local(set_cpu_temp_alert(Rc::clone(&window), Rc::clone(&page)));
+    }
     if kind == PageKind::Category(Category::Peripherals) {
         glib::spawn_future_local(add_peripheral_settings(
             Rc::clone(&window),
@@ -609,6 +679,27 @@ async fn activate(window: &Rc<MainWindow>, page: &Rc<Page>, client: &Client, gen
         }
         Ok(id) => window.state.borrow_mut().subscription = Some(id),
         Err(error) => glib::g_warning!("hwpulse", "cannot subscribe: {error}"),
+    }
+}
+
+/// Id of the alert rule that watches the processor's temperature.
+const CPU_TEMP_RULE: &str = "cpu_temp";
+
+/// Tells the Processor page the threshold of its temperature alert, which
+/// colours the temperatures of the cores.
+async fn set_cpu_temp_alert(window: Rc<MainWindow>, page: Rc<Page>) {
+    let Some(client) = window.state.borrow().client.clone() else {
+        return;
+    };
+    match client.alert_rules().await {
+        Ok(rules) => {
+            let threshold = rules
+                .iter()
+                .find(|rule| rule.0 == CPU_TEMP_RULE && rule.2)
+                .map(|rule| rule.5);
+            page.set_cpu_temp_alert(threshold);
+        }
+        Err(error) => glib::g_warning!("hwpulse", "cannot read the alert rules: {error}"),
     }
 }
 
@@ -755,6 +846,28 @@ async fn listen_samples(window: Weak<MainWindow>, client: Client) {
     }
 }
 
+/// A threshold changed in the preferences (or from the terminal): the
+/// Processor page, if it is the one on screen, colours by the new one.
+async fn listen_alerts(window: Weak<MainWindow>, client: Client) {
+    let Ok(mut changes) = client.alerts_changed().await else {
+        return;
+    };
+    while changes.next().await.is_some() {
+        let Some(window) = window.upgrade() else {
+            break;
+        };
+        let page = {
+            let state = window.state.borrow();
+            (state.current == Some(PageKind::Category(Category::Cpu)))
+                .then(|| state.page.clone())
+                .flatten()
+        };
+        if let Some(page) = page {
+            set_cpu_temp_alert(window, page).await;
+        }
+    }
+}
+
 async fn listen_power(window: Weak<MainWindow>, client: Client) {
     let Ok(mut changes) = client.power_changed().await else {
         return;
@@ -853,10 +966,26 @@ async fn listen_restarts(window: Weak<MainWindow>, client: Client) {
     let Ok(mut restarts) = client.restarts().await else {
         return;
     };
-    while restarts.next().await.is_some() {
+    while let Some(present) = restarts.next().await {
         let Some(window) = window.upgrade() else {
             break;
         };
+        window.state.borrow_mut().daemon_gone = !present;
+        if !present {
+            // It left. An upgrade or a crash brings it back in a moment;
+            // if it does not come back, the values on screen are not live
+            // and must not stay as if they were.
+            let weak = Rc::downgrade(&window);
+            glib::spawn_future_local(async move {
+                glib::timeout_future(DAEMON_GRACE).await;
+                if let Some(window) = weak.upgrade()
+                    && window.state.borrow().daemon_gone
+                {
+                    window.show_unavailable();
+                }
+            });
+            continue;
+        }
         let Ok(metrics) = client.metrics().await else {
             continue;
         };
@@ -872,6 +1001,19 @@ async fn listen_restarts(window: Weak<MainWindow>, client: Client) {
     }
 }
 
+/// What the page in `kind` is built from: its metrics, as listed.
+fn page_inputs(kind: Option<PageKind>, metrics: &[Metric]) -> Vec<(&str, &str)> {
+    metrics
+        .iter()
+        .filter(|metric| match kind {
+            Some(PageKind::Category(category)) => metric.category == Some(category),
+            // The overview picks from every group.
+            Some(PageKind::Overview) | None => true,
+        })
+        .map(|metric| (metric.id.as_str(), metric.label.as_str()))
+        .collect()
+}
+
 async fn listen_changes(window: Weak<MainWindow>, client: Client) {
     let Ok(mut changes) = client.metrics_changed().await else {
         return;
@@ -883,8 +1025,20 @@ async fn listen_changes(window: Weak<MainWindow>, client: Client) {
         let Ok(metrics) = client.metrics().await else {
             continue;
         };
+        // A device plugged in elsewhere (a USB stick while the processor
+        // is on screen) changes neither the list of pages nor this page:
+        // rebuilding it would lose its place and reload its charts.
+        let (current, untouched) = {
+            let state = window.state.borrow();
+            let untouched = PageKind::available(&metrics) == state.pages
+                && page_inputs(state.current, &metrics)
+                    == page_inputs(state.current, &state.metrics);
+            (state.current, untouched)
+        };
         window.state.borrow_mut().metrics = metrics;
-        let current = window.state.borrow().current;
+        if untouched {
+            continue;
+        }
         window.rebuild_sidebar();
         window.select(current);
     }

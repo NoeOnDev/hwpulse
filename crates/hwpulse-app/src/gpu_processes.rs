@@ -205,7 +205,9 @@ impl GpuProcessList {
                     .xalign(if column < 3 { 0.0 } else { 1.0 })
                     .margin_start(if column < 3 { 10 } else { 0 })
                     .margin_end(if column < 3 { 0 } else { 10 })
-                    .css_classes(["heading"])
+                    // Smaller and dimmer than the rows: the headings label
+                    // the columns, the values are what is read.
+                    .css_classes(["caption-heading", "dim-label"])
                     .build(),
                 column,
                 0,

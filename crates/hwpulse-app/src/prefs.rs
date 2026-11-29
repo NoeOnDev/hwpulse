@@ -242,8 +242,8 @@ fn rule_row(dialog: &adw::PreferencesDialog, client: &Client, rule: &AlertRuleIn
     let unit = Unit::from_wire(&unit).unwrap_or(Unit::None);
     let note = if passive {
         tr(
-            "Only while the top bar or another window shows the GPU, so that the NVIDIA driver \
-             is not loaded all the time",
+            "Only while the top bar or another window shows the GPU, so that it is not kept \
+             awake just to watch it",
         )
     } else {
         ""

@@ -24,6 +24,8 @@ test('formats values like the Rust core', () => {
     assert.equal(formatValue(metric('battery.bat0.time_to_empty', 'seconds'), 5400), '1 h 30 min');
     // Rounded before splitting into hours and minutes.
     assert.equal(formatValue(metric('battery.bat0.time_to_empty', 'seconds'), 7180), '2 h 0 min');
+    // Two days or more: days and hours, like the app and the CLI.
+    assert.equal(formatValue(metric('system.uptime', 'seconds'), 94 * 3600 + 49 * 60), '3 d 22 h');
     assert.equal(formatValue(metric('battery.bat0.time_to_empty', 'seconds'), 59.6), '1 min');
     assert.equal(formatValue(metric('memory.module.1.speed', 'megatransfers_per_second'), 3200), '3200 MT/s');
     assert.equal(formatValue(metric('cpu.freq', 'megahertz'), 3494), '3.49 GHz');
