@@ -22,6 +22,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use hwpulse_core::{Category, MetricDescriptor, Tier, Unit};
+use hwpulse_i18n::{mark, tr};
 use nvml_wrapper::Nvml;
 use nvml_wrapper::enum_wrappers::device::{Clock, TemperatureSensor};
 
@@ -50,50 +51,50 @@ enum Field {
 }
 
 const FIELDS: [(Field, &str, &str, Unit); 11] = [
-    (
-        Field::State,
-        "state",
-        "Estado de energía de la GPU",
-        Unit::None,
-    ),
+    (Field::State, "state", mark("GPU power state"), Unit::None),
     (
         Field::Temperature,
         "temp",
-        "Temperatura de la GPU",
+        mark("GPU temperature"),
         Unit::Celsius,
     ),
-    (Field::Usage, "usage", "Uso de la GPU", Unit::Percent),
+    (Field::Usage, "usage", mark("GPU usage"), Unit::Percent),
     (
         Field::MemoryBusUsage,
         "mem_bus",
-        "Uso del bus de memoria",
+        mark("Memory bus usage"),
         Unit::Percent,
     ),
-    (Field::VramUsed, "vram_used", "VRAM usada", Unit::Bytes),
-    (Field::VramTotal, "vram_total", "VRAM total", Unit::Bytes),
-    (Field::Power, "power", "Consumo de la GPU", Unit::Watts),
+    (Field::VramUsed, "vram_used", mark("Used VRAM"), Unit::Bytes),
+    (
+        Field::VramTotal,
+        "vram_total",
+        mark("Total VRAM"),
+        Unit::Bytes,
+    ),
+    (Field::Power, "power", mark("GPU power"), Unit::Watts),
     (
         Field::PowerLimit,
         "power_limit",
-        "Límite de consumo",
+        mark("Power limit"),
         Unit::Watts,
     ),
     (
         Field::ClockGraphics,
         "clock_graphics",
-        "Frecuencia del núcleo",
+        mark("Core frequency"),
         Unit::Megahertz,
     ),
     (
         Field::ClockMemory,
         "clock_memory",
-        "Frecuencia de la memoria",
+        mark("Memory frequency"),
         Unit::Megahertz,
     ),
     (
         Field::PerformanceState,
         "pstate",
-        "Estado de rendimiento (P)",
+        mark("Performance state (P)"),
         Unit::Count,
     ),
 ];
@@ -143,7 +144,7 @@ impl NvidiaProvider {
             for (_, field, label, unit) in FIELDS {
                 let Some(m) = descriptor(
                     &["gpu", &gpu_id, field],
-                    label.to_owned(),
+                    tr(label).to_owned(),
                     unit,
                     Category::Gpu,
                     Tier::Fast,

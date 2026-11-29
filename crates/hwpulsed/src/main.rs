@@ -3,7 +3,7 @@
 //! HwPulse user daemon.
 //!
 //! Reads hardware metrics only while some client is subscribed to them and
-//! serves them on the session bus as `dev.hwpulse.Daemon`.
+//! serves them on the session bus as `io.github.NoeOnDev.HwPulse.Daemon`.
 
 mod alerts;
 mod config;
@@ -80,6 +80,9 @@ fn parse_args() -> anyhow::Result<Option<Args>> {
 }
 
 fn main() -> anyhow::Result<()> {
+    // Alert names, notifications and the errors sent to clients are in the
+    // user's language; the log stays in English.
+    hwpulse_i18n::init();
     tracing_subscriber::fmt()
         .with_env_filter(
             EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),

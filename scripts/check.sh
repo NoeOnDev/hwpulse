@@ -18,17 +18,38 @@ step "cargo test"
 cargo t
 
 step "extension: settings schema"
-glib-compile-schemas --strict --dry-run extension/hwpulse@hwpulse.dev/schemas
+glib-compile-schemas --strict --dry-run extension/hwpulse@noeondev.github.io/schemas
 glib-compile-schemas --strict --dry-run packaging/gsettings
 
 if command -v node >/dev/null 2>&1; then
     step "extension: JavaScript syntax and tests"
-    for file in extension/hwpulse@hwpulse.dev/*.js; do
+    for file in extension/hwpulse@noeondev.github.io/*.js; do
         node --check "$file"
     done
     node --test 'extension/tests/*.test.mjs'
 else
     printf '\n(skipping extension JavaScript checks: node is not installed)\n'
+fi
+
+step "scripts and packaging"
+for file in scripts/*.sh; do
+    bash -n "$file"
+done
+for file in packaging/debian/*/postinst packaging/debian/*/prerm packaging/debian/*/postrm; do
+    sh -n "$file"
+done
+# One version everywhere: the workspace, the extension and what it shows.
+version="$(sed -n '/^\[workspace\.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)"
+grep -q "\"version-name\": \"$version\"" extension/hwpulse@noeondev.github.io/metadata.json ||
+    { echo "metadata.json: version-name is not $version" >&2; exit 1; }
+
+if command -v msgfmt >/dev/null 2>&1; then
+    step "translations: catalogue syntax"
+    for file in crates/hwpulse-i18n/po/*.po extension/po/*.po; do
+        msgfmt --check -o /dev/null "$file"
+    done
+else
+    printf '\n(skipping the msgfmt check of the catalogues: gettext is not installed)\n'
 fi
 
 if cargo deny --version >/dev/null 2>&1; then

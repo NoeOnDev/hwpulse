@@ -13,6 +13,7 @@ path = "src/main.rs"
 
 [dependencies]
 hwpulse-core.workspace = true
+hwpulse-i18n.workspace = true
 hwpulse-proto.workspace = true
 gtk.workspace = true
 adw.workspace = true

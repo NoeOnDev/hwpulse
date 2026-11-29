@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
 use hwpulse_core::{History, MetricDescriptor, MetricId, Sample, Tier, Value};
+use hwpulse_i18n::{tr, trf};
 use hwpulse_providers::{Provider, Readings};
 
 /// Samples kept per numeric metric (10 minutes at one per second).
@@ -169,20 +170,21 @@ impl<'a> Current<'a> {
     }
 }
 
-/// Errors returned to D-Bus clients.
+/// Errors returned to D-Bus clients, which show them: their text is in the
+/// user's language.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum RequestError {
-    #[error("no valid metric id in the request")]
+    #[error("{}", tr("no valid metric id in the request"))]
     NoMetrics,
-    #[error("unknown subscription {0}")]
+    #[error("{}", trf("unknown subscription {}", &[.0]))]
     UnknownSubscription(u32),
-    #[error("unknown metric {0}")]
+    #[error("{}", trf("unknown metric {}", &[.0]))]
     UnknownMetric(String),
-    #[error("the client left the bus")]
+    #[error("{}", tr("the client left the bus"))]
     ClientGone,
-    #[error("more than {MAX_METRICS_PER_REQUEST} metric ids in one request")]
+    #[error("{}", trf("more than {} metric ids in one request", &[&MAX_METRICS_PER_REQUEST]))]
     TooManyMetrics,
-    #[error("more than {MAX_SUBSCRIPTIONS_PER_CLIENT} subscriptions for one client")]
+    #[error("{}", trf("more than {} subscriptions for one client", &[&MAX_SUBSCRIPTIONS_PER_CLIENT]))]
     TooManySubscriptions,
 }
 

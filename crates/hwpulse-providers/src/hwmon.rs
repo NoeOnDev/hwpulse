@@ -13,6 +13,7 @@
 use std::time::Instant;
 
 use hwpulse_core::{Category, MetricDescriptor, Tier, Unit, sanitize_segment};
+use hwpulse_i18n::{tr, trc, trf};
 
 use crate::runtime_pm::{Access, RuntimePm};
 use crate::sysfs::{CachedFile, list_dir, parse_sensor_file, read_trimmed};
@@ -173,21 +174,26 @@ impl crate::Provider for HwmonProvider {
 /// controller) and the ACPI thermal zone is the board temperature.
 fn friendly_label(chip: &str, kind: &str, word: &str, name: &str, number: u32) -> String {
     match (chip, kind) {
-        ("acpitz", "temp") if number == 1 => "Temperatura de la placa (ACPI)".to_owned(),
-        ("acpitz", "temp") => format!("Temperatura de la placa {number} (ACPI)"),
+        ("acpitz", "temp") if number == 1 => tr("Board temperature (ACPI)").to_owned(),
+        ("acpitz", "temp") => trf("Board temperature {} (ACPI)", &[&number]),
         (_, "fan") => format!("{word} {name}"),
         _ => format!("{word} {name} ({chip})"),
     }
 }
 
-/// Spanish word, unit, scale to the unit, and category of a sensor kind.
+/// Word for labels, unit, scale to the unit, and category of a sensor kind.
 fn kind_info(kind: &str) -> Option<(&'static str, Unit, f64, Category)> {
     Some(match kind {
-        "temp" => ("Temperatura", Unit::Celsius, 1e-3, Category::Sensors),
-        "fan" => ("Ventilador", Unit::Rpm, 1.0, Category::Sensors),
-        "in" => ("Voltaje", Unit::Volts, 1e-3, Category::Sensors),
-        "curr" => ("Corriente", Unit::Amperes, 1e-3, Category::Sensors),
-        "power" => ("Potencia", Unit::Watts, 1e-6, Category::Sensors),
+        "temp" => (tr("Temperature"), Unit::Celsius, 1e-3, Category::Sensors),
+        "fan" => (tr("Fan"), Unit::Rpm, 1.0, Category::Sensors),
+        "in" => (tr("Voltage"), Unit::Volts, 1e-3, Category::Sensors),
+        "curr" => (
+            trc("sensor", "Current"),
+            Unit::Amperes,
+            1e-3,
+            Category::Sensors,
+        ),
+        "power" => (trc("sensor", "Power"), Unit::Watts, 1e-6, Category::Sensors),
         _ => return None,
     })
 }
@@ -227,11 +233,8 @@ mod tests {
     fn friendly_labels() {
         let provider = HwmonProvider::discover(&victus()).unwrap().unwrap();
         let labels: Vec<&str> = provider.metrics.iter().map(|m| m.label.as_str()).collect();
-        assert!(
-            labels.contains(&"Temperatura de la placa (ACPI)"),
-            "{labels:?}"
-        );
-        assert!(labels.contains(&"Ventilador 1"), "{labels:?}");
+        assert!(labels.contains(&"Board temperature (ACPI)"), "{labels:?}");
+        assert!(labels.contains(&"Fan 1"), "{labels:?}");
     }
 
     /// A hwmon chip named `chip` with one temperature, on a PCI card whose

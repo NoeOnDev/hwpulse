@@ -15,6 +15,7 @@
 use std::time::Instant;
 
 use hwpulse_core::{Category, MetricDescriptor, Tier, Unit};
+use hwpulse_i18n::tr;
 
 use crate::runtime_pm::{Access, RuntimePm};
 use crate::sysfs::{CachedFile, list_dir, read_trimmed};
@@ -76,20 +77,20 @@ impl IntelGpuProvider {
             };
             let freq = add(
                 "freq",
-                "Frecuencia de la iGPU",
+                tr("iGPU frequency"),
                 Unit::Megahertz,
                 "gt_act_freq_mhz",
             );
             let freq_max = add(
                 "freq_max",
-                "Frecuencia máxima de la iGPU",
+                tr("iGPU maximum frequency"),
                 Unit::Megahertz,
                 "gt_RP0_freq_mhz",
             );
             // Not read here: discovery must not wake the GPU either.
             let busy = add(
                 "busy",
-                "Actividad de la iGPU (aprox.)",
+                tr("iGPU activity (approx.)"),
                 Unit::Percent,
                 "power/rc6_residency_ms",
             );

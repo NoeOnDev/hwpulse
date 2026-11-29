@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use hwpulse_core::{Category, MetricDescriptor, Tier, Unit, Value, sanitize_segment};
+use hwpulse_i18n::{tr, trf};
 use tokio::sync::Notify;
 
 use crate::sysfs::{list_dir, read_trimmed};
@@ -186,20 +187,20 @@ fn hex_id(text: Option<String>) -> Option<String> {
 
 fn pci_class_name(class: u32) -> &'static str {
     match class >> 8 {
-        0x0300..=0x03FF => "Controlador gráfico",
-        0x0108 => "Controlador NVMe",
-        0x0100..=0x01FF => "Controlador de almacenamiento",
-        0x0200..=0x02FF => "Controlador de red",
-        0x0403 => "Controlador de audio",
-        0x0400..=0x04FF => "Controlador multimedia",
-        0x0C03 => "Controlador USB",
-        0x0C05 => "Controlador SMBus",
-        0x0C80 => "Controlador serie",
-        0x0D00..=0x0DFF => "Controlador inalámbrico",
-        0x0800..=0x08FF => "Periférico del sistema",
-        0x0500..=0x05FF => "Controlador de memoria",
-        0x1180 => "Controlador de señales",
-        _ => "Dispositivo PCI",
+        0x0300..=0x03FF => tr("Graphics controller"),
+        0x0108 => tr("NVMe controller"),
+        0x0100..=0x01FF => tr("Storage controller"),
+        0x0200..=0x02FF => tr("Network controller"),
+        0x0403 => tr("Audio controller"),
+        0x0400..=0x04FF => tr("Multimedia controller"),
+        0x0C03 => tr("USB controller"),
+        0x0C05 => tr("SMBus controller"),
+        0x0C80 => tr("Serial controller"),
+        0x0D00..=0x0DFF => tr("Wireless controller"),
+        0x0800..=0x08FF => tr("System peripheral"),
+        0x0500..=0x05FF => tr("Memory controller"),
+        0x1180 => tr("Signal processing controller"),
+        _ => tr("PCI device"),
     }
 }
 
@@ -233,14 +234,20 @@ fn scan_usb(root: &SysRoot, cache: &mut NameCache) -> Vec<Entry> {
     for (dir, vendor, product) in devices {
         let maker =
             read_trimmed(&dir.join("manufacturer")).or_else(|| names.vendors.get(&vendor).cloned());
-        let name = read_trimmed(&dir.join("product"))
-            .or_else(|| {
-                names
-                    .devices
-                    .get(&(vendor.clone(), product.clone()))
-                    .cloned()
-            })
-            .unwrap_or_else(|| format!("Dispositivo USB {vendor}:{product}"));
+        let name = read_trimmed(&dir.join("product")).or_else(|| {
+            names
+                .devices
+                .get(&(vendor.clone(), product.clone()))
+                .cloned()
+        });
+        let (id, name) = match name {
+            Some(name) => (sanitize_segment(&name), name),
+            // The id of a nameless device does not follow the language.
+            None => (
+                sanitize_segment(&format!("USB device {vendor}:{product}")),
+                trf("USB device {}:{}", &[&vendor, &product]),
+            ),
+        };
         let speed = read_trimmed(&dir.join("speed")).and_then(|s| s.parse::<f64>().ok());
         let version = read_trimmed(&dir.join("version")).map(|v| usb_version(&v));
         let mut parts: Vec<String> = maker.into_iter().collect();
@@ -251,7 +258,7 @@ fn scan_usb(root: &SysRoot, cache: &mut NameCache) -> Vec<Entry> {
             parts.push(Unit::MegabitsPerSecond.format(speed));
         }
         entries.push(Entry {
-            id: vec!["usb".into(), sanitize_segment(&name)],
+            id: vec!["usb".into(), id],
             label: name,
             value: parts.join(" · "),
         });
@@ -307,8 +314,8 @@ fn scan_pci(root: &SysRoot) -> Vec<Entry> {
                 .unwrap_or_else(|| pci_class_name(class).to_owned());
             let mut parts: Vec<String> = names.vendors.get(&vendor).cloned().into_iter().collect();
             parts.push(match driver {
-                Some(driver) => format!("controlador {driver}"),
-                None => "sin controlador".to_owned(),
+                Some(driver) => trf("driver {}", &[&driver]),
+                None => tr("no driver").to_owned(),
             });
             Entry {
                 id: vec!["pci".into(), sanitize_segment(&slot)],
@@ -538,10 +545,7 @@ mod tests {
                     "HD Pro Webcam C920".to_owned(),
                     "Logitech, Inc. · USB 2.0 · 480 Mb/s".to_owned()
                 ),
-                (
-                    "Controlador gráfico".to_owned(),
-                    "sin controlador".to_owned()
-                ),
+                ("Graphics controller".to_owned(), "no driver".to_owned()),
             ]
         );
     }

@@ -1,0 +1,18 @@
+Package: hwpulse-privd
+Version: @VERSION@
+Architecture: @ARCH@
+Maintainer: NoeOnDev <105474616+NoeOnDev@users.noreply.github.com>
+Installed-Size: @INSTALLED_SIZE@
+Depends: @SHLIBS@, adduser, dbus, systemd
+Enhances: hwpulse-daemon
+Section: utils
+Priority: optional
+Homepage: https://github.com/NoeOnDev/hwpulse
+Description: hardware monitor for the desktop - privileged readings
+ Optional system service of HwPulse for what a user may not read: the power
+ the processor draws (RAPL), the use of each engine of an Intel graphics
+ card and the details of the memory modules (DMI).
+ .
+ It runs as its own system user, is started on demand over D-Bus, gives up
+ its capabilities once its sources are open and never asks for a password.
+ Without it the daemon works the same, without those readings.

@@ -1,4 +1,4 @@
 [D-BUS Service]
-Name=dev.hwpulse.Daemon
+Name=io.github.NoeOnDev.HwPulse.Daemon
 Exec=@BINDIR@/hwpulsed
 SystemdService=hwpulsed.service

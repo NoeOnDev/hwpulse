@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use rustix::time::{ClockId, clock_gettime};
 
 use hwpulse_core::{Category, MetricDescriptor, Tier, Unit};
+use hwpulse_i18n::tr;
 
 use crate::sysfs::CachedFile;
 use crate::{ProviderError, Readings, SysRoot, descriptor, is_wanted};
@@ -34,14 +35,14 @@ impl SelfProvider {
         let metrics: Vec<MetricDescriptor> = [
             descriptor(
                 &["hwpulse", "self", "cpu"],
-                "CPU del daemon".into(),
+                tr("Daemon CPU").into(),
                 Unit::Percent,
                 h,
                 Tier::Bar,
             ),
             descriptor(
                 &["hwpulse", "self", "rss"],
-                "Memoria del daemon".into(),
+                tr("Daemon memory").into(),
                 Unit::Bytes,
                 h,
                 Tier::Bar,

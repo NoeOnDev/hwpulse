@@ -3,6 +3,7 @@
 //! Text shown for a value (mirrors the extension's `format.js`).
 
 use hwpulse_core::Value;
+use hwpulse_i18n::{tr, trc};
 
 use crate::client::Metric;
 
@@ -12,27 +13,30 @@ pub(crate) fn value_text(metric: &Metric, value: Option<&Value>) -> String {
         None => "—".to_owned(),
         Some(Value::Text(text)) => state_text(text).to_owned(),
         Some(Value::Number(n)) if metric.id.ends_with(".online") => if *n > 0.0 {
-            "Conectado"
+            tr("Connected")
         } else {
-            "Desconectado"
+            tr("Disconnected")
         }
         .to_owned(),
         Some(Value::Number(n)) => metric.unit.format(*n),
     }
 }
 
-/// Spanish text for the daemon's textual states.
+/// Text for the states the daemon sends as codes (a battery's, a GPU's);
+/// any other text is the daemon's own, already in the user's language.
 fn state_text(code: &str) -> &str {
     match code {
-        "charging" => "Cargando",
-        "discharging" => "Descargando",
-        "fully_charged" => "Completa",
-        "empty" => "Vacía",
-        "pending_charge" => "Carga pendiente",
-        "pending_discharge" => "Descarga pendiente",
-        "unknown" => "Desconocido",
-        "active" => "Activa",
-        "suspended" => "En reposo",
+        "charging" => tr("Charging"),
+        "discharging" => tr("Discharging"),
+        "fully_charged" => tr("Fully charged"),
+        // Adjectives that agree with their noun in other languages: the
+        // context tells them from the same word said of something else.
+        "empty" => trc("battery", "Empty"),
+        "pending_charge" => tr("Pending charge"),
+        "pending_discharge" => tr("Pending discharge"),
+        "unknown" => tr("Unknown"),
+        "active" => trc("GPU", "Active"),
+        "suspended" => tr("Asleep"),
         other => other,
     }
 }
@@ -61,9 +65,9 @@ mod tests {
         let state = metric("gpu.nvidia0.state", Unit::None);
         assert_eq!(
             value_text(&state, Some(&Value::Text("suspended".into()))),
-            "En reposo"
+            "Asleep"
         );
         let online = metric("power.adp1.online", Unit::None);
-        assert_eq!(value_text(&online, Some(&Value::Number(1.0))), "Conectado");
+        assert_eq!(value_text(&online, Some(&Value::Number(1.0))), "Connected");
     }
 }

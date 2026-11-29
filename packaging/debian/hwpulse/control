@@ -1,0 +1,17 @@
+Package: hwpulse
+Version: @VERSION@
+Architecture: all
+Maintainer: NoeOnDev <105474616+NoeOnDev@users.noreply.github.com>
+Installed-Size: @INSTALLED_SIZE@
+Depends: hwpulse-daemon (= @VERSION@), hwpulse-privd (= @VERSION@), hwpulse-cli (= @VERSION@), hwpulse-app (= @VERSION@), gnome-shell-extension-hwpulse (= @VERSION@)
+Section: metapackages
+Priority: optional
+Homepage: https://github.com/NoeOnDev/hwpulse
+Description: hardware monitor for the desktop - everything
+ Hardware monitor for Linux: the essentials in the top bar of GNOME and
+ every detail in a desktop app, in real time and without harming the
+ hardware it watches.
+ .
+ This package installs every part of HwPulse: the daemon, the privileged
+ service, the terminal client, the desktop app and the GNOME Shell
+ extension. Each one can also be installed on its own.

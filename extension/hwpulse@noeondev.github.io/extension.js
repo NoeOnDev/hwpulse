@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// HwPulse GNOME Shell extension (GNOME 46, ESM).
+// HwPulse GNOME Shell extension (GNOME 46 to 50, ESM).
 //
 // The extension only renders values pushed by the hwpulsed daemon over
 // D-Bus; it never reads hardware or computes anything itself, because it
@@ -17,20 +17,21 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import Meta from 'gi://Meta';
+import Shell from 'gi://Shell';
 import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
-import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
+import {Extension, gettext as _} from 'resource:///org/gnome/shell/extensions/extension.js';
 
 import {DaemonClient} from './dbus.js';
 import {
     ICON_DIR, alertClass, colourThresholds, columnClass, tagIcon, formatValue, gpuStateOf, groupForPanel, groupsThatFit,
-    panelGroupKey, resolve, shortTag, summaryRows, summaryText,
+    overflowText, panelGroupKey, resolve, setTranslator, shortTag, summaryRows, summaryText,
 } from './format.js';
 
-const APP_ID = 'dev.hwpulse.HwPulse.desktop';
+const APP_ID = 'io.github.NoeOnDev.HwPulse.desktop';
 const SUMMARY_INTERVAL_MS = 1000;
 const ALERT_CLASSES = ['hwpulse-warning', 'hwpulse-critical', 'hwpulse-dim'];
 const BAR_CLASSES = {'hwpulse-warning': 'hwpulse-bar-warning', 'hwpulse-critical': 'hwpulse-bar-critical'};
@@ -207,7 +208,7 @@ class HwPulseIndicator extends PanelMenu.Button {
         this._summarySection.removeAll();
         this._idleIcon.visible = false;
         this._warningIcon.visible = true;
-        this._statusItem.label.text = 'El daemon de HwPulse no responde';
+        this._statusItem.label.text = _('The HwPulse daemon is not responding');
         this._statusItem.visible = true;
     }
 
@@ -224,9 +225,7 @@ class HwPulseIndicator extends PanelMenu.Button {
     _setHidden(count) {
         this._more.text = `+${count}`;
         this._more.visible = count > 0;
-        this._overflowItem.label.text = count === 1
-            ? 'Un valor no cabe en la barra'
-            : `${count} valores no caben en la barra`;
+        this._overflowItem.label.text = overflowText(count);
         this._overflowItem.visible = count > 0;
     }
 
@@ -320,7 +319,7 @@ class HwPulseIndicator extends PanelMenu.Button {
             if (group === null || key !== groupKey) {
                 group = new St.BoxLayout({style_class: 'hwpulse-panel-item'});
                 groupKey = key;
-                // A sleeping GPU shows "reposo" instead of dashes.
+                // A sleeping GPU shows "asleep" instead of dashes.
                 const state = gpuStateOf(metric, this._metrics);
                 sleep = state ? {items: [], suspended: false} : null;
                 if (state)
@@ -434,7 +433,9 @@ class HwPulseIndicator extends PanelMenu.Button {
             sleep.suspended = suspended;
             sleep.items.forEach((item, index) => {
                 item.value.visible = !suspended || index === 0;
-                item.text = suspended && index === 0 ? 'reposo' : '—';
+                // Translators: a sleeping GPU, in place of its values in the
+                // top bar: as short as possible.
+                item.text = suspended && index === 0 ? _('asleep') : '—';
                 item.value.text = item.text;
                 setAlert(item.value, suspended && index === 0 ? 'hwpulse-dim' : null);
             });
@@ -489,9 +490,18 @@ class HwPulseIndicator extends PanelMenu.Button {
 
         this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
         // Shown only while the app is installed (checked each time the menu opens).
-        this._openAppItem = this.menu.addAction('Abrir HwPulse', () => this._openApp(null));
+        this._openAppItem = this.menu.addAction(_('Open HwPulse'), () => this._openApp(null));
         this._openAppItem.visible = false;
-        this.menu.addAction('Preferencias', () => this._extension.openPreferences());
+        this.menu.addAction(_('Preferences'), () => this._extension.openPreferences());
+    }
+
+    /**
+     * The app's desktop file as the shell knows it, or null while the app
+     * is not installed. Asked to the shell's own list of applications:
+     * `Gio.DesktopAppInfo` moved to another namespace in newer GLib.
+     */
+    _appInfo() {
+        return Shell.AppSystem.get_default().lookup_app(APP_ID)?.get_app_info() ?? null;
     }
 
     /**
@@ -501,7 +511,7 @@ class HwPulseIndicator extends PanelMenu.Button {
      * it is already open.
      */
     _openApp(category) {
-        const app = Gio.DesktopAppInfo.new(APP_ID);
+        const app = this._appInfo();
         if (app === null)
             return;
         const context = global.create_app_launch_context(0, -1);
@@ -519,13 +529,13 @@ class HwPulseIndicator extends PanelMenu.Button {
         this._summarySubscription = null;
         if (!open)
             return;
-        const appInstalled = Gio.DesktopAppInfo.new(APP_ID) !== null;
+        const appInstalled = this._appInfo() !== null;
         this._openAppItem.visible = appInstalled;
 
         this._summarySection.removeAll();
         if (this._unavailable) {
             // Asking for the metrics starts the daemon (D-Bus activation).
-            this._statusItem.label.text = 'Conectando con el daemon de HwPulse…';
+            this._statusItem.label.text = _('Connecting to the HwPulse daemon…');
             this._reload();
             return;
         }
@@ -596,7 +606,7 @@ class HwPulseIndicator extends PanelMenu.Button {
             });
             if (row.state) {
                 const sleeping = new St.Label({
-                    text: 'En reposo',
+                    text: _('Asleep'),
                     style_class: 'hwpulse-menu-value hwpulse-dim',
                     visible: false,
                     y_align: Clutter.ActorAlign.CENTER,
@@ -697,6 +707,13 @@ class HwPulseIndicator extends PanelMenu.Button {
 
 export default class HwPulseExtension extends Extension {
     enable() {
+        // format.js cannot import gettext: the preferences and the tests
+        // load it too. It gets the extension's own methods, not the
+        // functions of the module, which look the extension up in the call
+        // stack on every call: format.js translates with every sample.
+        setTranslator(
+            text => this.gettext(text),
+            (singular, plural, n) => this.ngettext(singular, plural, n));
         this._settings = this.getSettings();
         this._positionId = this._settings.connect('changed::panel-position', () => {
             this._removeIndicator();
@@ -710,6 +727,8 @@ export default class HwPulseExtension extends Extension {
         this._settings.disconnect(this._positionId);
         this._settings = null;
         this._removeIndicator();
+        // Nothing of the extension stays alive in the shared module.
+        setTranslator();
     }
 
     _addIndicator() {

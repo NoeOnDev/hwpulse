@@ -464,7 +464,7 @@ pub(crate) fn is_wanted(wanted: &[bool], index: Option<usize>) -> bool {
 }
 
 /// A text value made once and handed out again while it stays the same, so
-/// a state read every cycle (`active`, «Conectado») allocates nothing.
+/// a state read every cycle (`active`, «Connected») allocates nothing.
 #[derive(Debug, Default)]
 pub(crate) struct TextValue(Option<Arc<str>>);
 

@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
 use hwpulse_core::{Category, MetricDescriptor, Tier, Unit};
+use hwpulse_i18n::{tr, trc, trf};
 
 use crate::sysfs::{CachedFile, read_trimmed};
 use crate::{
@@ -131,13 +132,13 @@ impl NetworkTrafficProvider {
         for (name, label) in names.iter().zip(labels(&names)) {
             let mut indexes = [0; 2];
             let mut complete = true;
-            for (slot, (field, what)) in indexes
-                .iter_mut()
-                .zip([("rx", "Descarga"), ("tx", "Subida")])
-            {
+            for (slot, (field, text)) in indexes.iter_mut().zip([
+                ("rx", trf("Download ({})", &[&label])),
+                ("tx", trf("Upload ({})", &[&label])),
+            ]) {
                 match descriptor(
                     &["net", name, field],
-                    format!("{what} ({label})"),
+                    text,
                     Unit::BytesPerSecond,
                     Category::Network,
                     Tier::Fast,
@@ -285,7 +286,7 @@ impl NetworkLinkProvider {
             };
             let Some(state) = add(
                 &["net", name, "state"],
-                format!("Estado ({label})"),
+                trf("State ({})", &[&label]),
                 Unit::None,
             ) else {
                 continue;
@@ -296,7 +297,7 @@ impl NetworkLinkProvider {
                     Some((
                         add(
                             &["net", name, "speed"],
-                            format!("Velocidad del enlace ({label})"),
+                            trf("Link speed ({})", &[&label]),
                             Unit::MegabitsPerSecond,
                         )?,
                         file,
@@ -308,7 +309,7 @@ impl NetworkLinkProvider {
                 .then(|| {
                     add(
                         &["net", name, "signal"],
-                        format!("Señal ({label})"),
+                        trf("Signal ({})", &[&label]),
                         Unit::Dbm,
                     )
                 })
@@ -386,11 +387,11 @@ impl crate::Provider for NetworkLinkProvider {
                 && let Ok(state) = file.read_str()
             {
                 let text = match state.trim() {
-                    "up" => "Conectado",
-                    "down" => "Desconectado",
-                    "dormant" => "En espera",
+                    "up" => tr("Connected"),
+                    "down" => tr("Disconnected"),
+                    "dormant" => tr("Dormant"),
                     // Tunnels (Tailscale, VPNs) have no carrier to report.
-                    "unknown" => "Activo",
+                    "unknown" => trc("network", "Active"),
                     other => other,
                 };
                 out.push(*index, link.state_text.get(text));
@@ -437,7 +438,7 @@ mod tests {
             .find(|m| m.id.as_str() == "net.eno1.rx")
             .unwrap()
             .label;
-        assert_eq!(label, "Descarga (Ethernet)");
+        assert_eq!(label, "Download (Ethernet)");
     }
 
     #[test]

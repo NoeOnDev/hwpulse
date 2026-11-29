@@ -1,0 +1,16 @@
+{
+    "uuid": "hwpulse@noeondev.github.io",
+    "name": "HwPulse",
+    "description": "Temperatures, usage and power of the hardware in the top bar, with a summary on click. Requires the HwPulse daemon.",
+    "shell-version": [
+        "46",
+        "47",
+        "48",
+        "49",
+        "50"
+    ],
+    "settings-schema": "org.gnome.shell.extensions.hwpulse",
+    "gettext-domain": "hwpulse@noeondev.github.io",
+    "version-name": "0.1.0",
+    "url": "https://github.com/NoeOnDev/hwpulse"
+}

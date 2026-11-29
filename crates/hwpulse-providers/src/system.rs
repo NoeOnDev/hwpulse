@@ -5,6 +5,7 @@
 //! from public files, except the uptime.
 
 use hwpulse_core::{Category, MetricDescriptor, Tier, Unit, Value};
+use hwpulse_i18n::tr;
 
 use crate::sysfs::{CachedFile, read_trimmed};
 use crate::{ProviderError, Readings, SysRoot, descriptor, is_wanted};
@@ -28,9 +29,9 @@ impl SystemProvider {
             read_trimmed(&root.path(&format!("/sys/class/dmi/id/{file}"))).filter(|v| !v.is_empty())
         };
         let facts: [(&str, &str, Option<String>); 8] = [
-            ("vendor", "Fabricante", dmi("sys_vendor")),
-            ("model", "Modelo", dmi("product_name")),
-            ("board", "Placa base", dmi("board_name")),
+            ("vendor", tr("Manufacturer"), dmi("sys_vendor")),
+            ("model", tr("Model"), dmi("product_name")),
+            ("board", tr("Motherboard"), dmi("board_name")),
             (
                 "bios",
                 "BIOS",
@@ -39,14 +40,14 @@ impl SystemProvider {
                     None => v,
                 }),
             ),
-            ("os", "Sistema operativo", os_name(root)),
+            ("os", tr("Operating system"), os_name(root)),
             (
                 "kernel",
-                "Kernel",
+                tr("Kernel"),
                 read_trimmed(&root.path("/proc/sys/kernel/osrelease")),
             ),
             ("secure_boot", "Secure Boot", secure_boot(root)),
-            ("prime", "Modo de gráficos (PRIME)", prime_mode(root)),
+            ("prime", tr("Graphics mode (PRIME)"), prime_mode(root)),
         ];
         for (field, label, value) in facts {
             if let Some(value) = value
@@ -65,7 +66,7 @@ impl SystemProvider {
         let uptime = CachedFile::open_optional(root.path("/proc/uptime")).and_then(|file| {
             let m = descriptor(
                 &["system", "uptime"],
-                "Tiempo encendido".into(),
+                tr("Uptime").into(),
                 Unit::Seconds,
                 Category::System,
                 Tier::Slow,
@@ -96,7 +97,14 @@ fn os_name(root: &SysRoot) -> Option<String> {
 fn secure_boot(root: &SysRoot) -> Option<String> {
     let bytes = std::fs::read(root.path(SECURE_BOOT_VAR)).ok()?;
     let enabled = *bytes.get(4)? == 1;
-    Some(if enabled { "Activado" } else { "Desactivado" }.to_owned())
+    Some(
+        if enabled {
+            tr("Enabled")
+        } else {
+            tr("Disabled")
+        }
+        .to_owned(),
+    )
 }
 
 /// Ubuntu's `prime-select` stores the mode in `/etc/prime-discrete`.
@@ -104,9 +112,9 @@ fn prime_mode(root: &SysRoot) -> Option<String> {
     let mode = read_trimmed(&root.path("/etc/prime-discrete"))?;
     Some(
         match mode.as_str() {
-            "on" => "NVIDIA (rendimiento)",
-            "off" => "Intel (ahorro)",
-            "on-demand" => "Bajo demanda",
+            "on" => tr("NVIDIA (performance)"),
+            "off" => tr("Intel (power saving)"),
+            "on-demand" => tr("On demand"),
             other => other,
         }
         .to_owned(),
@@ -180,7 +188,7 @@ mod tests {
         std::fs::write(&var, [6, 0, 0, 0, 1]).unwrap();
         std::fs::create_dir_all(root.path("/etc")).unwrap();
         std::fs::write(root.path("/etc/prime-discrete"), "on-demand\n").unwrap();
-        assert_eq!(secure_boot(&root).as_deref(), Some("Activado"));
-        assert_eq!(prime_mode(&root).as_deref(), Some("Bajo demanda"));
+        assert_eq!(secure_boot(&root).as_deref(), Some("Enabled"));
+        assert_eq!(prime_mode(&root).as_deref(), Some("On demand"));
     }
 }

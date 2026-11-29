@@ -1,0 +1,20 @@
+Package: hwpulse-daemon
+Version: @VERSION@
+Architecture: @ARCH@
+Maintainer: NoeOnDev <105474616+NoeOnDev@users.noreply.github.com>
+Installed-Size: @INSTALLED_SIZE@
+Depends: @SHLIBS@, dbus, systemd
+Recommends: hwpulse-privd (= @VERSION@), upower, udisks2
+Suggests: hwpulse-cli, hwpulse-app, gnome-shell-extension-hwpulse
+Section: utils
+Priority: optional
+Homepage: https://github.com/NoeOnDev/hwpulse
+Description: hardware monitor for the desktop - user daemon
+ HwPulse reads the processor, memory, graphics cards (Intel, NVIDIA and AMD),
+ drives, sensors, batteries, network, audio, displays and wireless
+ peripherals, without waking idle hardware and without starting other
+ programs.
+ .
+ This package holds the daemon of the user session, which reads the hardware
+ and serves it over D-Bus to the terminal client, the desktop app and the
+ GNOME Shell extension. It only reads what a client is showing.

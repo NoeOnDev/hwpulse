@@ -1,0 +1,1781 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Spanish (Mexico) translation of HwPulse: daemon, terminal client and app.
+# The extension has its own catalogue in extension/po/.
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: hwpulse\n"
+"PO-Revision-Date: 2026-11-29 12:00-0600\n"
+"Last-Translator: HwPulse contributors\n"
+"Language-Team: Spanish\n"
+"Language: es\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+#: crates/hwpulse-providers/src/cpu.rs
+msgid "Total usage"
+msgstr "Uso total"
+
+#: crates/hwpulse-providers/src/cpu.rs
+msgid "Thread {} usage"
+msgstr "Uso del hilo {}"
+
+#: crates/hwpulse-providers/src/cpu.rs
+msgid "Average frequency"
+msgstr "Frecuencia media"
+
+#: crates/hwpulse-providers/src/cpu.rs
+msgid "Thread {} frequency"
+msgstr "Frecuencia del hilo {}"
+
+#: crates/hwpulse-providers/src/cpu.rs
+msgid "Load average ({} min)"
+msgstr "Carga media ({} min)"
+
+#: crates/hwpulse-providers/src/cpu.rs
+msgid "Package temperature"
+msgstr "Temperatura del paquete"
+
+#: crates/hwpulse-providers/src/cpu.rs
+msgid "Core {} temperature"
+msgstr "Temperatura del núcleo {}"
+
+#: crates/hwpulse-providers/src/cpu.rs
+msgid "Control temperature (Tctl)"
+msgstr "Temperatura de control (Tctl)"
+
+#: crates/hwpulse-providers/src/cpu.rs
+msgid "CCD {} temperature"
+msgstr "Temperatura del CCD {}"
+
+#: crates/hwpulse-providers/src/cpu.rs
+msgid "{} temperature"
+msgstr "Temperatura {}"
+
+#: crates/hwpulse-providers/src/memory.rs
+msgid "Total RAM"
+msgstr "RAM total"
+
+#: crates/hwpulse-providers/src/memory.rs
+msgid "Used RAM"
+msgstr "RAM usada"
+
+#: crates/hwpulse-providers/src/memory.rs
+msgid "Available RAM"
+msgstr "RAM disponible"
+
+#: crates/hwpulse-providers/src/memory.rs
+msgid "Cached RAM"
+msgstr "RAM en caché"
+
+#: crates/hwpulse-providers/src/memory.rs
+msgid "RAM usage"
+msgstr "Uso de RAM"
+
+#: crates/hwpulse-providers/src/memory.rs
+msgid "Total swap"
+msgstr "Swap total"
+
+#: crates/hwpulse-providers/src/memory.rs
+msgid "Used swap"
+msgstr "Swap usado"
+
+#: crates/hwpulse-providers/src/memory.rs
+msgid "Swap usage"
+msgstr "Uso de swap"
+
+#: crates/hwpulse-providers/src/disk.rs
+msgid "SSD read"
+msgstr "Lectura del SSD"
+
+#: crates/hwpulse-providers/src/disk.rs
+msgid "SSD write"
+msgstr "Escritura del SSD"
+
+#: crates/hwpulse-providers/src/disk.rs
+msgid "SSD activity"
+msgstr "Actividad del SSD"
+
+#: crates/hwpulse-providers/src/disk.rs
+msgid "{} ({}) read"
+msgstr "Lectura de {} ({})"
+
+#: crates/hwpulse-providers/src/disk.rs
+msgid "{} ({}) write"
+msgstr "Escritura de {} ({})"
+
+#: crates/hwpulse-providers/src/disk.rs
+msgid "{} ({}) activity"
+msgstr "Actividad de {} ({})"
+
+#: crates/hwpulse-providers/src/disk.rs
+msgid "Disk {} read"
+msgstr "Lectura de {}"
+
+#: crates/hwpulse-providers/src/disk.rs
+msgid "Disk {} write"
+msgstr "Escritura de {}"
+
+#: crates/hwpulse-providers/src/disk.rs
+msgid "Disk {} activity"
+msgstr "Actividad de {}"
+
+#: crates/hwpulse-providers/src/nvme.rs crates/hwpulsed/src/alerts.rs
+msgid "SSD temperature"
+msgstr "Temperatura del SSD"
+
+#: crates/hwpulse-providers/src/nvme.rs
+msgid "{} ({}) temperature"
+msgstr "Temperatura de {} ({})"
+
+#: crates/hwpulse-providers/src/nvme.rs
+msgid "Disk {} temperature"
+msgstr "Temperatura de {}"
+
+#: crates/hwpulse-providers/src/smart.rs
+msgid "Health status"
+msgstr "Estado de salud"
+
+#: crates/hwpulse-providers/src/smart.rs
+msgid "Lifespan used"
+msgstr "Vida útil gastada"
+
+#: crates/hwpulse-providers/src/smart.rs
+msgid "Available spare blocks"
+msgstr "Bloques de reserva disponibles"
+
+#: crates/hwpulse-providers/src/smart.rs
+msgid "Total data written"
+msgstr "Datos escritos en total"
+
+#: crates/hwpulse-providers/src/smart.rs
+msgid "Total data read"
+msgstr "Datos leídos en total"
+
+#: crates/hwpulse-providers/src/smart.rs
+msgid "Power-on time"
+msgstr "Tiempo encendido"
+
+#: crates/hwpulse-providers/src/smart.rs
+msgid "Power cycles"
+msgstr "Encendidos"
+
+#: crates/hwpulse-providers/src/smart.rs crates/hwpulsed/src/alerts.rs
+msgid "Unsafe shutdowns"
+msgstr "Apagados inesperados"
+
+#: crates/hwpulse-providers/src/smart.rs
+msgid "Data integrity errors"
+msgstr "Errores de integridad de datos"
+
+#: crates/hwpulse-providers/src/smart.rs
+msgid "Error log entries"
+msgstr "Entradas del registro de errores"
+
+#: crates/hwpulse-providers/src/smart.rs
+msgid "Time above the warning temperature"
+msgstr "Tiempo sobre la temperatura de aviso"
+
+#: crates/hwpulse-providers/src/smart.rs
+msgid "Last self-test"
+msgstr "Última autoprueba"
+
+#: crates/hwpulse-providers/src/smart.rs crates/hwpulse-providers/src/system.rs
+msgid "Model"
+msgstr "Modelo"
+
+#: crates/hwpulse-providers/src/smart.rs crates/hwpulse-app/src/page.rs
+msgid "Firmware"
+msgstr "Firmware"
+
+#: crates/hwpulse-providers/src/smart.rs
+msgid "Capacity"
+msgstr "Capacidad"
+
+#: crates/hwpulse-providers/src/smart.rs crates/hwpulsed/src/alerts.rs
+msgid "Healthy"
+msgstr "Correcta"
+
+#: crates/hwpulse-providers/src/smart.rs
+msgid "low spare"
+msgstr "reserva baja"
+
+#: crates/hwpulse-providers/src/smart.rs
+msgid "temperature"
+msgstr "temperatura"
+
+#: crates/hwpulse-providers/src/smart.rs
+msgid "degraded reliability"
+msgstr "confiabilidad degradada"
+
+#: crates/hwpulse-providers/src/smart.rs
+msgid "read-only"
+msgstr "solo lectura"
+
+#: crates/hwpulse-providers/src/smart.rs
+msgid "volatile memory"
+msgstr "memoria volátil"
+
+#: crates/hwpulse-providers/src/smart.rs
+msgid "read-only PMR"
+msgstr "PMR de solo lectura"
+
+#: crates/hwpulse-providers/src/smart.rs
+msgid "Warning: {}"
+msgstr "Aviso: {}"
+
+#: crates/hwpulse-providers/src/smart.rs
+msgid "Passed"
+msgstr "Superada"
+
+#: crates/hwpulse-providers/src/smart.rs
+msgid "In progress ({}% done)"
+msgstr "En curso ({}% completado)"
+
+#: crates/hwpulse-providers/src/smart.rs crates/hwpulse-app/src/page.rs
+msgid "In progress"
+msgstr "En curso"
+
+#: crates/hwpulse-providers/src/smart.rs
+msgid "Aborted"
+msgstr "Cancelada"
+
+#: crates/hwpulse-providers/src/smart.rs
+msgid "Failed"
+msgstr "Con errores"
+
+#: crates/hwpulse-providers/src/smart.rs
+msgid "None recorded"
+msgstr "Ninguna registrada"
+
+#: crates/hwpulse-providers/src/hwmon.rs
+msgid "Board temperature (ACPI)"
+msgstr "Temperatura de la placa (ACPI)"
+
+#: crates/hwpulse-providers/src/hwmon.rs
+msgid "Board temperature {} (ACPI)"
+msgstr "Temperatura de la placa {} (ACPI)"
+
+#: crates/hwpulse-providers/src/hwmon.rs crates/hwpulse-app/src/page.rs
+msgid "Temperature"
+msgstr "Temperatura"
+
+#: crates/hwpulse-providers/src/hwmon.rs
+msgid "Fan"
+msgstr "Ventilador"
+
+#: crates/hwpulse-providers/src/hwmon.rs
+msgid "Voltage"
+msgstr "Voltaje"
+
+#: crates/hwpulse-providers/src/hwmon.rs
+msgctxt "sensor"
+msgid "Current"
+msgstr "Corriente"
+
+#: crates/hwpulse-providers/src/hwmon.rs
+msgctxt "sensor"
+msgid "Power"
+msgstr "Potencia"
+
+#: crates/hwpulse-providers/src/igpu.rs
+msgid "iGPU frequency"
+msgstr "Frecuencia de la iGPU"
+
+#: crates/hwpulse-providers/src/igpu.rs
+msgid "iGPU maximum frequency"
+msgstr "Frecuencia máxima de la iGPU"
+
+#: crates/hwpulse-providers/src/igpu.rs
+msgid "iGPU activity (approx.)"
+msgstr "Actividad de la iGPU (aprox.)"
+
+#: crates/hwpulse-providers/src/amdgpu.rs crates/hwpulse-providers/src/nvidia.rs
+msgid "GPU power state"
+msgstr "Estado de energía de la GPU"
+
+#: crates/hwpulse-providers/src/amdgpu.rs crates/hwpulse-providers/src/nvidia.rs
+msgid "GPU usage"
+msgstr "Uso de la GPU"
+
+#: crates/hwpulse-providers/src/amdgpu.rs crates/hwpulse-providers/src/nvidia.rs
+msgid "Memory bus usage"
+msgstr "Uso del bus de memoria"
+
+#: crates/hwpulse-providers/src/amdgpu.rs crates/hwpulse-providers/src/nvidia.rs
+msgid "Used VRAM"
+msgstr "VRAM usada"
+
+#: crates/hwpulse-providers/src/amdgpu.rs crates/hwpulse-providers/src/nvidia.rs
+msgid "Total VRAM"
+msgstr "VRAM total"
+
+#: crates/hwpulse-providers/src/amdgpu.rs crates/hwpulse-providers/src/nvidia.rs crates/hwpulsed/src/alerts.rs
+msgid "GPU temperature"
+msgstr "Temperatura de la GPU"
+
+#: crates/hwpulse-providers/src/amdgpu.rs
+msgid "Hotspot temperature"
+msgstr "Temperatura del punto más caliente"
+
+#: crates/hwpulse-providers/src/amdgpu.rs
+msgid "VRAM temperature"
+msgstr "Temperatura de la VRAM"
+
+#: crates/hwpulse-providers/src/amdgpu.rs crates/hwpulse-providers/src/nvidia.rs
+msgid "Core frequency"
+msgstr "Frecuencia del núcleo"
+
+#: crates/hwpulse-providers/src/amdgpu.rs crates/hwpulse-providers/src/nvidia.rs
+msgid "Memory frequency"
+msgstr "Frecuencia de la memoria"
+
+#: crates/hwpulse-providers/src/amdgpu.rs crates/hwpulse-providers/src/nvidia.rs
+msgid "GPU power"
+msgstr "Consumo de la GPU"
+
+#: crates/hwpulse-providers/src/amdgpu.rs crates/hwpulse-providers/src/nvidia.rs
+msgid "Power limit"
+msgstr "Límite de consumo"
+
+#: crates/hwpulse-providers/src/amdgpu.rs
+msgid "GPU fan"
+msgstr "Ventilador de la GPU"
+
+#: crates/hwpulse-providers/src/nvidia.rs
+msgid "Performance state (P)"
+msgstr "Estado de rendimiento (P)"
+
+#: crates/hwpulse-providers/src/network.rs
+msgid "Download ({})"
+msgstr "Descarga ({})"
+
+#: crates/hwpulse-providers/src/network.rs
+msgid "Upload ({})"
+msgstr "Subida ({})"
+
+#: crates/hwpulse-providers/src/network.rs
+msgid "State ({})"
+msgstr "Estado ({})"
+
+#: crates/hwpulse-providers/src/network.rs
+msgid "Link speed ({})"
+msgstr "Velocidad del enlace ({})"
+
+#: crates/hwpulse-providers/src/network.rs
+msgid "Signal ({})"
+msgstr "Señal ({})"
+
+#: crates/hwpulse-providers/src/network.rs crates/hwpulse-providers/src/bluetooth.rs crates/hwpulse-app/src/format.rs
+msgid "Connected"
+msgstr "Conectado"
+
+#: crates/hwpulse-providers/src/network.rs crates/hwpulse-app/src/format.rs crates/hwpulse-app/src/page.rs
+msgid "Disconnected"
+msgstr "Desconectado"
+
+#: crates/hwpulse-providers/src/network.rs
+msgid "Dormant"
+msgstr "En espera"
+
+#: crates/hwpulse-providers/src/network.rs
+msgctxt "network"
+msgid "Active"
+msgstr "Activo"
+
+#: crates/hwpulse-providers/src/system.rs
+msgid "Manufacturer"
+msgstr "Fabricante"
+
+#: crates/hwpulse-providers/src/system.rs
+msgid "Motherboard"
+msgstr "Placa base"
+
+#: crates/hwpulse-providers/src/system.rs
+msgid "Operating system"
+msgstr "Sistema operativo"
+
+#: crates/hwpulse-providers/src/system.rs
+msgid "Kernel"
+msgstr "Kernel"
+
+#: crates/hwpulse-providers/src/system.rs
+msgid "Graphics mode (PRIME)"
+msgstr "Modo de gráficos (PRIME)"
+
+#: crates/hwpulse-providers/src/system.rs
+msgid "Uptime"
+msgstr "Tiempo encendido"
+
+#: crates/hwpulse-providers/src/system.rs
+msgid "Enabled"
+msgstr "Activado"
+
+#: crates/hwpulse-providers/src/system.rs
+msgid "Disabled"
+msgstr "Desactivado"
+
+#: crates/hwpulse-providers/src/system.rs
+msgid "NVIDIA (performance)"
+msgstr "NVIDIA (rendimiento)"
+
+#: crates/hwpulse-providers/src/system.rs
+msgid "Intel (power saving)"
+msgstr "Intel (ahorro)"
+
+#: crates/hwpulse-providers/src/system.rs
+msgid "On demand"
+msgstr "Bajo demanda"
+
+#: crates/hwpulse-providers/src/display.rs
+msgid "{}×{} at {} Hz"
+msgstr "{}×{} a {} Hz"
+
+#: crates/hwpulse-providers/src/display.rs
+msgid "Laptop display"
+msgstr "Pantalla de la laptop"
+
+#: crates/hwpulse-providers/src/display.rs
+msgid "Monitor {}"
+msgstr "Monitor {}"
+
+#: crates/hwpulse-providers/src/display.rs crates/hwpulse-providers/src/logitech.rs
+msgid "connection"
+msgstr "conexión"
+
+#: crates/hwpulse-providers/src/display.rs
+msgctxt "display"
+msgid "Disabled"
+msgstr "Desactivada"
+
+#: crates/hwpulse-providers/src/display.rs
+msgid "resolution in use"
+msgstr "resolución en uso"
+
+#: crates/hwpulse-providers/src/display.rs
+msgid "preferred mode"
+msgstr "modo preferido"
+
+#: crates/hwpulse-providers/src/display.rs crates/hwpulse-providers/src/privileged.rs
+msgid "size"
+msgstr "tamaño"
+
+#: crates/hwpulse-providers/src/display.rs crates/hwpulse-providers/src/privileged.rs
+msgid "manufacturer"
+msgstr "fabricante"
+
+#: crates/hwpulse-providers/src/display.rs
+msgid "Laptop display brightness"
+msgstr "Brillo de la pantalla de la laptop"
+
+#: crates/hwpulse-providers/src/devices.rs
+msgid "Graphics controller"
+msgstr "Controlador gráfico"
+
+#: crates/hwpulse-providers/src/devices.rs
+msgid "NVMe controller"
+msgstr "Controlador NVMe"
+
+#: crates/hwpulse-providers/src/devices.rs
+msgid "Storage controller"
+msgstr "Controlador de almacenamiento"
+
+#: crates/hwpulse-providers/src/devices.rs
+msgid "Network controller"
+msgstr "Controlador de red"
+
+#: crates/hwpulse-providers/src/devices.rs
+msgid "Audio controller"
+msgstr "Controlador de audio"
+
+#: crates/hwpulse-providers/src/devices.rs
+msgid "Multimedia controller"
+msgstr "Controlador multimedia"
+
+#: crates/hwpulse-providers/src/devices.rs
+msgid "USB controller"
+msgstr "Controlador USB"
+
+#: crates/hwpulse-providers/src/devices.rs
+msgid "SMBus controller"
+msgstr "Controlador SMBus"
+
+#: crates/hwpulse-providers/src/devices.rs
+msgid "Serial controller"
+msgstr "Controlador serie"
+
+#: crates/hwpulse-providers/src/devices.rs
+msgid "Wireless controller"
+msgstr "Controlador inalámbrico"
+
+#: crates/hwpulse-providers/src/devices.rs
+msgid "System peripheral"
+msgstr "Periférico del sistema"
+
+#: crates/hwpulse-providers/src/devices.rs
+msgid "Memory controller"
+msgstr "Controlador de memoria"
+
+#: crates/hwpulse-providers/src/devices.rs
+msgid "Signal processing controller"
+msgstr "Controlador de señales"
+
+#: crates/hwpulse-providers/src/devices.rs
+msgid "PCI device"
+msgstr "Dispositivo PCI"
+
+#: crates/hwpulse-providers/src/devices.rs
+msgid "USB device {}:{}"
+msgstr "Dispositivo USB {}:{}"
+
+#: crates/hwpulse-providers/src/devices.rs
+msgid "driver {}"
+msgstr "controlador {}"
+
+#: crates/hwpulse-providers/src/devices.rs
+msgid "no driver"
+msgstr "sin controlador"
+
+#: crates/hwpulse-providers/src/upower.rs
+msgid "Charger connected ({})"
+msgstr "Cargador conectado ({})"
+
+#: crates/hwpulse-providers/src/upower.rs
+msgid "Battery charge"
+msgstr "Carga de la batería"
+
+#: crates/hwpulse-providers/src/upower.rs
+msgid "Battery state"
+msgstr "Estado de la batería"
+
+#: crates/hwpulse-providers/src/upower.rs
+msgid "Current energy"
+msgstr "Energía actual"
+
+#: crates/hwpulse-providers/src/upower.rs
+msgid "Actual capacity"
+msgstr "Capacidad real"
+
+#: crates/hwpulse-providers/src/upower.rs
+msgid "Design capacity"
+msgstr "Capacidad de diseño"
+
+#: crates/hwpulse-providers/src/upower.rs
+msgid "Battery health"
+msgstr "Salud de la batería"
+
+#: crates/hwpulse-providers/src/upower.rs
+msgid "Battery power draw"
+msgstr "Consumo desde la batería"
+
+#: crates/hwpulse-providers/src/upower.rs
+msgid "Battery voltage"
+msgstr "Voltaje de la batería"
+
+#: crates/hwpulse-providers/src/upower.rs
+msgid "Time to empty"
+msgstr "Tiempo hasta agotarse"
+
+#: crates/hwpulse-providers/src/upower.rs
+msgid "Time to full"
+msgstr "Tiempo hasta cargarse"
+
+#: crates/hwpulse-providers/src/upower.rs
+msgid "Charge cycles"
+msgstr "Ciclos de carga"
+
+#: crates/hwpulse-providers/src/upower.rs
+msgid "Battery: {}"
+msgstr "Batería: {}"
+
+#: crates/hwpulse-providers/src/bluetooth.rs
+msgid "mouse"
+msgstr "mouse"
+
+#: crates/hwpulse-providers/src/bluetooth.rs
+msgid "keyboard"
+msgstr "teclado"
+
+#: crates/hwpulse-providers/src/bluetooth.rs
+msgid "controller"
+msgstr "control"
+
+#: crates/hwpulse-providers/src/bluetooth.rs
+msgid "tablet"
+msgstr "tableta"
+
+#: crates/hwpulse-providers/src/bluetooth.rs
+msgid "headphones"
+msgstr "audífonos"
+
+#: crates/hwpulse-providers/src/bluetooth.rs
+msgid "speaker"
+msgstr "bocina"
+
+#: crates/hwpulse-providers/src/bluetooth.rs
+msgid "phone"
+msgstr "teléfono"
+
+#: crates/hwpulse-providers/src/bluetooth.rs
+msgid "computer"
+msgstr "computadora"
+
+#: crates/hwpulse-providers/src/bluetooth.rs
+msgid "Proprietary (aptX, LDAC…)"
+msgstr "Propietario (aptX, LDAC…)"
+
+#: crates/hwpulse-providers/src/bluetooth.rs
+msgid "Codec {}"
+msgstr "Códec {}"
+
+#: crates/hwpulse-providers/src/bluetooth.rs
+msgid "A2DP (high-quality audio)"
+msgstr "A2DP (audio de alta calidad)"
+
+#: crates/hwpulse-providers/src/bluetooth.rs
+msgid "HFP/HSP (calls, low quality)"
+msgstr "HFP/HSP (llamadas, calidad baja)"
+
+#: crates/hwpulse-providers/src/bluetooth.rs
+msgid "On"
+msgstr "Encendido"
+
+#: crates/hwpulse-providers/src/bluetooth.rs
+msgid "Off"
+msgstr "Apagado"
+
+#: crates/hwpulse-providers/src/bluetooth.rs
+msgid "Visible"
+msgstr "Visible"
+
+#: crates/hwpulse-providers/src/bluetooth.rs
+msgid "Hidden"
+msgstr "Oculto"
+
+#: crates/hwpulse-providers/src/bluetooth.rs
+msgid "Adapter visibility"
+msgstr "Visibilidad del adaptador"
+
+#: crates/hwpulse-providers/src/bluetooth.rs
+msgid "Connected devices"
+msgstr "Dispositivos conectados"
+
+#: crates/hwpulse-providers/src/bluetooth.rs
+msgid "Paired, not connected"
+msgstr "Emparejado, sin conectar"
+
+#: crates/hwpulse-providers/src/bluetooth.rs
+msgid "{}: codec"
+msgstr "{}: códec"
+
+#: crates/hwpulse-providers/src/bluetooth.rs
+msgid "{}: profile"
+msgstr "{}: perfil"
+
+#: crates/hwpulse-providers/src/audio.rs
+msgid "{} (default)"
+msgstr "{} (predeterminada)"
+
+#: crates/hwpulse-providers/src/audio.rs
+msgid "Muted"
+msgstr "Silenciada"
+
+#: crates/hwpulse-providers/src/audio.rs
+msgid "Playing now"
+msgstr "Reproduciendo ahora"
+
+#: crates/hwpulse-providers/src/audio.rs
+msgid "Using the microphone"
+msgstr "Usando el micrófono"
+
+#: crates/hwpulse-providers/src/audio.rs
+msgid "Nothing"
+msgstr "Nada"
+
+#: crates/hwpulse-providers/src/logitech_settings.rs
+msgid "Turn off the onboard profiles to change it"
+msgstr "Desactiva los perfiles internos para cambiarla"
+
+#: crates/hwpulse-providers/src/logitech_settings.rs crates/hwpulse-providers/src/hidpp.rs
+msgid "Ratchet"
+msgstr "Carraca"
+
+#: crates/hwpulse-providers/src/logitech_settings.rs
+msgctxt "wheel"
+msgid "Free"
+msgstr "Libre"
+
+#: crates/hwpulse-providers/src/logitech_settings.rs
+msgid "Onboard profiles"
+msgstr "Perfiles internos"
+
+#: crates/hwpulse-providers/src/logitech_settings.rs
+msgid "Active: the mouse uses the sensitivity and the rate stored in its memory"
+msgstr "Activos: el mouse usa la sensibilidad y la tasa guardadas en su memoria"
+
+#: crates/hwpulse-providers/src/logitech_settings.rs
+msgid "Sensitivity (DPI)"
+msgstr "Sensibilidad (DPI)"
+
+#: crates/hwpulse-providers/src/logitech_settings.rs
+msgid "More DPI moves the pointer farther with the same movement"
+msgstr "Más DPI mueve el puntero más lejos con el mismo movimiento"
+
+#: crates/hwpulse-providers/src/logitech_settings.rs
+msgid "Polling rate"
+msgstr "Tasa de sondeo"
+
+#: crates/hwpulse-providers/src/logitech_settings.rs
+msgid "Higher: faster response and somewhat more battery use"
+msgstr "Más alta: respuesta más rápida y algo más de batería"
+
+#: crates/hwpulse-providers/src/logitech_settings.rs
+msgid "Wheel mode"
+msgstr "Modo de la rueda"
+
+#: crates/hwpulse-providers/src/logitech_settings.rs
+msgid "Ratchet: with steps; free: spins without resistance"
+msgstr "Carraca: con pasos; libre: gira sin resistencia"
+
+#: crates/hwpulse-providers/src/logitech_settings.rs
+msgid "SmartShift: speed to switch to free spin"
+msgstr "SmartShift: velocidad para pasar a libre"
+
+#: crates/hwpulse-providers/src/logitech_settings.rs
+msgid "Lower: switches to free spin with a gentler push"
+msgstr "Más bajo: pasa a giro libre con un impulso más suave"
+
+#: crates/hwpulse-providers/src/logitech_settings.rs
+msgid "Ratchet force (%)"
+msgstr "Fuerza de la carraca (%)"
+
+#: crates/hwpulse-providers/src/logitech_settings.rs
+msgid "Resistance of each step of the wheel"
+msgstr "Resistencia de cada paso de la rueda"
+
+#: crates/hwpulse-providers/src/logitech_settings.rs
+msgid "Invert scrolling"
+msgstr "Invertir el desplazamiento"
+
+#: crates/hwpulse-providers/src/logitech_settings.rs
+msgid "“Natural” scrolling, as on a touchpad"
+msgstr "Desplazamiento «natural», como en un panel táctil"
+
+#: crates/hwpulse-providers/src/logitech_settings.rs
+msgid "F1–F12 without pressing Fn"
+msgstr "F1–F12 sin presionar Fn"
+
+#: crates/hwpulse-providers/src/logitech_settings.rs
+msgid "Off: the keys do their special functions (brightness, volume…)"
+msgstr "Desactivado: las teclas hacen sus funciones especiales (brillo, volumen…)"
+
+#: crates/hwpulse-providers/src/logitech.rs
+msgid "Logitech USB receiver"
+msgstr "Receptor USB de Logitech"
+
+#: crates/hwpulse-providers/src/logitech.rs
+msgid "{} receiver (USB)"
+msgstr "Receptor {} (USB)"
+
+#: crates/hwpulse-providers/src/logitech.rs
+msgid "firmware"
+msgstr "firmware"
+
+#: crates/hwpulse-providers/src/logitech.rs
+msgid "sensitivity"
+msgstr "sensibilidad"
+
+#: crates/hwpulse-providers/src/logitech.rs
+msgid "polling rate"
+msgstr "tasa de sondeo"
+
+#: crates/hwpulse-providers/src/logitech.rs crates/hwpulse-app/src/peripherals.rs
+msgid "onboard profiles"
+msgstr "perfiles internos"
+
+#: crates/hwpulse-providers/src/logitech.rs
+msgid "wheel (SmartShift)"
+msgstr "rueda (SmartShift)"
+
+#: crates/hwpulse-providers/src/logitech.rs
+msgid "scrolling"
+msgstr "desplazamiento"
+
+#: crates/hwpulse-providers/src/logitech.rs
+msgid "haptic feedback"
+msgstr "respuesta háptica"
+
+#: crates/hwpulse-providers/src/logitech.rs
+msgid "backlight"
+msgstr "retroiluminación"
+
+#: crates/hwpulse-providers/src/logitech.rs
+msgid "F1–F12 keys"
+msgstr "teclas F1–F12"
+
+#: crates/hwpulse-providers/src/logitech.rs
+msgid "paired computers"
+msgstr "equipos emparejados"
+
+#: crates/hwpulse-providers/src/logitech.rs
+msgid "Easy-Switch channel"
+msgstr "canal Easy-Switch"
+
+#: crates/hwpulse-providers/src/logitech.rs
+msgid "{} of {}"
+msgstr "{} de {}"
+
+#: crates/hwpulse-providers/src/logitech.rs
+msgctxt "haptic feedback"
+msgid "Off"
+msgstr "Desactivada"
+
+#: crates/hwpulse-providers/src/logitech.rs
+msgid "Special functions (Fn for F1–F12)"
+msgstr "Funciones especiales (Fn para F1–F12)"
+
+#: crates/hwpulse-providers/src/logitech.rs
+msgid "F1–F12 (Fn for special functions)"
+msgstr "F1–F12 (Fn para funciones especiales)"
+
+#: crates/hwpulse-providers/src/hidpp.rs
+msgid "Active (profile {})"
+msgstr "Activos (perfil {})"
+
+#: crates/hwpulse-providers/src/hidpp.rs
+msgctxt "onboard profiles"
+msgid "Active"
+msgstr "Activos"
+
+#: crates/hwpulse-providers/src/hidpp.rs
+msgid "Disabled: the settings of the computer apply"
+msgstr "Desactivados: mandan los ajustes del equipo"
+
+#: crates/hwpulse-providers/src/hidpp.rs
+msgid "Free spin"
+msgstr "Giro libre"
+
+#: crates/hwpulse-providers/src/hidpp.rs
+msgid "SmartShift off"
+msgstr "SmartShift desactivado"
+
+#: crates/hwpulse-providers/src/hidpp.rs
+msgid "free from speed {}"
+msgstr "libre desde la velocidad {}"
+
+#: crates/hwpulse-providers/src/hidpp.rs
+msgid "force {} %"
+msgstr "fuerza {} %"
+
+#: crates/hwpulse-providers/src/hidpp.rs
+msgid "High resolution"
+msgstr "Alta resolución"
+
+#: crates/hwpulse-providers/src/hidpp.rs
+msgid "Normal resolution"
+msgstr "Resolución normal"
+
+#: crates/hwpulse-providers/src/hidpp.rs
+msgid "inverted direction"
+msgstr "sentido invertido"
+
+#: crates/hwpulse-providers/src/hidpp.rs
+msgid "normal direction"
+msgstr "sentido normal"
+
+#: crates/hwpulse-providers/src/hidpp.rs
+msgctxt "backlight"
+msgid "Off"
+msgstr "Desactivada"
+
+#: crates/hwpulse-providers/src/hidpp.rs
+msgid "Automatic, level {}"
+msgstr "Automática, nivel {}"
+
+#: crates/hwpulse-providers/src/hidpp.rs
+msgid "Manual, level {}"
+msgstr "Manual, nivel {}"
+
+#: crates/hwpulse-providers/src/hidpp.rs
+msgid "On, level {}"
+msgstr "Activada, nivel {}"
+
+#: crates/hwpulse-providers/src/privileged.rs
+msgid "Processor power"
+msgstr "Consumo del procesador"
+
+#: crates/hwpulse-providers/src/privileged.rs
+msgid "Core power"
+msgstr "Consumo de los núcleos"
+
+#: crates/hwpulse-providers/src/privileged.rs
+msgid "iGPU power"
+msgstr "Consumo de la iGPU"
+
+#: crates/hwpulse-providers/src/privileged.rs
+msgid "Total system power (psys)"
+msgstr "Consumo total del equipo (psys)"
+
+#: crates/hwpulse-providers/src/privileged.rs
+msgid "RAM power"
+msgstr "Consumo de la RAM"
+
+#: crates/hwpulse-providers/src/privileged.rs
+msgid "iGPU: 3D rendering"
+msgstr "iGPU: render 3D"
+
+#: crates/hwpulse-providers/src/privileged.rs
+msgid "iGPU: memory copy"
+msgstr "iGPU: copia de memoria"
+
+#: crates/hwpulse-providers/src/privileged.rs
+msgid "iGPU: video decoding"
+msgstr "iGPU: decodificación de video"
+
+#: crates/hwpulse-providers/src/privileged.rs
+msgid "iGPU: video processing"
+msgstr "iGPU: procesamiento de video"
+
+#: crates/hwpulse-providers/src/privileged.rs
+msgid "Maximum supported capacity"
+msgstr "Capacidad máxima admitida"
+
+#: crates/hwpulse-providers/src/privileged.rs
+msgid "Memory slots"
+msgstr "Ranuras de memoria"
+
+#: crates/hwpulse-providers/src/privileged.rs
+msgid "Slots in use"
+msgstr "Ranuras ocupadas"
+
+#: crates/hwpulse-providers/src/privileged.rs
+msgid "Error correction (ECC)"
+msgstr "Corrección de errores (ECC)"
+
+#: crates/hwpulse-providers/src/privileged.rs
+msgid "Module {}: {}"
+msgstr "Módulo {}: {}"
+
+#: crates/hwpulse-providers/src/privileged.rs
+msgid "type"
+msgstr "tipo"
+
+#: crates/hwpulse-providers/src/privileged.rs
+msgid "maximum speed"
+msgstr "velocidad máxima"
+
+#: crates/hwpulse-providers/src/privileged.rs
+msgid "configured speed"
+msgstr "velocidad configurada"
+
+#: crates/hwpulse-providers/src/privileged.rs
+msgid "model"
+msgstr "modelo"
+
+#: crates/hwpulse-providers/src/privileged.rs
+msgid "slot"
+msgstr "ranura"
+
+#: crates/hwpulse-providers/src/privileged.rs
+msgid "ranks"
+msgstr "rangos"
+
+#: crates/hwpulse-providers/src/privileged.rs
+msgid "voltage"
+msgstr "voltaje"
+
+#: crates/hwpulse-providers/src/process.rs
+msgid "Daemon CPU"
+msgstr "CPU del daemon"
+
+#: crates/hwpulse-providers/src/process.rs
+msgid "Daemon memory"
+msgstr "Memoria del daemon"
+
+#: crates/hwpulsed/src/alerts.rs
+msgid "Processor temperature"
+msgstr "Temperatura del procesador"
+
+#: crates/hwpulsed/src/alerts.rs
+msgid "SSD health"
+msgstr "Salud del SSD"
+
+#: crates/hwpulsed/src/alerts.rs
+msgid "SSD wear"
+msgstr "Desgaste del SSD"
+
+#: crates/hwpulsed/src/alerts.rs
+msgid "Low peripheral battery"
+msgstr "Batería baja de los periféricos"
+
+#. Notification title.
+#: crates/hwpulsed/src/alerts.rs
+msgid "The processor is very hot"
+msgstr "El procesador está muy caliente"
+
+#. Notification title.
+#: crates/hwpulsed/src/alerts.rs
+msgid "The GPU is very hot"
+msgstr "La GPU está muy caliente"
+
+#. Notification title.
+#: crates/hwpulsed/src/alerts.rs
+msgid "The SSD is very hot"
+msgstr "El SSD está muy caliente"
+
+#. Notification title.
+#: crates/hwpulsed/src/alerts.rs
+msgid "The SSD reports a problem"
+msgstr "El SSD informa de un problema"
+
+#. Ends the notification body of the SSD health alert.
+#: crates/hwpulsed/src/alerts.rs
+msgid "Back up your data as soon as possible."
+msgstr "Haz un respaldo de tus datos lo antes posible."
+
+#. Notification title.
+#: crates/hwpulsed/src/alerts.rs
+msgid "The SSD is nearing the end of its life"
+msgstr "El SSD se acerca al final de su vida útil"
+
+#. Ends the notification body of the SSD wear alert.
+#: crates/hwpulsed/src/alerts.rs
+msgid "Keep backups and plan its replacement."
+msgstr "Conviene mantener respaldos y planear su reemplazo."
+
+#. Notification title.
+#: crates/hwpulsed/src/alerts.rs
+msgid "Low battery on a peripheral"
+msgstr "Batería baja en un periférico"
+
+#. Notification title.
+#: crates/hwpulsed/src/alerts.rs
+msgid "The computer shut down unexpectedly"
+msgstr "El equipo se apagó de forma inesperada"
+
+#. Ends the notification body of the unsafe shutdowns alert.
+#: crates/hwpulsed/src/alerts.rs
+msgid "It is usually caused by a power cut, a drained battery or a shutdown forced with the power button."
+msgstr "Suele deberse a un corte de corriente, a agotar la batería o a forzar el apagado con el botón."
+
+#. In parentheses after the value: "Package temperature: 99 °C (alert at
+#. 95 °C or above)." {} is the threshold with its unit.
+#: crates/hwpulsed/src/alerts.rs
+msgid "alert at {} or above"
+msgstr "aviso con {} o más"
+
+#. In parentheses after the value: "Battery: Mouse — 12 % (alert at 15 % or
+#. below)." {} is the threshold with its unit.
+#: crates/hwpulsed/src/alerts.rs
+msgid "alert at {} or below"
+msgstr "aviso con {} o menos"
+
+#. After a counter: "Unsafe shutdowns: 454, 2 more than last time." {} is
+#. how much it grew.
+#: crates/hwpulsed/src/alerts.rs
+msgid "{} more than last time"
+msgstr "{} más que la última vez"
+
+#. {} is the rule id the client sent.
+#: crates/hwpulsed/src/alerts.rs
+msgid "unknown alert rule {}"
+msgstr "regla de alerta desconocida: {}"
+
+#. The rule id, then the lowest and the highest threshold accepted.
+#: crates/hwpulsed/src/alerts.rs
+msgid "threshold of {} must be between {} and {}"
+msgstr "el umbral de {} debe estar entre {} y {}"
+
+#. {} is the error of the system (it may be in English).
+#: crates/hwpulsed/src/service.rs
+msgid "the change applies until the daemon restarts but could not be saved: {}"
+msgstr "el cambio se aplica hasta que el daemon se reinicie, pero no se pudo guardar: {}"
+
+#. A daemon started with --sysroot reads a captured fixture, not real drives.
+#: crates/hwpulsed/src/service.rs
+msgid "no self-tests on fixtures"
+msgstr "no hay autopruebas con fixtures"
+
+#: crates/hwpulsed/src/service.rs
+msgid "Logitech devices are not watched"
+msgstr "los dispositivos Logitech no se están monitoreando"
+
+#: crates/hwpulsed/src/state.rs
+msgid "no valid metric id in the request"
+msgstr "la solicitud no tiene ningún id de métrica válido"
+
+#. {} is the number of the subscription.
+#: crates/hwpulsed/src/state.rs
+msgid "unknown subscription {}"
+msgstr "suscripción desconocida: {}"
+
+#. {} is the metric id.
+#: crates/hwpulsed/src/state.rs
+msgid "unknown metric {}"
+msgstr "métrica desconocida: {}"
+
+#: crates/hwpulsed/src/state.rs
+msgid "the client left the bus"
+msgstr "el cliente salió del bus"
+
+#: crates/hwpulsed/src/state.rs
+msgid "more than {} metric ids in one request"
+msgstr "más de {} ids de métricas en una sola solicitud"
+
+#: crates/hwpulsed/src/state.rs
+msgid "more than {} subscriptions for one client"
+msgstr "más de {} suscripciones para un solo cliente"
+
+#: crates/hwpulse-cli/src/main.rs
+msgid "cannot start the Tokio runtime"
+msgstr "no se pudo iniciar el runtime de Tokio"
+
+#: crates/hwpulse-cli/src/main.rs
+msgid "cannot reach the session bus"
+msgstr "no se pudo conectar al bus de sesión"
+
+#: crates/hwpulse-cli/src/main.rs
+msgid "the HwPulse daemon is not running (start it with `hwpulsed`)"
+msgstr "el daemon de HwPulse no está en ejecución (inícialo con `hwpulsed`)"
+
+#. {} is the path of the file.
+#: crates/hwpulse-cli/src/main.rs
+msgid "cannot write {}"
+msgstr "no se pudo escribir {}"
+
+#. {} is the rule id as typed, in quotes.
+#: crates/hwpulse-cli/src/main.rs
+msgid "unknown rule {}; see `hwpulse alerts`"
+msgstr "regla desconocida: {}; consulta `hwpulse alerts`"
+
+#. {} is the list of patterns as typed.
+#: crates/hwpulse-cli/src/main.rs
+msgid "no history for {}: the daemon only keeps samples of metrics a client has read recently"
+msgstr "no hay historial para {}: el daemon solo guarda muestras de las métricas que algún cliente leyó hace poco"
+
+#. The pattern as typed and the one suggested, both in quotes.
+#: crates/hwpulse-cli/src/main.rs
+msgid "no metric matches {}; did you mean {}?"
+msgstr "ninguna métrica coincide con {}; ¿quisiste decir {}?"
+
+#. {} is the pattern as typed, in quotes.
+#: crates/hwpulse-cli/src/main.rs
+msgid "no metric matches {}; `hwpulse list` shows them all"
+msgstr "ninguna métrica coincide con {}; `hwpulse list` las muestra todas"
+
+#: crates/hwpulse-cli/src/main.rs
+msgid "PROVIDER"
+msgstr "PROVEEDOR"
+
+#. How often a provider may be read (fast, slow…).
+#: crates/hwpulse-cli/src/main.rs
+msgid "TIER"
+msgstr "NIVEL"
+
+#: crates/hwpulse-cli/src/main.rs
+msgid "METRICS"
+msgstr "MÉTRICAS"
+
+#. How many times the provider was read.
+#: crates/hwpulse-cli/src/main.rs
+msgid "READS"
+msgstr "LECTURAS"
+
+#. Average time of a read, in microseconds.
+#: crates/hwpulse-cli/src/main.rs
+msgid "AVG (µs)"
+msgstr "PROM. (µs)"
+
+#. Longest read, in microseconds.
+#: crates/hwpulse-cli/src/main.rs
+msgid "MAX (µs)"
+msgstr "MÁX. (µs)"
+
+#. Name of a line; its value is "battery" or "mains".
+#: crates/hwpulse-cli/src/main.rs
+msgid "power source:"
+msgstr "fuente de energía:"
+
+#: crates/hwpulse-cli/src/main.rs
+msgid "battery"
+msgstr "batería"
+
+#: crates/hwpulse-cli/src/main.rs
+msgid "mains"
+msgstr "corriente"
+
+#. Name of a line; its value is "power saver" or "not power saver".
+#: crates/hwpulse-cli/src/main.rs
+msgid "power profile:"
+msgstr "perfil de energía:"
+
+#. The power profile of the desktop.
+#: crates/hwpulse-cli/src/main.rs
+msgid "power saver"
+msgstr "ahorro de energía"
+
+#: crates/hwpulse-cli/src/main.rs
+msgid "not power saver"
+msgstr "sin ahorro de energía"
+
+#. Name of a line; its value is "on" or "off" and, in parentheses, the effect.
+#: crates/hwpulse-cli/src/main.rs
+msgid "battery saver:"
+msgstr "modo batería:"
+
+#: crates/hwpulse-cli/src/main.rs
+msgctxt "battery saver"
+msgid "on"
+msgstr "activado"
+
+#: crates/hwpulse-cli/src/main.rs
+msgctxt "battery saver"
+msgid "off"
+msgstr "desactivado"
+
+#. The battery saver is slowing the readings down.
+#: crates/hwpulse-cli/src/main.rs
+msgid "intervals doubled"
+msgstr "intervalos duplicados"
+
+#: crates/hwpulse-cli/src/main.rs
+msgid "normal intervals"
+msgstr "intervalos normales"
+
+#. {} is the name of the drive (nvme0n1).
+#: crates/hwpulse-cli/src/main.rs
+msgid "Self-test started on {}; it takes a few minutes."
+msgstr "Autoprueba iniciada en {}; tarda unos minutos."
+
+#: crates/hwpulse-cli/src/main.rs
+msgid "No Logitech device with changeable settings."
+msgstr "Ningún dispositivo Logitech con ajustes modificables."
+
+#. The values a number setting takes: lowest, highest and step.
+#: crates/hwpulse-cli/src/main.rs
+msgid "{}..{} step {}"
+msgstr "{}..{} paso {}"
+
+#. In parentheses after a setting that cannot be changed now; {} is why.
+#: crates/hwpulse-cli/src/main.rs
+msgid "locked: {}"
+msgstr "bloqueado: {}"
+
+#. Table header: the id of the rule.
+#: crates/hwpulse-cli/src/main.rs
+msgid "ID"
+msgstr "ID"
+
+#. Table header: whether the rule is enabled ("yes" or "no").
+#: crates/hwpulse-cli/src/main.rs
+msgid "ON"
+msgstr "ACTIVA"
+
+#: crates/hwpulse-cli/src/main.rs
+msgid "yes"
+msgstr "sí"
+
+#: crates/hwpulse-cli/src/main.rs
+msgid "no"
+msgstr "no"
+
+#. Table header.
+#: crates/hwpulse-cli/src/main.rs
+msgid "THRESHOLD"
+msgstr "UMBRAL"
+
+#. Table header: the threshold of the rule before any change.
+#: crates/hwpulse-cli/src/main.rs
+msgid "DEFAULT"
+msgstr "PREDETERMINADO"
+
+#. Table header: the name of the rule.
+#: crates/hwpulse-cli/src/main.rs
+msgid "RULE"
+msgstr "REGLA"
+
+#. In parentheses after the name of a rule; "it" is the metric it watches.
+#: crates/hwpulse-cli/src/main.rs
+msgid "only while another client reads it"
+msgstr "solo mientras otro cliente la lee"
+
+#: crates/hwpulse-cli/src/main.rs
+msgid "No active alerts."
+msgstr "No hay alertas activas."
+
+#. Starts the line of an alert that is active now.
+#: crates/hwpulse-cli/src/main.rs
+msgid "ACTIVE"
+msgstr "ACTIVA"
+
+#. {} is the refresh interval.
+#: crates/hwpulse-cli/src/main.rs
+msgid "HwPulse · every {} ms · Ctrl+C to quit"
+msgstr "HwPulse · cada {} ms · Ctrl+C para salir"
+
+#. {} is a number of seconds.
+#: crates/hwpulse-cli/src/main.rs
+msgid "No data from the daemon for {} s (screen locked?); waiting…"
+msgstr "Sin datos del daemon desde hace {} s (¿pantalla bloqueada?); esperando…"
+
+#. Right end of the time axis of a chart.
+#: crates/hwpulse-app/src/chart.rs
+msgid "now"
+msgstr "ahora"
+
+#. Time axis of a chart.
+#: crates/hwpulse-app/src/chart.rs
+msgid "{} min ago"
+msgstr "hace {} min"
+
+#. Time axis of a chart and the value under the pointer.
+#: crates/hwpulse-app/src/chart.rs
+msgid "{} s ago"
+msgstr "hace {} s"
+
+#. Written across the stretch of a chart where nobody read the metric, and
+#. before " · 30 s ago" under the pointer.
+#: crates/hwpulse-app/src/chart.rs
+msgid "no reading"
+msgstr "sin lectura"
+
+#: crates/hwpulse-app/src/format.rs
+msgid "Charging"
+msgstr "Cargando"
+
+#: crates/hwpulse-app/src/format.rs
+msgid "Discharging"
+msgstr "Descargando"
+
+#: crates/hwpulse-app/src/format.rs
+msgid "Fully charged"
+msgstr "Completa"
+
+#: crates/hwpulse-app/src/format.rs
+msgid "Pending charge"
+msgstr "Carga pendiente"
+
+#: crates/hwpulse-app/src/format.rs
+msgid "Pending discharge"
+msgstr "Descarga pendiente"
+
+#: crates/hwpulse-app/src/format.rs
+msgid "Unknown"
+msgstr "Desconocido"
+
+#. The power state of a GPU that is suspended.
+#: crates/hwpulse-app/src/format.rs crates/hwpulse-app/src/page.rs
+msgid "Asleep"
+msgstr "En reposo"
+
+#. The state of a battery.
+#: crates/hwpulse-app/src/format.rs
+msgctxt "battery"
+msgid "Empty"
+msgstr "Vacía"
+
+#. The power state of a GPU, as opposed to "Asleep".
+#: crates/hwpulse-app/src/format.rs
+msgctxt "GPU"
+msgid "Active"
+msgstr "Activa"
+
+#. "It" is the GPU.
+#: crates/hwpulse-app/src/gpu_processes.rs
+msgid "No process is using it."
+msgstr "Ningún proceso la está usando."
+
+#. {} names the GPU: "NVIDIA GPU".
+#: crates/hwpulse-app/src/gpu_processes.rs
+msgid "Processes on the {}"
+msgstr "Procesos en la {}"
+
+#: crates/hwpulse-app/src/gpu_processes.rs
+msgid "Process"
+msgstr "Proceso"
+
+#: crates/hwpulse-app/src/gpu_processes.rs
+msgid "User"
+msgstr "Usuario"
+
+#: crates/hwpulse-app/src/gpu_processes.rs crates/hwpulse-app/src/page.rs
+msgid "Usage"
+msgstr "Uso"
+
+#: crates/hwpulse-app/src/overview.rs crates/hwpulse-app/src/page.rs
+msgid "Processor"
+msgstr "Procesador"
+
+#: crates/hwpulse-app/src/overview.rs crates/hwpulse-app/src/page.rs
+msgid "Memory"
+msgstr "Memoria"
+
+#: crates/hwpulse-app/src/overview.rs crates/hwpulse-app/src/page.rs
+msgid "Battery"
+msgstr "Batería"
+
+#: crates/hwpulse-app/src/overview.rs
+msgid "Fans"
+msgstr "Ventiladores"
+
+#: crates/hwpulse-app/src/overview.rs crates/hwpulse-app/src/page.rs
+msgid "Peripherals"
+msgstr "Periféricos"
+
+#: crates/hwpulse-app/src/overview.rs
+msgid "NVIDIA GPU"
+msgstr "GPU NVIDIA"
+
+#: crates/hwpulse-app/src/overview.rs
+msgid "AMD GPU"
+msgstr "GPU AMD"
+
+#: crates/hwpulse-app/src/overview.rs
+msgid "Intel iGPU"
+msgstr "iGPU Intel"
+
+#: crates/hwpulse-app/src/overview.rs
+msgid "Disk"
+msgstr "Disco"
+
+#: crates/hwpulse-app/src/page.rs
+msgid "Tools"
+msgstr "Herramientas"
+
+#: crates/hwpulse-app/src/page.rs
+msgid "System"
+msgstr "Sistema"
+
+#: crates/hwpulse-app/src/page.rs
+msgid "Hardware"
+msgstr "Hardware"
+
+#: crates/hwpulse-app/src/page.rs
+msgid "Graphics"
+msgstr "Gráficos"
+
+#: crates/hwpulse-app/src/page.rs
+msgid "Storage"
+msgstr "Almacenamiento"
+
+#: crates/hwpulse-app/src/page.rs
+msgid "Sensors"
+msgstr "Sensores"
+
+#: crates/hwpulse-app/src/page.rs
+msgid "Network"
+msgstr "Red"
+
+#: crates/hwpulse-app/src/page.rs
+msgid "Audio"
+msgstr "Audio"
+
+#: crates/hwpulse-app/src/page.rs
+msgid "Displays"
+msgstr "Pantallas"
+
+#: crates/hwpulse-app/src/page.rs
+msgid "Devices"
+msgstr "Dispositivos"
+
+#: crates/hwpulse-app/src/page.rs crates/hwpulse-app/src/window.rs
+msgid "Overview"
+msgstr "Resumen"
+
+#: crates/hwpulse-app/src/page.rs
+msgid "Frequency"
+msgstr "Frecuencia"
+
+#: crates/hwpulse-app/src/page.rs
+msgid "No data"
+msgstr "Sin datos"
+
+#: crates/hwpulse-app/src/page.rs
+msgid "This computer offers no metrics of this category."
+msgstr "Este equipo no ofrece métricas de esta categoría."
+
+#: crates/hwpulse-app/src/page.rs
+msgid "Open its page"
+msgstr "Abrir su página"
+
+#. Button that starts a SMART self-test.
+#: crates/hwpulse-app/src/page.rs
+msgid "Start"
+msgstr "Iniciar"
+
+#: crates/hwpulse-app/src/page.rs
+msgid "Short self-test: a few minutes, without affecting the data. Asks for the administrator password."
+msgstr "Autoprueba corta: unos minutos, sin afectar a los datos. Pide la contraseña de administrador."
+
+#. Heading of the details of the machine (model, vendor…).
+#: crates/hwpulse-app/src/page.rs
+msgid "Computer"
+msgstr "Equipo"
+
+#: crates/hwpulse-app/src/page.rs
+msgid "Peripheral settings"
+msgstr "Ajustes de los periféricos"
+
+#: crates/hwpulse-app/src/page.rs
+msgid "Details"
+msgstr "Detalles"
+
+#: crates/hwpulse-app/src/page.rs
+msgid "Download and upload"
+msgstr "Descarga y subida"
+
+#. Heading of a group of tiles; {} is "Usage", "Frequency" or "Temperature".
+#: crates/hwpulse-app/src/page.rs
+msgid "{} per thread"
+msgstr "{} por hilo"
+
+#: crates/hwpulse-app/src/page.rs
+msgid "Thread {}"
+msgstr "Hilo {}"
+
+#. Heading of a group of tiles; {} is "Usage", "Frequency" or "Temperature".
+#: crates/hwpulse-app/src/page.rs
+msgid "{} per CCD"
+msgstr "{} por CCD"
+
+#: crates/hwpulse-app/src/page.rs
+msgid "CCD {}"
+msgstr "CCD {}"
+
+#. Heading of a group of tiles; {} is "Usage", "Frequency" or "Temperature".
+#: crates/hwpulse-app/src/page.rs
+msgid "{} per core"
+msgstr "{} por núcleo"
+
+#: crates/hwpulse-app/src/page.rs
+msgid "Core {}"
+msgstr "Núcleo {}"
+
+#. Title of the page and of the preferences group about batteries and the power
+#. source; not the power a component draws.
+#: crates/hwpulse-app/src/page.rs
+msgctxt "category"
+msgid "Power"
+msgstr "Energía"
+
+#: crates/hwpulse-app/src/peripherals.rs
+msgid "Configure peripherals"
+msgstr "Configurar periféricos"
+
+#: crates/hwpulse-app/src/peripherals.rs
+msgid "Changes are saved in the device itself."
+msgstr "Los cambios se guardan en el propio dispositivo."
+
+#: crates/hwpulse-app/src/peripherals.rs
+msgid "Configure…"
+msgstr "Configurar…"
+
+#: crates/hwpulse-app/src/peripherals.rs
+msgid "Could not read the settings"
+msgstr "No se pudieron leer los ajustes"
+
+#: crates/hwpulse-app/src/peripherals.rs
+msgid "Saved in the device"
+msgstr "Guardado en el dispositivo"
+
+#: crates/hwpulse-app/src/peripherals.rs
+msgid "The device did not answer: move it or press a key and try again"
+msgstr "El dispositivo no respondió: muévelo o presiona una tecla y vuelve a intentarlo"
+
+#: crates/hwpulse-app/src/peripherals.rs
+msgid "Turn off the onboard profiles first"
+msgstr "Desactiva antes los perfiles internos"
+
+#: crates/hwpulse-app/src/peripherals.rs
+msgid "The device did not accept the change"
+msgstr "El dispositivo no aceptó el cambio"
+
+#: crates/hwpulse-app/src/peripherals.rs
+msgid "{} setting"
+msgid_plural "{} settings"
+msgstr[0] "{} ajuste"
+msgstr[1] "{} ajustes"
+
+#: crates/hwpulse-app/src/prefs.rs crates/hwpulse-app/src/window.rs
+msgid "Preferences"
+msgstr "Preferencias"
+
+#: crates/hwpulse-app/src/prefs.rs
+msgid "Could not read the daemon's alerts"
+msgstr "No se pudieron leer las alertas del daemon"
+
+#: crates/hwpulse-app/src/prefs.rs
+msgid "General"
+msgstr "General"
+
+#: crates/hwpulse-app/src/prefs.rs
+msgid "Application"
+msgstr "Aplicación"
+
+#: crates/hwpulse-app/src/prefs.rs
+msgid "Update frequency"
+msgstr "Frecuencia de actualización"
+
+#: crates/hwpulse-app/src/prefs.rs
+msgid "Of the visible page; reading more often uses a little more power"
+msgstr "De la página visible; leer más a menudo gasta algo más"
+
+#: crates/hwpulse-app/src/prefs.rs
+msgid "It is running on battery now."
+msgstr "Ahora funciona con batería."
+
+#: crates/hwpulse-app/src/prefs.rs
+msgid "The “Power Saver” profile is active now."
+msgstr "Ahora está activo el perfil «Ahorro de energía»."
+
+#: crates/hwpulse-app/src/prefs.rs
+msgid "It is plugged in now."
+msgstr "Ahora está conectado a la corriente."
+
+#: crates/hwpulse-app/src/prefs.rs
+msgid "Battery saver"
+msgstr "Modo batería"
+
+#: crates/hwpulse-app/src/prefs.rs
+msgid "Could not save the battery saver"
+msgstr "No se pudo guardar el modo batería"
+
+#: crates/hwpulse-app/src/prefs.rs
+msgid "Alerts"
+msgstr "Alertas"
+
+#: crates/hwpulse-app/src/prefs.rs
+msgid "Notifications"
+msgstr "Notificaciones"
+
+#: crates/hwpulse-app/src/prefs.rs
+msgid "HwPulse warns with a notification even when the app is closed. Each alert warns once and does not repeat within 10 minutes."
+msgstr "HwPulse avisa con una notificación aunque la app esté cerrada. Cada alerta avisa una vez y no se repite antes de 10 minutos."
+
+#: crates/hwpulse-app/src/prefs.rs
+msgid "Only while the top bar or another window shows the GPU, so that the NVIDIA driver is not loaded all the time"
+msgstr "Solo mientras la barra u otra ventana muestran la GPU, para no tener el driver de NVIDIA cargado todo el tiempo"
+
+#: crates/hwpulse-app/src/prefs.rs
+msgid "Could not save the change"
+msgstr "No se pudo guardar el cambio"
+
+#. {} is a sentence about the power source now ("It is plugged in now.").
+#: crates/hwpulse-app/src/prefs.rs
+msgid "With the laptop unplugged or the GNOME “Power Saver” profile active, HwPulse reads and sends the data half as often. {}"
+msgstr "Con la laptop desconectada de la corriente o el perfil «Ahorro de energía» de GNOME, HwPulse lee y envía los datos la mitad de veces. {}"
+
+#. {} is the unit: °C or %.
+#: crates/hwpulse-app/src/prefs.rs
+msgid "Threshold ({})"
+msgstr "Umbral ({})"
+
+#: crates/hwpulse-app/src/prefs.rs
+msgid "Every 0.5 s"
+msgstr "Cada 0,5 s"
+
+#: crates/hwpulse-app/src/prefs.rs
+msgid "Every 1 s"
+msgstr "Cada 1 s"
+
+#: crates/hwpulse-app/src/prefs.rs
+msgid "Every 2 s"
+msgstr "Cada 2 s"
+
+#. A number with one decimal (0.5): the integer part, the decimal separator of
+#. the language and the tenths.
+#: crates/hwpulse-app/src/prefs.rs
+msgctxt "decimal number"
+msgid "{}.{}"
+msgstr "{},{}"
+
+#. Why the refresh interval is doubled; followed by ": updates every … s".
+#: crates/hwpulse-app/src/window.rs
+msgid "On battery"
+msgstr "Con batería"
+
+#. Why the refresh interval is doubled (the power profile of the desktop);
+#. followed by ": updates every … s".
+#: crates/hwpulse-app/src/window.rs
+msgid "Power saver"
+msgstr "Ahorro de energía"
+
+#: crates/hwpulse-app/src/window.rs
+msgid "About HwPulse"
+msgstr "Acerca de HwPulse"
+
+#: crates/hwpulse-app/src/window.rs
+msgid "Main menu"
+msgstr "Menú principal"
+
+#: crates/hwpulse-app/src/window.rs
+msgid "Temperatures, usage, power and batteries of your hardware in real time, without harming it."
+msgstr "Temperaturas, uso, consumo y baterías de tu hardware en tiempo real, sin perjudicarlo."
+
+#: crates/hwpulse-app/src/window.rs
+msgid "Connecting…"
+msgstr "Conectando…"
+
+#: crates/hwpulse-app/src/window.rs
+msgid "Export history"
+msgstr "Exportar historial"
+
+#: crates/hwpulse-app/src/window.rs
+msgid "Retry"
+msgstr "Reintentar"
+
+#: crates/hwpulse-app/src/window.rs
+msgid "The HwPulse daemon is not responding"
+msgstr "El daemon de HwPulse no responde"
+
+#: crates/hwpulse-app/src/window.rs
+msgid "Check that it is installed (scripts/dev-install.sh) and try again."
+msgstr "Verifica que esté instalado (scripts/dev-install.sh) y vuelve a intentarlo."
+
+#: crates/hwpulse-app/src/window.rs
+msgid "Self-test started: it takes a few minutes"
+msgstr "Autoprueba iniciada: tarda unos minutos"
+
+#: crates/hwpulse-app/src/window.rs
+msgid "Self-test cancelled: the password was not given"
+msgstr "Autoprueba cancelada: no se dio la contraseña"
+
+#: crates/hwpulse-app/src/window.rs
+msgid "A self-test is already running"
+msgstr "Ya hay una autoprueba en curso"
+
+#: crates/hwpulse-app/src/window.rs
+msgid "Could not start the self-test"
+msgstr "No se pudo iniciar la autoprueba"
+
+#: crates/hwpulse-app/src/window.rs
+msgid "Export"
+msgstr "Exportar"
+
+#: crates/hwpulse-app/src/window.rs
+msgid "There is no history to export on this page"
+msgstr "No hay historial que exportar en esta página"
+
+#: crates/hwpulse-app/src/window.rs
+msgid "Could not save the file"
+msgstr "No se pudo guardar el archivo"
+
+#. Subtitle of a page. The reason the refresh interval is doubled ("On battery",
+#. "Power saver"), then the seconds.
+#: crates/hwpulse-app/src/window.rs
+msgid "{}: updates every {} s"
+msgstr "{}: se actualiza cada {} s"
+
+#. Subtitle of a page; {} is the seconds ("0.5", "1").
+#: crates/hwpulse-app/src/window.rs
+msgid "Updates every {} s"
+msgstr "Se actualiza cada {} s"
+
+#. msgstr[0] was not in the code, which only had the plural.
+#: crates/hwpulse-app/src/window.rs
+msgid "History of {} metric exported"
+msgid_plural "History of {} metrics exported"
+msgstr[0] "Historial de {} métrica exportado"
+msgstr[1] "Historial de {} métricas exportado"

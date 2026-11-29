@@ -6,3 +6,5 @@
 /fixtures/**/raw/
 # Built by glib-compile-schemas during installation
 gschemas.compiled
+# Built by scripts/extension-locale.sh from extension/po/
+/extension/*/locale/

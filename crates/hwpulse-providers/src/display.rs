@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use hwpulse_core::{Category, MetricDescriptor, Tier, Unit, Value, sanitize_segment};
+use hwpulse_i18n::{tr, trc, trf};
 
 use crate::mutter::{Output, Watch, pair};
 use crate::sysfs::{CachedFile, list_dir, read_trimmed};
@@ -73,13 +74,14 @@ pub(crate) fn parse_edid(bytes: &[u8]) -> Option<Edid> {
     })
 }
 
-/// "5120×1440 a 143.98 Hz": the rate with decimals only when it has them.
+/// "5120×1440 at 143.98 Hz": the rate with decimals only when it has them.
 fn mode_text((width, height, hz): (u32, u32, f64)) -> String {
-    if (hz - hz.round()).abs() < 0.01 {
-        format!("{width}×{height} a {hz:.0} Hz")
+    let rate = if (hz - hz.round()).abs() < 0.01 {
+        format!("{hz:.0}")
     } else {
-        format!("{width}×{height} a {hz:.2} Hz")
-    }
+        format!("{hz:.2}")
+    };
+    trf("{}×{} at {} Hz", &[&width, &height, &rate])
 }
 
 fn same_mode(a: (u32, u32, f64), b: (u32, u32, f64)) -> bool {
@@ -194,18 +196,18 @@ impl DisplayProvider {
                 sanitize_segment(name)
             };
             let title = if *internal {
-                "Pantalla de la laptop".to_owned()
+                tr("Laptop display").to_owned()
             } else {
                 edid.as_ref()
                     .and_then(|e| e.name.clone())
-                    .unwrap_or_else(|| format!("Monitor {name}"))
+                    .unwrap_or_else(|| trf("Monitor {}", &[name]))
             };
-            let mut facts = vec![("connector", "conexión", name.clone())];
+            let mut facts = vec![("connector", tr("connection"), name.clone())];
             let monitor = monitor.map(|index| &monitors[index]);
             let current = monitor.and_then(|m| m.current);
             if monitor.is_some() {
-                let text = current.map_or_else(|| "Desactivada".to_owned(), mode_text);
-                facts.push(("current", "resolución en uso", text));
+                let text = current.map_or_else(|| trc("display", "Disabled").to_owned(), mode_text);
+                facts.push(("current", tr("resolution in use"), text));
             }
             if let Some(edid) = edid {
                 // What the monitor asks for, which is not always what it
@@ -213,16 +215,16 @@ impl DisplayProvider {
                 if let Some(preferred) = edid.preferred
                     && !current.is_some_and(|mode| same_mode(mode, preferred))
                 {
-                    facts.push(("mode", "modo preferido", mode_text(preferred)));
+                    facts.push(("mode", tr("preferred mode"), mode_text(preferred)));
                 }
                 if let Some(inches) = edid.diagonal_inches {
-                    facts.push(("size", "tamaño", format!("{inches:.1}\"")));
+                    facts.push(("size", tr("size"), format!("{inches:.1}\"")));
                 }
                 let maker = match &edid.name {
                     Some(model) if !internal => format!("{} ({model})", edid.maker),
                     _ => edid.maker.clone(),
                 };
-                facts.push(("maker", "fabricante", maker));
+                facts.push(("maker", tr("manufacturer"), maker));
             }
             for (field, what, value) in facts {
                 if let Some(m) = descriptor(
@@ -260,7 +262,7 @@ impl DisplayProvider {
                 let file = CachedFile::open_optional(dir.join("brightness"))?;
                 let m = descriptor(
                     &["display", "backlight"],
-                    "Brillo de la pantalla de la laptop".into(),
+                    tr("Laptop display brightness").into(),
                     Unit::Percent,
                     Category::Displays,
                     Tier::Medium,
@@ -362,9 +364,9 @@ mod tests {
 
     #[test]
     fn mode_texts() {
-        assert_eq!(mode_text((5120, 1440, 143.984)), "5120×1440 a 143.98 Hz");
-        assert_eq!(mode_text((3840, 1080, 119.969)), "3840×1080 a 119.97 Hz");
-        assert_eq!(mode_text((1920, 1080, 60.007)), "1920×1080 a 60 Hz");
+        assert_eq!(mode_text((5120, 1440, 143.984)), "5120×1440 at 143.98 Hz");
+        assert_eq!(mode_text((3840, 1080, 119.969)), "3840×1080 at 119.97 Hz");
+        assert_eq!(mode_text((1920, 1080, 60.007)), "1920×1080 at 60 Hz");
         assert!(same_mode((1920, 1080, 60.007), (1920, 1080, 59.95)));
         assert!(!same_mode((5120, 1440, 143.984), (3840, 1080, 119.969)));
         assert!(!same_mode((3840, 1080, 119.969), (3840, 1080, 59.98)));

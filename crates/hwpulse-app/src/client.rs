@@ -22,7 +22,7 @@ pub(crate) struct Metric {
 
 pub(crate) type Values = HashMap<String, Value>;
 
-/// Connection to `dev.hwpulse.Daemon`. Cheap to clone.
+/// Connection to `io.github.NoeOnDev.HwPulse.Daemon`. Cheap to clone.
 #[derive(Debug, Clone)]
 pub(crate) struct Client {
     proxy: DaemonProxy<'static>,

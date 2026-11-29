@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use hwpulse_core::{Category, MetricDescriptor, Tier, Unit, Value};
+use hwpulse_i18n::{tr, trf};
 use hwpulse_proto::{MemoryArrayInfo, MemoryModuleInfo, PrivilegedProxy};
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
@@ -141,23 +142,15 @@ fn power_specs(domains: &[String]) -> Vec<Spec> {
         .iter()
         .filter_map(|domain| {
             let (segments, label, category): (&[&str], &str, Category) = match domain.as_str() {
-                "package" => (&["cpu", "power"], "Consumo del procesador", Category::Cpu),
-                "cores" => (
-                    &["cpu", "power_cores"],
-                    "Consumo de los núcleos",
-                    Category::Cpu,
-                ),
-                "uncore" => (
-                    &["gpu", "intel0", "power"],
-                    "Consumo de la iGPU",
-                    Category::Gpu,
-                ),
+                "package" => (&["cpu", "power"], tr("Processor power"), Category::Cpu),
+                "cores" => (&["cpu", "power_cores"], tr("Core power"), Category::Cpu),
+                "uncore" => (&["gpu", "intel0", "power"], tr("iGPU power"), Category::Gpu),
                 "platform" => (
                     &["power", "system"],
-                    "Consumo total del equipo (psys)",
+                    tr("Total system power (psys)"),
                     Category::Power,
                 ),
-                "dram" => (&["memory", "power"], "Consumo de la RAM", Category::Memory),
+                "dram" => (&["memory", "power"], tr("RAM power"), Category::Memory),
                 _ => return None,
             };
             Some(Spec::new(
@@ -176,10 +169,10 @@ fn engine_specs(engines: &[String]) -> Vec<Spec> {
         .iter()
         .filter_map(|engine| {
             let label = match engine.as_str() {
-                "render" => "iGPU: render 3D",
-                "copy" => "iGPU: copia de memoria",
-                "video" => "iGPU: decodificación de video",
-                "video_enhance" => "iGPU: procesamiento de video",
+                "render" => tr("iGPU: 3D rendering"),
+                "copy" => tr("iGPU: memory copy"),
+                "video" => tr("iGPU: video decoding"),
+                "video_enhance" => tr("iGPU: video processing"),
                 _ => return None,
             };
             let segments = ["gpu", "intel0", engine.as_str()];
@@ -203,7 +196,7 @@ fn memory_specs(array: &MemoryArrayInfo, modules: &[MemoryModuleInfo]) -> Vec<Sp
     if *max_capacity > 0 {
         specs.push(Spec::new(
             &["memory", "max_capacity"],
-            "Capacidad máxima admitida",
+            tr("Maximum supported capacity"),
             Unit::Bytes,
             m,
             number(*max_capacity as f64),
@@ -212,14 +205,14 @@ fn memory_specs(array: &MemoryArrayInfo, modules: &[MemoryModuleInfo]) -> Vec<Sp
     if *slots > 0 {
         specs.push(Spec::new(
             &["memory", "slots"],
-            "Ranuras de memoria",
+            tr("Memory slots"),
             Unit::Count,
             m,
             number(f64::from(*slots)),
         ));
         specs.push(Spec::new(
             &["memory", "slots_used"],
-            "Ranuras ocupadas",
+            tr("Slots in use"),
             Unit::Count,
             m,
             number(modules.len() as f64),
@@ -228,7 +221,7 @@ fn memory_specs(array: &MemoryArrayInfo, modules: &[MemoryModuleInfo]) -> Vec<Sp
     if !ecc.is_empty() {
         specs.push(Spec::new(
             &["memory", "ecc"],
-            "Corrección de errores (ECC)",
+            tr("Error correction (ECC)"),
             Unit::None,
             m,
             text(ecc),
@@ -240,25 +233,25 @@ fn memory_specs(array: &MemoryArrayInfo, modules: &[MemoryModuleInfo]) -> Vec<Sp
         let mut field = |segment: &str, what: &str, unit: Unit, slot: Slot| {
             specs.push(Spec::new(
                 &["memory", "module", &n, segment],
-                format!("Módulo {n}: {what}"),
+                trf("Module {}: {}", &[&n, &what]),
                 unit,
                 m,
                 slot,
             ));
         };
-        field("size", "tamaño", Unit::Bytes, number(*size as f64));
+        field("size", tr("size"), Unit::Bytes, number(*size as f64));
         let kind = [kind.as_str(), form.as_str()]
             .into_iter()
             .filter(|s| !s.is_empty())
             .collect::<Vec<_>>()
             .join(" ");
         if !kind.is_empty() {
-            field("type", "tipo", Unit::None, text(&kind));
+            field("type", tr("type"), Unit::None, text(&kind));
         }
         if *speed > 0 {
             field(
                 "speed",
-                "velocidad máxima",
+                tr("maximum speed"),
                 Unit::MegatransfersPerSecond,
                 number(f64::from(*speed)),
             );
@@ -266,27 +259,27 @@ fn memory_specs(array: &MemoryArrayInfo, modules: &[MemoryModuleInfo]) -> Vec<Sp
         if *configured > 0 {
             field(
                 "configured_speed",
-                "velocidad configurada",
+                tr("configured speed"),
                 Unit::MegatransfersPerSecond,
                 number(f64::from(*configured)),
             );
         }
         for (segment, what, value) in [
-            ("manufacturer", "fabricante", maker),
-            ("part", "modelo", part),
-            ("slot", "ranura", locator),
+            ("manufacturer", tr("manufacturer"), maker),
+            ("part", tr("model"), part),
+            ("slot", tr("slot"), locator),
         ] {
             if !value.is_empty() {
                 field(segment, what, Unit::None, text(value));
             }
         }
         if *rank > 0 {
-            field("rank", "rangos", Unit::Count, number(f64::from(*rank)));
+            field("rank", tr("ranks"), Unit::Count, number(f64::from(*rank)));
         }
         if *mv > 0 {
             field(
                 "voltage",
-                "voltaje",
+                tr("voltage"),
                 Unit::Volts,
                 number(f64::from(*mv) / 1000.0),
             );
@@ -473,7 +466,7 @@ mod tests {
             power_domains: vec!["package".into(), "uncore".into(), "platform".into()],
             engines: vec!["render".into(), "video".into()],
             memory: Some((
-                (32 * 1024 * 1024 * 1024, 2, "Ninguna".into()),
+                (32 * 1024 * 1024 * 1024, 2, "None".into()),
                 vec![module(), module()],
             )),
             ..Shared::default()

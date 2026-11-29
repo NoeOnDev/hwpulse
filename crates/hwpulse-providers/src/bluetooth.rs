@@ -16,6 +16,7 @@ use std::time::Duration;
 
 use futures_util::{FutureExt, StreamExt};
 use hwpulse_core::{Category, Tier, Unit, sanitize_segment};
+use hwpulse_i18n::{tr, trf};
 use tokio::sync::Notify;
 use zbus::fdo::ObjectManagerProxy;
 use zbus::{MatchRule, MessageStream, OwnedVariant};
@@ -192,17 +193,17 @@ fn path_of<'a>(props: &'a Properties, key: &str) -> Option<&'a str> {
         .map(zbus::ObjectPath::as_str)
 }
 
-/// Spanish noun for BlueZ's device `Icon`.
+/// Noun for BlueZ's device `Icon`.
 fn kind(icon: &str) -> Option<&'static str> {
     Some(match icon {
-        "input-mouse" => "mouse",
-        "input-keyboard" => "teclado",
-        "input-gaming" => "control",
-        "input-tablet" => "tableta",
-        "audio-headset" | "audio-headphones" => "audífonos",
-        "audio-card" => "bocina",
-        "phone" => "teléfono",
-        "computer" => "computadora",
+        "input-mouse" => tr("mouse"),
+        "input-keyboard" => tr("keyboard"),
+        "input-gaming" => tr("controller"),
+        "input-tablet" => tr("tablet"),
+        "audio-headset" | "audio-headphones" => tr("headphones"),
+        "audio-card" => tr("speaker"),
+        "phone" => tr("phone"),
+        "computer" => tr("computer"),
         _ => return None,
     })
 }
@@ -215,8 +216,8 @@ fn codec_name(codec: u8) -> String {
         0x02 => "AAC".to_owned(),
         0x04 => "ATRAC".to_owned(),
         0x06 => "LC3 (LE Audio)".to_owned(),
-        0xFF => "Propietario (aptX, LDAC…)".to_owned(),
-        other => format!("Códec {other:#04x}"),
+        0xFF => tr("Proprietary (aptX, LDAC…)").to_owned(),
+        other => trf("Codec {}", &[&format!("{other:#04x}")]),
     }
 }
 
@@ -227,8 +228,8 @@ fn profile_name(uuid: &str) -> &'static str {
         .to_ascii_lowercase()
         .as_str()
     {
-        "110a" | "110b" => "A2DP (audio de alta calidad)",
-        "111e" | "111f" | "1108" | "1112" => "HFP/HSP (llamadas, calidad baja)",
+        "110a" | "110b" => tr("A2DP (high-quality audio)"),
+        "111e" | "111f" | "1108" | "1112" => tr("HFP/HSP (calls, low quality)"),
         _ => "LE Audio",
     }
 }
@@ -262,9 +263,9 @@ fn entries(objects: &[(String, HashMap<String, Properties>)]) -> Vec<Entry> {
             .filter(|d| path_of(d, "Adapter") == Some(path.as_str()) && flag(d, "Connected"))
             .count();
         let on = if flag(adapter, "Powered") {
-            "Encendido"
+            tr("On")
         } else {
-            "Apagado"
+            tr("Off")
         };
         list.push(Entry::text(
             &["bluetooth", id, "powered"],
@@ -273,19 +274,19 @@ fn entries(objects: &[(String, HashMap<String, Properties>)]) -> Vec<Entry> {
             on,
         ));
         let visible = if flag(adapter, "Discoverable") {
-            "Visible"
+            tr("Visible")
         } else {
-            "Oculto"
+            tr("Hidden")
         };
         list.push(Entry::text(
             &["bluetooth", id, "discoverable"],
-            "Visibilidad del adaptador",
+            tr("Adapter visibility"),
             p,
             visible,
         ));
         list.push(Entry::number(
             &["bluetooth", id, "connected"],
-            "Dispositivos conectados",
+            tr("Connected devices"),
             Unit::Count,
             p,
             connected as f64,
@@ -324,9 +325,9 @@ fn device_entries(
             None => alias.to_owned(),
         };
         let state = if flag(device, "Connected") {
-            "Conectado"
+            tr("Connected")
         } else {
-            "Emparejado, sin conectar"
+            tr("Paired, not connected")
         };
         list.push(Entry::text(
             &["bluetooth", "device", &id, "state"],
@@ -338,13 +339,13 @@ fn device_entries(
             let transport = transports.get(path.as_str());
             let mut codec = Entry::text(
                 &["bluetooth", "device", &id, "codec"],
-                format!("{title}: códec"),
+                trf("{}: codec", &[&title]),
                 p,
                 "",
             );
             let mut profile = Entry::text(
                 &["bluetooth", "device", &id, "profile"],
-                format!("{title}: perfil"),
+                trf("{}: profile", &[&title]),
                 p,
                 "",
             );
@@ -442,7 +443,7 @@ mod tests {
         let list = entries(&objects());
         assert_eq!(
             value(&list, "bluetooth.hci0.powered").as_deref(),
-            Some("Encendido")
+            Some("On")
         );
         assert_eq!(
             value(&list, "bluetooth.hci0.connected").as_deref(),
@@ -450,7 +451,7 @@ mod tests {
         );
         assert_eq!(
             value(&list, "bluetooth.device.crusher_anc_2.state").as_deref(),
-            Some("Conectado")
+            Some("Connected")
         );
         assert_eq!(
             value(&list, "bluetooth.device.crusher_anc_2.codec").as_deref(),
@@ -458,11 +459,11 @@ mod tests {
         );
         assert_eq!(
             value(&list, "bluetooth.device.crusher_anc_2.profile").as_deref(),
-            Some("A2DP (audio de alta calidad)")
+            Some("A2DP (high-quality audio)")
         );
         assert_eq!(
             value(&list, "bluetooth.device.mx_master_4.state").as_deref(),
-            Some("Emparejado, sin conectar")
+            Some("Paired, not connected")
         );
         assert!(
             !list.iter().any(|e| e.label.contains("Vecino")),

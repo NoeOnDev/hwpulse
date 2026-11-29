@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Builds the packages and the extension on a version tag (v0.1.0) and
+# attaches them to a draft release, which is published by hand once its
+# notes are written.
+name: release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: The tag is the version of the workspace
+        run: |
+          version="$(sed -n '/^\[workspace\.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)"
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "The tag $GITHUB_REF_NAME does not match version $version of Cargo.toml" >&2
+            exit 1
+          fi
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config clang libclang-dev \
+            libgtk-4-dev libadwaita-1-dev libudev-dev \
+            libpipewire-0.3-dev libspa-0.2-dev libglib2.0-dev-bin \
+            dpkg-dev gettext zip
+
+      # rust-toolchain.toml pins the version; rustup installs it on first use.
+      - name: Install the Rust toolchain
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build the packages
+        run: scripts/build-deb.sh
+
+      - name: Pack the extension
+        run: scripts/pack-extension.sh
+
+      - name: Checksums
+        run: |
+          mkdir release
+          cp target/debian/*.deb target/extension/*.zip release/
+          cd release && sha256sum * > SHA256SUMS
+
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" release/* --draft --verify-tag --generate-notes --title "HwPulse ${GITHUB_REF_NAME#v}"

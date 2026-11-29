@@ -27,7 +27,7 @@ impl Notifier {
     pub(crate) async fn send(&mut self, notice: &Notice) {
         let replaces = self.sent.get(&notice.key).copied().unwrap_or(0);
         let hints: HashMap<&str, Variant<'_>> = HashMap::from([
-            ("desktop-entry", Variant::from("dev.hwpulse.HwPulse")),
+            ("desktop-entry", Variant::from("io.github.NoeOnDev.HwPulse")),
             // 1 normal, 2 critical (stays until dismissed).
             (
                 "urgency",

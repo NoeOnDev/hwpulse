@@ -3,6 +3,7 @@
 //! RAM and swap usage from `/proc/meminfo`.
 
 use hwpulse_core::{Category, MetricDescriptor, Tier, Unit};
+use hwpulse_i18n::tr;
 
 use crate::sysfs::CachedFile;
 use crate::{ProviderError, Readings, SysRoot, descriptor, is_wanted};
@@ -40,14 +41,18 @@ impl MemoryProvider {
             )
         };
         let metrics: Vec<MetricDescriptor> = [
-            m(&["memory", "total"], "RAM total", Unit::Bytes),
-            m(&["memory", "used"], "RAM usada", Unit::Bytes),
-            m(&["memory", "available"], "RAM disponible", Unit::Bytes),
-            m(&["memory", "cached"], "RAM en caché", Unit::Bytes),
-            m(&["memory", "usage"], "Uso de RAM", Unit::Percent),
-            m(&["memory", "swap", "total"], "Swap total", Unit::Bytes),
-            m(&["memory", "swap", "used"], "Swap usado", Unit::Bytes),
-            m(&["memory", "swap", "usage"], "Uso de swap", Unit::Percent),
+            m(&["memory", "total"], tr("Total RAM"), Unit::Bytes),
+            m(&["memory", "used"], tr("Used RAM"), Unit::Bytes),
+            m(&["memory", "available"], tr("Available RAM"), Unit::Bytes),
+            m(&["memory", "cached"], tr("Cached RAM"), Unit::Bytes),
+            m(&["memory", "usage"], tr("RAM usage"), Unit::Percent),
+            m(&["memory", "swap", "total"], tr("Total swap"), Unit::Bytes),
+            m(&["memory", "swap", "used"], tr("Used swap"), Unit::Bytes),
+            m(
+                &["memory", "swap", "usage"],
+                tr("Swap usage"),
+                Unit::Percent,
+            ),
         ]
         .into_iter()
         .flatten()

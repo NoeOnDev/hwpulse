@@ -20,6 +20,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
 use hwpulse_core::{MetricDescriptor, MetricId, Unit, Value, pattern_matches};
+use hwpulse_i18n::{mark, tr, trf};
 use serde::{Deserialize, Serialize};
 
 /// How often the metrics watched only by alerts are read.
@@ -39,17 +40,19 @@ enum Condition {
     Above,
     /// The number reaches the threshold or goes below it.
     Below,
-    /// The text differs from the healthy value.
+    /// The text differs from the healthy value (its English text: the
+    /// provider reports it translated, and so it is compared).
     TextNot(&'static str),
     /// The counter grew since it was last seen (remembered across restarts).
     Increase,
 }
 
-/// One built-in alert rule.
+/// One built-in alert rule. Its texts are the English ones, translated
+/// when shown.
 #[derive(Debug)]
 pub(crate) struct Rule {
     pub(crate) id: &'static str,
-    pub(crate) label: &'static str,
+    label: &'static str,
     patterns: &'static [&'static str],
     condition: Condition,
     /// Unit of the watched metrics and of the threshold.
@@ -66,15 +69,26 @@ pub(crate) struct Rule {
     /// keeping it read would cost too much (NVML keeps ~19 MB loaded).
     pub(crate) passive: bool,
     summary: &'static str,
+    /// Empty for rules that need no advice.
     advice: &'static str,
     urgent: bool,
 }
+
+impl Rule {
+    /// The name of the rule, in the user's language.
+    pub(crate) fn label(&self) -> &'static str {
+        tr(self.label)
+    }
+}
+
+/// What the SMART provider reports for a drive without warnings.
+const HEALTHY: &str = mark("Healthy");
 
 /// The built-in rules, in the order clients show them.
 pub(crate) const RULES: &[Rule] = &[
     Rule {
         id: "cpu_temp",
-        label: "Temperatura del procesador",
+        label: mark("Processor temperature"),
         patterns: &["cpu.package.temp"],
         condition: Condition::Above,
         unit: Unit::Celsius,
@@ -83,13 +97,13 @@ pub(crate) const RULES: &[Rule] = &[
         hysteresis: 5.0,
         sustain_ms: 60_000,
         passive: false,
-        summary: "El procesador está muy caliente",
+        summary: mark("The processor is very hot"),
         advice: "",
         urgent: false,
     },
     Rule {
         id: "gpu_temp",
-        label: "Temperatura de la GPU",
+        label: mark("GPU temperature"),
         patterns: &["gpu.*.temp"],
         condition: Condition::Above,
         unit: Unit::Celsius,
@@ -98,13 +112,13 @@ pub(crate) const RULES: &[Rule] = &[
         hysteresis: 5.0,
         sustain_ms: 60_000,
         passive: true,
-        summary: "La GPU está muy caliente",
+        summary: mark("The GPU is very hot"),
         advice: "",
         urgent: false,
     },
     Rule {
         id: "ssd_temp",
-        label: "Temperatura del SSD",
+        label: mark("SSD temperature"),
         patterns: &["disk.*.temp"],
         condition: Condition::Above,
         unit: Unit::Celsius,
@@ -113,28 +127,28 @@ pub(crate) const RULES: &[Rule] = &[
         hysteresis: 5.0,
         sustain_ms: 60_000,
         passive: false,
-        summary: "El SSD está muy caliente",
+        summary: mark("The SSD is very hot"),
         advice: "",
         urgent: false,
     },
     Rule {
         id: "ssd_health",
-        label: "Salud del SSD",
+        label: mark("SSD health"),
         patterns: &["disk.*.smart.health"],
-        condition: Condition::TextNot("Correcta"),
+        condition: Condition::TextNot(HEALTHY),
         unit: Unit::None,
         default_threshold: None,
         range: (0.0, 0.0),
         hysteresis: 0.0,
         sustain_ms: 0,
         passive: false,
-        summary: "El SSD informa de un problema",
-        advice: "Haz un respaldo de tus datos lo antes posible.",
+        summary: mark("The SSD reports a problem"),
+        advice: mark("Back up your data as soon as possible."),
         urgent: true,
     },
     Rule {
         id: "ssd_wear",
-        label: "Desgaste del SSD",
+        label: mark("SSD wear"),
         patterns: &["disk.*.smart.percent_used"],
         condition: Condition::Above,
         unit: Unit::Percent,
@@ -143,13 +157,13 @@ pub(crate) const RULES: &[Rule] = &[
         hysteresis: 0.0,
         sustain_ms: 0,
         passive: false,
-        summary: "El SSD se acerca al final de su vida útil",
-        advice: "Conviene mantener respaldos y planear su reemplazo.",
+        summary: mark("The SSD is nearing the end of its life"),
+        advice: mark("Keep backups and plan its replacement."),
         urgent: false,
     },
     Rule {
         id: "peripheral_battery",
-        label: "Batería baja de los periféricos",
+        label: mark("Low peripheral battery"),
         patterns: &["peripheral.*.battery"],
         condition: Condition::Below,
         unit: Unit::Percent,
@@ -158,13 +172,13 @@ pub(crate) const RULES: &[Rule] = &[
         hysteresis: 5.0,
         sustain_ms: 0,
         passive: false,
-        summary: "Batería baja en un periférico",
+        summary: mark("Low battery on a peripheral"),
         advice: "",
         urgent: false,
     },
     Rule {
         id: "unsafe_shutdowns",
-        label: "Apagados inesperados",
+        label: mark("Unsafe shutdowns"),
         patterns: &["disk.*.smart.unsafe_shutdowns"],
         condition: Condition::Increase,
         unit: Unit::Count,
@@ -173,9 +187,11 @@ pub(crate) const RULES: &[Rule] = &[
         hysteresis: 0.0,
         sustain_ms: 0,
         passive: false,
-        summary: "El equipo se apagó de forma inesperada",
-        advice: "Suele deberse a un corte de corriente, a agotar la batería o a \
-                 forzar el apagado con el botón.",
+        summary: mark("The computer shut down unexpectedly"),
+        advice: mark(
+            "It is usually caused by a power cut, a drained battery or a \
+             shutdown forced with the power button.",
+        ),
         urgent: false,
     },
 ];
@@ -225,12 +241,13 @@ pub(crate) struct Active {
     pub(crate) body: String,
 }
 
-/// Errors returned to D-Bus clients.
+/// Errors returned to D-Bus clients, which show them: their text is in the
+/// user's language.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum AlertError {
-    #[error("unknown alert rule {0}")]
+    #[error("{}", trf("unknown alert rule {}", &[.0]))]
     UnknownRule(String),
-    #[error("threshold of {rule} must be between {min} and {max}")]
+    #[error("{}", trf("threshold of {} must be between {} and {}", &[.rule, .min, .max]))]
     OutOfRange {
         rule: &'static str,
         min: f64,
@@ -439,6 +456,7 @@ impl Alerts {
             (Condition::Above, Value::Number(n), Some(t)) => (*n >= t, *n < t - rule.hysteresis),
             (Condition::Below, Value::Number(n), Some(t)) => (*n <= t, *n > t + rule.hysteresis),
             (Condition::TextNot(healthy), Value::Text(text), _) => {
+                let healthy = tr(healthy);
                 (&**text != healthy, &**text == healthy)
             }
             _ => return None,
@@ -543,7 +561,7 @@ fn fired_key(rule: &Rule, id: &MetricId) -> String {
 fn notice(rule: &Rule, watched: &Watched) -> Notice {
     Notice {
         key: watched.key.clone(),
-        summary: rule.summary.to_owned(),
+        summary: tr(rule.summary).to_owned(),
         body: watched.body.clone(),
         urgent: rule.urgent,
     }
@@ -568,29 +586,28 @@ fn body(
         Value::Number(n) => rule.unit.format(*n),
         Value::Text(text) => text.to_string(),
     };
-    // "Batería: MX Master 4" already has a colon.
+    // "Battery: MX Master 4" already has a colon.
     let separator = if label.contains(':') { " —" } else { ":" };
     let mut text = format!("{label}{separator} {shown}");
     match (rule.condition, threshold, growth) {
         (Condition::Above, Some(t), _) => {
-            let _ = write!(text, " (aviso con {} o más)", threshold_text(rule.unit, t));
+            let limit = threshold_text(rule.unit, t);
+            let _ = write!(text, " ({})", trf("alert at {} or above", &[&limit]));
         }
         (Condition::Below, Some(t), _) => {
-            let _ = write!(
-                text,
-                " (aviso con {} o menos)",
-                threshold_text(rule.unit, t)
-            );
+            let limit = threshold_text(rule.unit, t);
+            let _ = write!(text, " ({})", trf("alert at {} or below", &[&limit]));
         }
         (Condition::Increase, _, Some(growth)) => {
-            let _ = write!(text, ", {growth:.0} más que la última vez");
+            let growth = format!("{growth:.0}");
+            let _ = write!(text, ", {}", trf("{} more than last time", &[&growth]));
         }
         _ => {}
     }
     text.push('.');
     if !rule.advice.is_empty() {
         text.push(' ');
-        text.push_str(rule.advice);
+        text.push_str(tr(rule.advice));
     }
     text
 }
@@ -615,17 +632,17 @@ mod tests {
 
     fn machine() -> Vec<MetricDescriptor> {
         vec![
-            descriptor("cpu.package.temp", "Temperatura del paquete", Unit::Celsius),
-            descriptor("cpu.core.0.temp", "Temperatura del núcleo 0", Unit::Celsius),
-            descriptor("gpu.nvidia0.temp", "Temperatura de la GPU", Unit::Celsius),
-            descriptor("disk.nvme0n1.temp", "Temperatura del SSD", Unit::Celsius),
-            descriptor("disk.nvme0n1.smart.health", "Estado de salud", Unit::None),
+            descriptor("cpu.package.temp", "Package temperature", Unit::Celsius),
+            descriptor("cpu.core.0.temp", "Core 0 temperature", Unit::Celsius),
+            descriptor("gpu.nvidia0.temp", "GPU temperature", Unit::Celsius),
+            descriptor("disk.nvme0n1.temp", "SSD temperature", Unit::Celsius),
+            descriptor("disk.nvme0n1.smart.health", "Health status", Unit::None),
             descriptor(
                 "disk.nvme0n1.smart.unsafe_shutdowns",
-                "Apagados inesperados",
+                "Unsafe shutdowns",
                 Unit::Count,
             ),
-            descriptor("peripheral.mouse.battery", "Batería: Mouse", Unit::Percent),
+            descriptor("peripheral.mouse.battery", "Battery: Mouse", Unit::Percent),
         ]
     }
 
@@ -683,10 +700,10 @@ mod tests {
         assert_eq!(feed.push(id, 90, Value::Number(98.0)).len(), 0);
         let notices = feed.push(id, 110, Value::Number(99.0));
         assert_eq!(notices.len(), 1);
-        assert_eq!(notices[0].summary, "El procesador está muy caliente");
+        assert_eq!(notices[0].summary, "The processor is very hot");
         assert_eq!(
             notices[0].body,
-            "Temperatura del paquete: 99 °C (aviso con 95 °C o más)."
+            "Package temperature: 99 °C (alert at 95 °C or above)."
         );
         assert_eq!(feed.alerts.active().len(), 1);
         // Still hot: no repeat.
@@ -749,14 +766,14 @@ mod tests {
     fn health_text_and_urgency() {
         let (mut feed, _) = Feed::new(Settings::default(), Baseline::default());
         let id = "disk.nvme0n1.smart.health";
-        assert_eq!(feed.push(id, 0, Value::Text("Correcta".into())).len(), 0);
-        let notices = feed.push(id, 10, Value::Text("Reserva baja".into()));
+        assert_eq!(feed.push(id, 0, Value::Text("Healthy".into())).len(), 0);
+        let notices = feed.push(id, 10, Value::Text("Warning: low spare".into()));
         assert_eq!(notices.len(), 1);
         assert!(notices[0].urgent);
         assert!(
             notices[0]
                 .body
-                .starts_with("Estado de salud: Reserva baja. Haz")
+                .starts_with("Health status: Warning: low spare. Back up")
         );
     }
 
@@ -777,7 +794,7 @@ mod tests {
         assert!(
             notices[0]
                 .body
-                .starts_with("Apagados inesperados: 454, 2 más que la última vez.")
+                .starts_with("Unsafe shutdowns: 454, 2 more than last time.")
         );
         assert!(feed.alerts.take_baseline_change().is_some());
         assert_eq!(feed.push(id, 10, Value::Number(454.0)).len(), 0);

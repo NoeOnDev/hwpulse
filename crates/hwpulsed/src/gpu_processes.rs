@@ -2,7 +2,7 @@
 
 //! The processes using each GPU, served by `GetGpuProcesses` (ADR 0024).
 //!
-//! Scans happen only when a client asks (the app's Gráficos page, every
+//! Scans happen only when a client asks (the app's Graphics page, every
 //! 2 s). NVML is released a while after the last request.
 
 use std::sync::{Arc, Mutex};

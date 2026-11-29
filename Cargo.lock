@@ -698,6 +698,7 @@ dependencies = [
  "futures-util",
  "gtk4",
  "hwpulse-core",
+ "hwpulse-i18n",
  "hwpulse-proto",
  "libadwaita",
  "tokio",
@@ -712,6 +713,7 @@ dependencies = [
  "clap",
  "futures-util",
  "hwpulse-core",
+ "hwpulse-i18n",
  "hwpulse-proto",
  "tokio",
  "zbus",
@@ -723,6 +725,10 @@ version = "0.1.0"
 dependencies = [
  "thiserror 2.0.21",
 ]
+
+[[package]]
+name = "hwpulse-i18n"
+version = "0.1.0"
 
 [[package]]
 name = "hwpulse-privd"
@@ -753,6 +759,7 @@ version = "0.1.0"
 dependencies = [
  "futures-util",
  "hwpulse-core",
+ "hwpulse-i18n",
  "hwpulse-proto",
  "nvml-wrapper",
  "pipewire",
@@ -772,6 +779,7 @@ dependencies = [
  "anyhow",
  "futures-util",
  "hwpulse-core",
+ "hwpulse-i18n",
  "hwpulse-proto",
  "hwpulse-providers",
  "serde",

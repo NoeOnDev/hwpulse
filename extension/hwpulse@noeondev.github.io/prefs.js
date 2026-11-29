@@ -2,9 +2,9 @@
 //
 // Preferences window (runs in its own process, not inside GNOME Shell).
 //
-// Two pages. Barra: a live preview of the panel on top, then the panel
+// Two pages. Top bar: a live preview of the panel on top, then the panel
 // metrics by name (the ids stay as subtitles), a picker grouped by
-// component with search, and the panel options. Menú: the menu's rows,
+// component with search, and the panel options. Menu: the menu's rows,
 // shown or hidden, with their values and order (ADR 0025).
 
 import Adw from 'gi://Adw';
@@ -12,33 +12,48 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk';
 
-import {ExtensionPreferences} from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
+import {ExtensionPreferences, gettext as _} from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
 
 import {DaemonClient} from './dbus.js';
 import {
-    ICON_DIR, candidateLabel, chosenFields, fitsPanel, foldText, formatValue, groupForPanel, layoutValue, matches,
-    menuCandidates, menuLayout, panelGroupKey, resolve, shortTag, tagIcon, toggleField,
+    ICON_DIR, candidateLabel, chosenFields, fill, fitsPanel, foldText, formatValue, groupForPanel, layoutValue, matches,
+    menuCandidates, menuLayout, panelGroupKey, resolve, setTranslator, shortTag, tagIcon, toggleField,
 } from './format.js';
 
-const POSITIONS = [['left', 'Izquierda'], ['center', 'Centro'], ['right', 'Derecha']];
-const TAG_STYLES = [['icons', 'Iconos'], ['text', 'Texto (CPU, RAM, GPU…)'], ['none', 'Nada, solo los valores']];
+/** Marks a text of a table for translation; it is translated when used. */
+const N_ = text => text;
+
+const POSITIONS = [['left', N_('Left')], ['center', N_('Center')], ['right', N_('Right')]];
+const TAG_STYLES = [
+    ['icons', N_('Icons')], ['text', N_('Text (CPU, RAM, GPU…)')], ['none', N_('Nothing, only the values')],
+];
 const PREVIEW_INTERVAL_S = 2;
 
 /** Section titles of the metric picker, in order, by daemon category. */
 const CATEGORIES = [
-    ['cpu', 'Procesador'], ['memory', 'Memoria'], ['gpu', 'Gráficos'], ['storage', 'Almacenamiento'],
-    ['sensors', 'Sensores'], ['power', 'Energía'], ['peripherals', 'Periféricos'], ['network', 'Red'],
-    ['audio', 'Audio'], ['displays', 'Pantallas'], ['devices', 'Dispositivos'], ['system', 'Sistema'],
-    ['hwpulse', 'HwPulse'],
+    ['cpu', N_('Processor')], ['memory', N_('Memory')], ['gpu', N_('Graphics')], ['storage', N_('Storage')],
+    ['sensors', N_('Sensors')], ['power', N_('Power')], ['peripherals', N_('Peripherals')],
+    ['network', N_('Network')], ['audio', N_('Audio')], ['displays', N_('Displays')], ['devices', N_('Devices')],
+    ['system', N_('System')], ['hwpulse', 'HwPulse'],
 ];
 const CATEGORY_TITLES = new Map(CATEGORIES);
+
+/** The title of a daemon category, or undefined for one this list lacks. */
+function categoryTitle(category) {
+    const title = CATEGORY_TITLES.get(category);
+    return title && _(title);
+}
 
 export default class HwPulsePreferences extends ExtensionPreferences {
     fillPreferencesWindow(window) {
         const settings = this.getSettings();
+        // format.js cannot import gettext: the shell and the tests load it too.
+        setTranslator(
+            text => this.gettext(text),
+            (singular, plural, n) => this.ngettext(singular, plural, n));
         // Fits a 768 px screen under the top bar; the page scrolls.
         window.set_default_size(680, 700);
-        const page = new Adw.PreferencesPage({title: 'Barra', icon_name: 'utilities-system-monitor-symbolic'});
+        const page = new Adw.PreferencesPage({title: _('Top bar'), icon_name: 'utilities-system-monitor-symbolic'});
         window.add(page);
         const menu = new MenuPage(settings, this.dir);
         window.add(menu.page);
@@ -82,7 +97,7 @@ class Preview {
         this._metrics = [];
         this._values = {};
         this._timer = 0;
-        this.group = new Adw.PreferencesGroup({title: 'Vista previa'});
+        this.group = new Adw.PreferencesGroup({title: _('Preview')});
         this._box = new Gtk.Box({
             spacing: 12,
             halign: Gtk.Align.CENTER,
@@ -136,7 +151,9 @@ class Preview {
         const selected = this._selected();
         if (selected.length === 0) {
             this._box.append(new Gtk.Label({
-                label: this._metrics.length ? 'Sin métricas: la barra muestra solo un icono' : 'El daemon de HwPulse no responde',
+                label: this._metrics.length
+                    ? _('No metrics: the top bar shows only an icon')
+                    : _('The HwPulse daemon is not responding'),
                 css_classes: ['dim-label'],
             }));
             return;
@@ -178,15 +195,15 @@ class MetricsGroup {
         // The button to focus after the list is rebuilt: {index, action}.
         this._refocus = null;
         this.group = new Adw.PreferencesGroup({
-            title: 'Métricas de la barra',
-            description: 'Se muestran en este orden, agrupadas por componente. '
-                + 'Si no caben todas, la barra oculta las últimas.',
+            title: _('Top bar metrics'),
+            description: _('They are shown in this order, grouped by component. '
+                + 'If they do not all fit, the top bar hides the last ones.'),
         });
         this._addButton = new Gtk.Button({
-            child: new Adw.ButtonContent({icon_name: 'list-add-symbolic', label: 'Agregar'}),
+            child: new Adw.ButtonContent({icon_name: 'list-add-symbolic', label: _('Add')}),
             css_classes: ['flat'],
             sensitive: false,
-            tooltip_text: 'Consultando al daemon…',
+            tooltip_text: _('Asking the daemon…'),
         });
         this._addButton.connect('clicked', () => this._pick());
         this.group.set_header_suffix(this._addButton);
@@ -199,7 +216,9 @@ class MetricsGroup {
     setAvailable(metrics) {
         this._available = metrics ?? [];
         this._addButton.sensitive = this._available.length > 0;
-        this._addButton.tooltip_text = metrics ? 'Agregar una métrica a la barra' : 'El daemon de HwPulse no responde';
+        this._addButton.tooltip_text = metrics
+            ? _('Add a metric to the top bar')
+            : _('The HwPulse daemon is not responding');
         this._rebuild();
     }
 
@@ -236,9 +255,9 @@ class MetricsGroup {
             if (matched.length > 1)
                 title = `${title} (${matched.length})`;
             if (!title)
-                title = this._available.length > 0 ? 'Sin coincidencias en este equipo' : pattern;
-            // The component too: "Uso total" alone does not say of what.
-            const component = CATEGORY_TITLES.get(matched[0]?.category);
+                title = this._available.length > 0 ? _('No matches on this computer') : pattern;
+            // The component too: "Total usage" alone does not say of what.
+            const component = categoryTitle(matched[0]?.category);
             const subtitle = component ? `${component} · ${pattern}` : pattern;
             const row = new Adw.ActionRow({title, subtitle});
             const button = (icon, tooltip, sensitive, action) => {
@@ -254,15 +273,15 @@ class MetricsGroup {
                 return b;
             };
             row._buttons = {
-                up: button('go-up-symbolic', 'Subir', index > 0, () => this._move(index, -1)),
-                down: button('go-down-symbolic', 'Bajar', index < patterns.length - 1, () => this._move(index, 1)),
-                remove: button('user-trash-symbolic', 'Quitar', true, () => this._remove(index)),
+                up: button('go-up-symbolic', _('Move up'), index > 0, () => this._move(index, -1)),
+                down: button('go-down-symbolic', _('Move down'), index < patterns.length - 1, () => this._move(index, 1)),
+                remove: button('user-trash-symbolic', _('Remove'), true, () => this._remove(index)),
             };
             this.group.add(row);
             this._rows.push(row);
         });
         if (patterns.length === 0) {
-            const row = new Adw.ActionRow({title: 'La barra no muestra métricas, solo un icono'});
+            const row = new Adw.ActionRow({title: _('The top bar shows no metrics, only an icon')});
             this.group.add(row);
             this._rows.push(row);
         }
@@ -285,7 +304,7 @@ class MetricsGroup {
     }
 
     _remove(index) {
-        const patterns = this._patterns().filter((_, i) => i !== index);
+        const patterns = this._patterns().filter((_pattern, i) => i !== index);
         this._refocus = {index: Math.min(index, patterns.length - 1), action: 'remove'};
         this._save(patterns);
     }
@@ -296,11 +315,11 @@ class MetricsGroup {
      * dialog stays open to pick several.
      */
     _pick() {
-        const dialog = new Adw.Dialog({title: 'Agregar a la barra', content_width: 520, content_height: 640});
-        const search = new Gtk.SearchEntry({placeholder_text: 'Buscar por nombre o identificador'});
+        const dialog = new Adw.Dialog({title: _('Add to the top bar'), content_width: 520, content_height: 640});
+        const search = new Gtk.SearchEntry({placeholder_text: _('Search by name or identifier')});
         const list = new Gtk.ListBox({css_classes: ['boxed-list'], selection_mode: Gtk.SelectionMode.NONE});
         list.set_placeholder(new Gtk.Label({
-            label: 'Ninguna métrica coincide',
+            label: _('No metric matches'),
             margin_top: 24,
             margin_bottom: 24,
             css_classes: ['dim-label'],
@@ -320,6 +339,7 @@ class MetricsGroup {
         });
         // A check on what the bar shows. A metric that is there through a
         // pattern (gpu.*.temp) cannot be taken out on its own.
+        const includedBy = _('included by {}');
         const mark = () => {
             const patterns = this._patterns();
             for (const row of rows) {
@@ -329,7 +349,7 @@ class MetricsGroup {
                 row._check.visible = own || Boolean(pattern);
                 row._check.opacity = pattern ? 0.5 : 1;
                 row.activatable = !pattern;
-                row.subtitle = pattern ? `${id} · incluida por ${pattern}` : id;
+                row.subtitle = pattern ? `${id} · ${fill(includedBy, pattern)}` : id;
             }
         };
         mark();
@@ -343,7 +363,7 @@ class MetricsGroup {
                 return;
             }
             row.set_header(new Gtk.Label({
-                label: CATEGORY_TITLES.get(category) ?? category,
+                label: categoryTitle(category) ?? category,
                 xalign: 0,
                 margin_top: before ? 18 : 6,
                 margin_bottom: 6,
@@ -360,7 +380,10 @@ class MetricsGroup {
 
         // Any id, or a pattern for a group of metrics (cpu.core.*.temp):
         // always in view under the list, not at the end of it.
-        const pattern = new Adw.EntryRow({title: 'Identificador o patrón con * (cpu.core.*.temp)', show_apply_button: true});
+        const pattern = new Adw.EntryRow({
+            title: _('Identifier or pattern with * (cpu.core.*.temp)'),
+            show_apply_button: true,
+        });
         pattern.connect('apply', () => {
             const text = pattern.text.trim();
             if (text) {
@@ -414,17 +437,17 @@ class MenuPage {
         this._refocus = null;
         // Set while this page saves, so it does not rebuild what it shows.
         this._saving = false;
-        this.page = new Adw.PreferencesPage({title: 'Menú', icon_name: 'view-list-symbolic'});
+        this.page = new Adw.PreferencesPage({title: _('Menu'), icon_name: 'view-list-symbolic'});
         this.group = new Adw.PreferencesGroup({
-            title: 'Filas del menú',
-            description: 'El interruptor de cada fila la muestra u oculta; ábrela para elegir sus valores. '
-                + 'El menú sigue este orden, y si el primer valor es un porcentaje, lo dibuja como una barra.',
+            title: _('Menu rows'),
+            description: _('The switch of each row shows or hides it; open it to choose its values. '
+                + 'The menu follows this order, and if the first value is a percentage, it draws it as a bar.'),
         });
         const reset = new Gtk.Button({
-            label: 'Restablecer',
+            label: _('Reset'),
             css_classes: ['flat'],
             valign: Gtk.Align.CENTER,
-            tooltip_text: 'Volver a las filas y los valores por defecto',
+            tooltip_text: _('Go back to the default rows and values'),
         });
         reset.connect('clicked', () => this._settings.reset('menu-rows'));
         this.group.set_header_suffix(reset);
@@ -474,10 +497,10 @@ class MenuPage {
     /** What a row shows, under its name. */
     _summary(entry, candidates) {
         if (!entry.shown)
-            return 'No aparece en el menú';
+            return _('Not shown in the menu');
         const chosen = chosenFields(entry, candidates);
         if (chosen.length === 0)
-            return 'Ningún valor: no aparece en el menú';
+            return _('No values: not shown in the menu');
         return chosen.map(field => candidateLabel(entry, candidates.find(c => c.field === field).metric)).join(' · ');
     }
 
@@ -490,7 +513,7 @@ class MenuPage {
         this._layout = this._metrics ? menuLayout(this._metrics, this._saved()) : [];
         if (this._layout.length === 0) {
             const row = new Adw.ActionRow({
-                title: this._metrics === null ? 'Consultando al daemon…' : 'El daemon de HwPulse no responde',
+                title: this._metrics === null ? _('Asking the daemon…') : _('The HwPulse daemon is not responding'),
             });
             this.group.add(row);
             this._rows.push(row);
@@ -521,9 +544,10 @@ class MenuPage {
                 return b;
             };
             // An expander row puts each suffix before the previous one:
-            // "Bajar" first leaves "Subir" on its left, as on the Barra page.
-            const down = button('go-down-symbolic', 'Bajar', index < this._layout.length - 1, 1);
-            const up = button('go-up-symbolic', 'Subir', index > 0, -1);
+            // "Move down" first leaves "Move up" on its left, as on the
+            // Top bar page.
+            const down = button('go-down-symbolic', _('Move down'), index < this._layout.length - 1, 1);
+            const up = button('go-up-symbolic', _('Move up'), index > 0, -1);
             row._buttons = {up, down};
             const chosen = chosenFields(entry, candidates);
             for (const {field, metric} of candidates) {
@@ -566,25 +590,25 @@ class MenuPage {
 }
 
 function behaviorGroup(settings) {
-    const group = new Adw.PreferencesGroup({title: 'Barra'});
+    const group = new Adw.PreferencesGroup({title: _('Top bar')});
 
     const tags = new Adw.ComboRow({
-        title: 'Delante de cada componente',
-        model: Gtk.StringList.new(TAG_STYLES.map(([, label]) => label)),
+        title: _('Before each component'),
+        model: Gtk.StringList.new(TAG_STYLES.map(([, label]) => _(label))),
     });
     tags.selected = Math.max(0, TAG_STYLES.findIndex(([nick]) => nick === settings.get_string('tag-style')));
     tags.connect('notify::selected', () => settings.set_string('tag-style', TAG_STYLES[tags.selected][0]));
     group.add(tags);
 
     const interval = Adw.SpinRow.new_with_range(1, 10, 1);
-    interval.title = 'Actualizar cada (segundos)';
+    interval.title = _('Update every (seconds)');
     interval.value = settings.get_uint('panel-interval');
     interval.connect('notify::value', () => settings.set_uint('panel-interval', Math.round(interval.value)));
     group.add(interval);
 
     const position = new Adw.ComboRow({
-        title: 'Posición en la barra',
-        model: Gtk.StringList.new(POSITIONS.map(([, label]) => label)),
+        title: _('Position in the top bar'),
+        model: Gtk.StringList.new(POSITIONS.map(([, label]) => _(label))),
     });
     position.selected = Math.max(0, POSITIONS.findIndex(([nick]) => nick === settings.get_string('panel-position')));
     position.connect('notify::selected', () =>
@@ -597,9 +621,9 @@ function alertsGroup() {
     // The colours follow the daemon's alert thresholds, so the panel and the
     // notifications always agree; they are changed in one place, the app.
     return new Adw.PreferencesGroup({
-        title: 'Colores de aviso',
-        description: 'Las temperaturas se ponen en ámbar 10 °C antes de su alerta y en rojo al alcanzarla; '
-            + 'las baterías de los periféricos, en ámbar al bajar de la suya. '
-            + 'Los umbrales se cambian en la app HwPulse: menú ☰ → Preferencias → Alertas.',
+        title: _('Warning colors'),
+        description: _('Temperatures turn amber 10 °C before their alert and red on reaching it; '
+            + 'peripheral batteries turn amber on dropping below theirs. '
+            + 'The thresholds are changed in the HwPulse app: menu ☰ → Preferences → Alerts.'),
     });
 }

@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// Client for the hwpulsed daemon (interface dev.hwpulse.Daemon1, defined in
+// Client for the hwpulsed daemon (interface io.github.NoeOnDev.HwPulse.Daemon1, defined in
 // crates/hwpulse-proto). Used by both the extension and its preferences, so
 // it must not import anything from GNOME Shell.
 
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
-export const BUS_NAME = 'dev.hwpulse.Daemon';
-export const OBJECT_PATH = '/dev/hwpulse/Daemon';
+export const BUS_NAME = 'io.github.NoeOnDev.HwPulse.Daemon';
+export const OBJECT_PATH = '/io/github/NoeOnDev/HwPulse/Daemon';
 
 const INTERFACE_XML = `
 <node>
-  <interface name="dev.hwpulse.Daemon1">
+  <interface name="io.github.NoeOnDev.HwPulse.Daemon1">
     <method name="ListMetrics">
       <arg type="a(sssss)" direction="out" name="metrics"/>
     </method>

@@ -3,18 +3,74 @@
 // Value formatting and metric selection. Mirrors `Unit::format` and
 // `pattern_matches` in crates/hwpulse-core so the CLI, the app and the panel
 // show the same text.
+//
+// The module is shared by the shell and the preferences, and tested with
+// plain Node, so it cannot import gettext: whoever loads it hands it the
+// translation functions with setTranslator(). Without them every text is
+// the English one of the code.
 
-const STATES = {
-    charging: 'Cargando',
-    discharging: 'Descargando',
-    fully_charged: 'Completa',
-    empty: 'Vacía',
-    pending_charge: 'Carga pendiente',
-    pending_discharge: 'Descarga pendiente',
-    unknown: 'Desconocido',
-    active: 'Activa',
-    suspended: 'En reposo',
-};
+const untranslated = text => text;
+const untranslatedPlural = (singular, plural, n) => (n === 1 ? singular : plural);
+
+let _ = untranslated;
+let ngettext = untranslatedPlural;
+
+/** Marks a text of a table for translation; it is translated when used. */
+const N_ = text => text;
+
+/**
+ * Sets the functions that translate this module's texts; without
+ * arguments, back to the English text of the code. The extension must do
+ * the latter when it is disabled, so nothing of it stays alive here.
+ *
+ * @param {Function} [gettext] `text => translation`
+ * @param {Function} [ngettextFunction] `(singular, plural, n) => translation`
+ */
+export function setTranslator(gettext = null, ngettextFunction = null) {
+    _ = gettext ?? untranslated;
+    ngettext = ngettextFunction ?? untranslatedPlural;
+}
+
+/**
+ * `template` with its `{}` replaced by `value`, like the daemon fills its
+ * messages.
+ *
+ * @param {string} template
+ * @param {string|number} value
+ * @returns {string}
+ */
+export function fill(template, value) {
+    // A function: a `$` in the value is not a replacement pattern.
+    return template.replace('{}', () => `${value}`);
+}
+
+/**
+ * What filled the `{}` of `template` to give `text`, or null if `text` is
+ * not that template filled.
+ */
+function unfill(template, text) {
+    const at = template.indexOf('{}');
+    if (at < 0)
+        return null;
+    const before = template.slice(0, at);
+    const after = template.slice(at + 2);
+    if (text.length < before.length + after.length || !text.startsWith(before) || !text.endsWith(after))
+        return null;
+    return text.slice(before.length, text.length - after.length);
+}
+
+/** Text of the states the daemon sends as ids. */
+const STATES = new Map([
+    ['charging', N_('Charging')],
+    ['discharging', N_('Discharging')],
+    ['fully_charged', N_('Fully charged')],
+    ['empty', N_('Empty')],
+    ['pending_charge', N_('Pending charge')],
+    ['pending_discharge', N_('Pending discharge')],
+    ['unknown', N_('Unknown')],
+    ['active', N_('Active')],
+    ['suspended', N_('Asleep')],
+]);
 
 function formatBytes(value, suffix, decimals) {
     const steps = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
@@ -49,10 +105,13 @@ function formatDuration(seconds) {
 export function formatValue(metric, value, compact = false) {
     if (value === undefined || value === null)
         return '—';
-    if (typeof value === 'string')
-        return STATES[value] ?? value;
+    if (typeof value === 'string') {
+        // Any other text comes from the daemon in the user's language.
+        const state = STATES.get(value);
+        return state ? _(state) : value;
+    }
     if (metric.id.endsWith('.online'))
-        return value ? 'Conectado' : 'Desconectado';
+        return value ? _('Connected') : _('Disconnected');
 
     switch (metric.unit) {
     case 'celsius':
@@ -119,18 +178,38 @@ export const ICON_DIR = 'icons/hicolor/scalable/status';
 
 /**
  * Icon of each kind of Bluetooth device, by the noun the daemon puts after
- * its name: "Crusher ANC 2 (audífonos)".
+ * its name: "Crusher ANC 2 (headphones)". The daemon sends the noun in the
+ * user's language, so these are the same messages as the daemon's.
  */
-const KIND_ICONS = {
-    'mouse': 'input-mouse-symbolic',
-    'teclado': 'input-keyboard-symbolic',
-    'control': 'input-gaming-symbolic',
-    'tableta': 'input-tablet-symbolic',
-    'audífonos': 'audio-headphones-symbolic',
-    'bocina': 'audio-speakers-symbolic',
-    'teléfono': 'phone-symbolic',
-    'computadora': 'computer-symbolic',
-};
+const KIND_ICONS = [
+    // Translators: kinds of Bluetooth device. They must be the same words
+    // as in the daemon's catalogue, which names the devices with them.
+    [N_('mouse'), 'input-mouse-symbolic'],
+    [N_('keyboard'), 'input-keyboard-symbolic'],
+    [N_('controller'), 'input-gaming-symbolic'],
+    [N_('tablet'), 'input-tablet-symbolic'],
+    [N_('headphones'), 'audio-headphones-symbolic'],
+    [N_('speaker'), 'audio-speakers-symbolic'],
+    [N_('phone'), 'phone-symbolic'],
+    [N_('computer'), 'computer-symbolic'],
+];
+
+/**
+ * The label of a peripheral's battery, as the daemon words it: the same
+ * message as the daemon's, to find the device's name in it.
+ */
+// Translators: {} is the name of a device. It must be the same text as in
+// the daemon's catalogue.
+const BATTERY_LABEL = N_('Battery: {}');
+
+/**
+ * The device a battery label names ("Battery: MX Master 4" → "MX Master
+ * 4"), or null if `label` is not one. The label is tried in this process's
+ * language and in English: the daemon may run without a translation.
+ */
+function batteryDevice(label) {
+    return unfill(_(BATTERY_LABEL), label) ?? unfill(BATTERY_LABEL, label);
+}
 
 /**
  * Icon of a peripheral with a battery. Bluetooth says what the device is
@@ -141,8 +220,11 @@ function peripheralIcon(metric, metrics) {
     const device = metric.id.split('.')[1];
     const bluetooth = metrics.find(m => m.id === `bluetooth.device.${device}.state`);
     const kind = bluetooth?.label.match(/\(([^()]+)\)$/)?.[1];
-    if (kind in KIND_ICONS)
-        return KIND_ICONS[kind];
+    // The noun in this process's language, or in English.
+    const known = kind && KIND_ICONS.find(([noun]) => kind === _(noun) || kind === noun);
+    if (known)
+        return known[1];
+    // Words of product names, in whatever language the maker chose.
     if (/\bkeys?\b|keyboard|teclado/i.test(metric.label))
         return 'input-keyboard-symbolic';
     if (/head(set|phones?)|earbuds|\bbuds\b|aud[ií]fono|auricular/i.test(metric.label))
@@ -202,16 +284,20 @@ export function shortTag(metric) {
     case 'gpu':
         return device.startsWith('intel') ? 'iGPU' : 'GPU';
     case 'disk':
-        return device?.startsWith('nvme') ? 'SSD' : 'Disco';
+        // Translators: short tag before the values of a disk in the top
+        // bar, like "CPU" or "SSD"; also the name of a disk in the menu.
+        return device?.startsWith('nvme') ? 'SSD' : _('Disk');
     case 'net':
-        return 'Red';
+        // Translators: short tag before the values of a network interface
+        // in the top bar, like "CPU" or "RAM".
+        return _('Net');
     case 'hwmon':
         return field?.startsWith('fan') ? 'Fan' : 'Temp';
     case 'battery':
     case 'power':
         return 'Bat';
     case 'peripheral':
-        return shortDeviceName(metric.label.replace(/^Batería: /, ''));
+        return shortDeviceName(batteryDevice(metric.label) ?? metric.label);
     case 'hwpulse':
         return 'HwPulse';
     default:
@@ -380,7 +466,11 @@ export function gpuStateOf(metric, metrics) {
     return metrics.find(m => m.id === `gpu.${device}.state`) ?? null;
 }
 
-const VENDORS = {nvidia: 'GPU NVIDIA', amd: 'GPU AMD', intel: 'iGPU Intel'};
+const VENDORS = new Map([
+    ['nvidia', N_('NVIDIA GPU')],
+    ['amd', N_('AMD GPU')],
+    ['intel', N_('Intel iGPU')],
+]);
 
 /**
  * The rows the menu can show, in their default order, with the values each
@@ -397,22 +487,33 @@ const VENDORS = {nvidia: 'GPU NVIDIA', amd: 'GPU AMD', intel: 'iGPU Intel'};
  */
 const MENU_ROWS = [
     {
-        key: 'cpu', kind: 'fixed', title: 'Procesador',
+        key: 'cpu', kind: 'fixed', title: N_('Processor'),
         fields: ['cpu.usage', 'cpu.package.temp', 'cpu.power', 'cpu.freq'],
         // Not each thread, core or CCD (cpu.thread.3.usage).
         owns: id => id.startsWith('cpu.') && !/\.\d+\./.test(id),
     },
     {
-        key: 'memory', kind: 'fixed', title: 'Memoria',
+        key: 'memory', kind: 'fixed', title: N_('Memory'),
         fields: ['memory.usage', 'memory.used'],
         owns: id => id.startsWith('memory.') && !id.startsWith('memory.swap.') && !id.startsWith('memory.module.'),
     },
-    {key: 'swap', kind: 'fixed', title: 'Swap', fields: ['memory.swap.usage'], owns: id => id.startsWith('memory.swap.')},
+    {
+        key: 'swap', kind: 'fixed', title: N_('Swap'),
+        fields: ['memory.swap.usage'],
+        owns: id => id.startsWith('memory.swap.'),
+    },
     {key: 'gpu', kind: 'device', group: 'gpu', fields: ['usage', 'busy', 'temp', 'power', 'vram_used']},
     {key: 'disk', kind: 'device', group: 'disk', fields: ['busy', 'temp', 'read', 'write']},
-    {key: 'battery', kind: 'group', group: 'battery', title: 'Batería', fields: ['percent', 'state', 'rate', 'time_to_empty']},
-    {key: 'fans', kind: 'fixed', title: 'Ventiladores', fields: ['hwmon.*.fan*'], owns: id => matches('hwmon.*.fan*', id)},
-    {key: 'peripheral', kind: 'group', group: 'peripheral', title: 'Periféricos', fields: ['battery']},
+    {
+        key: 'battery', kind: 'group', group: 'battery', title: N_('Battery'),
+        fields: ['percent', 'state', 'rate', 'time_to_empty'],
+    },
+    {
+        key: 'fans', kind: 'fixed', title: N_('Fans'),
+        fields: ['hwmon.*.fan*'],
+        owns: id => matches('hwmon.*.fan*', id),
+    },
+    {key: 'peripheral', kind: 'group', group: 'peripheral', title: N_('Peripherals'), fields: ['battery']},
 ];
 
 function deviceTitle(group, device, metric, count) {
@@ -421,15 +522,20 @@ function deviceTitle(group, device, metric, count) {
     case 'gpu': {
         const vendor = device.replace(/\d+$/, '');
         const number = Number(device.slice(vendor.length)) + 1;
-        return `${VENDORS[vendor] ?? 'GPU'}${count > 1 ? ` ${number}` : ''}`;
+        const name = VENDORS.has(vendor) ? _(VENDORS.get(vendor)) : 'GPU';
+        return count > 1 ? `${name} ${number}` : name;
     }
-    case 'disk':
-        return `${device.startsWith('nvme') ? 'SSD' : 'Disco'}${suffix}`;
-    case 'battery':
-        return `Batería${suffix}`;
+    case 'disk': {
+        const name = device.startsWith('nvme') ? 'SSD' : _('Disk');
+        return `${name}${suffix}`;
+    }
+    case 'battery': {
+        const name = _('Battery');
+        return `${name}${suffix}`;
+    }
     case 'peripheral':
-        // "Batería: MX Master 4" or "MX Master 4: conexión".
-        return shortDeviceName(metric.label.replace(/^Batería: /, '').replace(/: .*$/, ''));
+        // "Battery: MX Master 4" or "MX Master 4: connection".
+        return shortDeviceName((batteryDevice(metric.label) ?? metric.label).replace(/: .*$/, ''));
     default:
         return device;
     }
@@ -478,13 +584,13 @@ export function menuLayout(metrics, saved = []) {
     for (const spec of MENU_ROWS) {
         if (spec.kind === 'fixed') {
             if (metrics.some(m => spec.owns(m.id)))
-                rows.push({key: spec.key, spec, device: null, title: spec.title});
+                rows.push({key: spec.key, spec, device: null, title: _(spec.title)});
             continue;
         }
         const devices = devicesOf(spec.group, metrics);
         if (spec.kind === 'group') {
             if (devices.size > 0)
-                rows.push({key: spec.key, spec, device: null, title: spec.title});
+                rows.push({key: spec.key, spec, device: null, title: _(spec.title)});
             continue;
         }
         for (const [device, fields] of devices) {
@@ -513,8 +619,8 @@ export function menuLayout(metrics, saved = []) {
 /**
  * The values a menu row can offer in the preferences, `[{field, metric}]`:
  * numbers and short states, as in the panel's picker. Those it shows by
- * default come first. A GPU's power state is not one: the row says "En
- * reposo" by itself.
+ * default come first. A GPU's power state is not one: the row says "Asleep"
+ * by itself.
  *
  * @param {object} row from menuLayout
  * @param {object[]} metrics from ListMetrics
@@ -549,7 +655,7 @@ export function menuCandidates(row, metrics) {
 
 /**
  * The name of a value in the preferences. A peripheral's metrics name the
- * device ("Batería: MX Master 4"), but the row stands for all of them.
+ * device ("Battery: MX Master 4"), but the row stands for all of them.
  *
  * @param {object} row from menuLayout
  * @param {object} metric `{label}`
@@ -558,8 +664,8 @@ export function menuCandidates(row, metrics) {
 export function candidateLabel(row, metric) {
     if (row.spec.key !== 'peripheral')
         return metric.label;
-    if (metric.label.startsWith('Batería: '))
-        return 'Batería';
+    if (batteryDevice(metric.label) !== null)
+        return _('Battery');
     const rest = metric.label.split(': ').slice(1).join(': ');
     return rest ? rest[0].toUpperCase() + rest.slice(1) : metric.label;
 }
@@ -615,7 +721,7 @@ export function layoutValue(layout, saved = []) {
 /**
  * The menu summary for the available metrics: `[{title, items, state, icon,
  * bar}]`, where `items` are the metrics shown in the row, `state`, for GPUs,
- * the power-state metric (a sleeping GPU shows "En reposo" instead), `icon`
+ * the power-state metric (a sleeping GPU shows "Asleep" instead), `icon`
  * the row's icon (see tagIcon) and `bar` the percentage drawn as a bar.
  *
  * @param {object[]} metrics from ListMetrics
@@ -713,6 +819,17 @@ export function fitsPanel(metric) {
     if (metric.unit !== 'none' && metric.unit !== 'count')
         return true;
     return SHORT_TEXT.some(pattern => matches(pattern, metric.id));
+}
+
+/**
+ * What the menu says about the values the top bar had no room for.
+ *
+ * @param {number} count values hidden behind the "+N" marker
+ * @returns {string}
+ */
+export function overflowText(count) {
+    const text = ngettext('One value does not fit in the top bar', '{} values do not fit in the top bar', count);
+    return fill(text, count);
 }
 
 /**

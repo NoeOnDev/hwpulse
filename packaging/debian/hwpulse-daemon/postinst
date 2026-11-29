@@ -1,0 +1,39 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -e
+
+if [ "$1" = "configure" ]; then
+    # Start the daemon with each graphical session, so the alerts work
+    # without the panel or the app (ADR 0021). The helper enables it on the
+    # first installation only and keeps a user's later "disable". It also
+    # lifts the mask a removal left, which has to happen before the user
+    # managers reload below: one that reloads first keeps the unit masked,
+    # and the daemon cannot start until the next login.
+    if command -v deb-systemd-helper >/dev/null 2>&1; then
+        deb-systemd-helper --user unmask hwpulsed.service >/dev/null 2>&1 || true
+        if deb-systemd-helper --quiet --user was-enabled hwpulsed.service; then
+            deb-systemd-helper --user enable hwpulsed.service >/dev/null 2>&1 || true
+        else
+            deb-systemd-helper --user update-state hwpulsed.service >/dev/null 2>&1 || true
+        fi
+    fi
+    if [ -d /run/systemd/system ]; then
+        # Pick up the new unit and binary in running user sessions. There is
+        # no `systemctl --global daemon-reload`: each user manager is asked
+        # in turn (`--machine=<uid>@`, systemd 249 or later). Only a daemon
+        # that is running is restarted; its clients subscribe again.
+        for unit in $(systemctl --no-legend --plain list-units 'user@*.service' 2>/dev/null | awk '{print $1}'); do
+            uid="${unit#user@}"
+            uid="${uid%.service}"
+            systemctl --user --machine="$uid@" daemon-reload >/dev/null 2>&1 || true
+            systemctl --user --machine="$uid@" try-restart hwpulsed.service >/dev/null 2>&1 || true
+        done
+    fi
+    # Apply the Logitech hidraw access rule to devices already connected.
+    if command -v udevadm >/dev/null 2>&1; then
+        udevadm control --reload-rules >/dev/null 2>&1 || true
+        udevadm trigger --subsystem-match=hidraw --action=change >/dev/null 2>&1 || true
+    fi
+fi
+
+exit 0

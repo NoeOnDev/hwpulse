@@ -1,0 +1,21 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -e
+
+# The user unit's enablement, as deb-systemd-helper keeps it.
+if command -v deb-systemd-helper >/dev/null 2>&1; then
+    if [ "$1" = "remove" ]; then
+        deb-systemd-helper --user mask hwpulsed.service >/dev/null 2>&1 || true
+    fi
+    if [ "$1" = "purge" ]; then
+        deb-systemd-helper --user purge hwpulsed.service >/dev/null 2>&1 || true
+        deb-systemd-helper --user unmask hwpulsed.service >/dev/null 2>&1 || true
+    fi
+fi
+# Take the Logitech hidraw access away from devices already connected.
+if [ "$1" = "remove" ] && command -v udevadm >/dev/null 2>&1; then
+    udevadm control --reload-rules >/dev/null 2>&1 || true
+    udevadm trigger --subsystem-match=hidraw --action=change >/dev/null 2>&1 || true
+fi
+
+exit 0

@@ -10,13 +10,13 @@ Monitor de hardware completo para Linux/GNOME: un widget en la barra superior co
 | Lenguaje | **Rust** para el daemon, el servicio de sistema y la app. **GJS** (JavaScript) para la extensión, porque GNOME Shell no acepta otro |
 | App | **GTK4 + libadwaita** con gtk-rs |
 | Comunicación | **D-Bus**: bus de sesión para el daemon de usuario y bus de sistema para el servicio con privilegios |
-| Instalación | **Paquete .deb**. La contraseña se pide una sola vez, al instalarlo |
+| Instalación | **Paquetes .deb**, uno por componente ([ADR 0028](adr/0028-packages.md)). La contraseña se pide una sola vez, al instalarlos |
 | Forma de trabajo | Claude escribe el código y explica las decisiones clave; el usuario prueba y aprueba cada fase |
 
 ## Entorno objetivo
 
 - Zorin OS 18.1 (Ubuntu 24.04 "noble"), kernel 7.0, **sesión X11**.
-- GNOME Shell **46**, con el panel de Zorin (`zorin-dash`, `zorin-menu`, `zorin-appindicator`).
+- GNOME Shell **46**, con el panel de Zorin (`zorin-dash`, `zorin-menu`, `zorin-appindicator`). La extensión admite también las versiones 47 a 50 ([ADR 0030](adr/0030-shell-versions.md)).
 - GTK 4.14 y libadwaita 1.5 de los repositorios de Ubuntu 24.04. El código debe limitarse a la API de esas versiones.
 - PRIME en modo `nvidia`: la NVIDIA dibuja todo el escritorio y nunca entra en reposo.
 
@@ -53,15 +53,16 @@ hwpulse/
 ├── Cargo.toml                 # workspace
 ├── crates/
 │   ├── hwpulse-core/          # modelo de métricas, unidades, ring buffers, trait Provider
+│   ├── hwpulse-i18n/          # textos de la interfaz y sus traducciones (po/)
 │   ├── hwpulse-proto/         # contrato D-Bus: nombres, interfaces y proxies de cliente
 │   ├── hwpulse-providers/     # un módulo por fuente de datos
 │   ├── hwpulsed/              # daemon de usuario: planificador, suscripciones, API D-Bus
 │   ├── hwpulse-privd/         # servicio de sistema con privilegios mínimos
 │   ├── hwpulse-cli/           # cliente de terminal (binario `hwpulse`)
 │   └── hwpulse-app/           # app GTK4 + libadwaita
-├── extension/hwpulse@hwpulse.dev/   # extensión GNOME Shell 46 (ESM)
+├── extension/hwpulse@noeondev.github.io/   # extensión GNOME Shell 46 a 50 (ESM); sus traducciones, en extension/po/
 ├── packaging/
-│   ├── debian/                # metadatos de cargo-deb, postinst, postrm
+│   ├── debian/                # un directorio por paquete: control, postinst, postrm
 │   ├── systemd/               # hwpulsed.service (usuario), hwpulse-privd.service (sistema)
 │   ├── dbus/                  # políticas y archivos de activación
 │   └── udev/                  # acceso a los periféricos Logitech (HID++)
@@ -131,7 +132,7 @@ Modificadores: **con batería** todo sube un nivel; **con la pantalla bloqueada*
 | `fw` | fwupd | once | No |
 | `system` | DMI público (`/sys/class/dmi/id`), Secure Boot, PRIME, kernel | once | No |
 
-## API D-Bus del daemon (`dev.hwpulse.Daemon`, bus de sesión)
+## API D-Bus del daemon (`io.github.NoeOnDev.HwPulse.Daemon`, bus de sesión)
 
 Modelo de **suscripción**: los clientes piden lo que muestran y el daemon solo lee eso.
 
@@ -159,7 +160,7 @@ Modelo de **suscripción**: los clientes piden lo que muestran y el daemon solo 
 - **DMI:** se lee una vez y se guarda en memoria.
 - **Opcional:** si no está instalado o falla, el daemon sigue funcionando sin esas métricas y la app indica qué falta.
 
-## Extensión GNOME Shell 46
+## Extensión GNOME Shell 46 a 50
 
 - Formato ESM (GNOME 45+), con `PanelMenu.Button`, etiquetas `St` y `PopupMenu`.
 - **No calcula nada**: muestra lo que envía el daemon y solo actualiza las etiquetas que cambiaron.
@@ -372,12 +373,45 @@ Por partes, cada una con su revisión y su commit:
 
 **Fase 11 completada.**
 
+### Fase 12 — Lista para publicar
+
+Revisión de lo que faltaba para publicar, en cuatro partes:
+
+- **12a — Identificadores propios** ([ADR 0027](adr/0027-identifiers.md)): del dominio `hwpulse.dev`, que no es del proyecto, a `io.github.NoeOnDev.HwPulse` y `hwpulse@noeondev.github.io`.
+- **12b — Un paquete por componente** ([ADR 0028](adr/0028-packages.md)): daemon, servicio con privilegios, terminal, app y extensión se instalan por separado; `hwpulse` los instala todos. Una etiqueta de versión compila los paquetes y los deja en un borrador en GitHub.
+- **12c — Inglés y español** ([ADR 0029](adr/0029-translations.md)): los textos van en inglés en el código y su traducción al español en catálogos PO.
+- **12d — GNOME 46 a 50** ([ADR 0030](adr/0030-shell-versions.md)): la extensión declara las versiones en las que se probó.
+
+**Estado 12a (2026-11-29):** completada. Cambian los nombres del bus, las interfaces y las rutas de D-Bus, el id de la app y de sus ajustes y el de la extensión; no cambian los binarios, las unidades ni `~/.config/hwpulse`.
+
+**Estado 12b (2026-11-29):** completada.
+- **Seis paquetes** armados con `dpkg-deb` por `scripts/build-deb.sh`; `cargo-deb` deja de usarse. `scripts/pack-extension.sh` arma el zip de la extensión sola.
+- **La app lleva sus iconos**, que antes tomaba de la carpeta de la extensión.
+- **Probado en contenedores limpios:** en Ubuntu 24.04, `hwpulse-daemon` y `hwpulse-cli` se instalan sin GTK ni libadwaita y sin crear el usuario del servicio con privilegios; los seis paquetes se instalan, se quitan y se purgan sin errores en Ubuntu 24.04 y 26.04.
+- **Probado en el equipo de referencia:** quitar el paquete único anterior e instalar los seis nuevos. El daemon, el servicio con privilegios (17 W por RAPL) y la terminal funcionan con los identificadores nuevos.
+- **Fallo corregido:** al quitar el paquete e instalarlo de nuevo en la misma sesión, la unidad del daemon quedaba enmascarada hasta volver a entrar: el script de instalación recargaba los gestores de usuario antes de quitar la máscara que deja la desinstalación. Ahora la quita primero, y al desinstalar se detiene el daemon de las sesiones abiertas.
+- **Sin probar:** el flujo de GitHub, que corre por primera vez con la primera etiqueta.
+
+**Estado 12c (2026-11-29):** completada.
+- **Rust:** 418 textos en `crates/hwpulse-i18n/po/es.po`, incrustados en los binarios; el idioma sale del entorno de la sesión.
+- **Extensión:** 82 textos en `extension/po/es.po`, con el gettext de GNOME.
+- **Las pruebas fallan** si un texto no tiene traducción o si sobra una.
+- **La app reconoce en cualquier idioma** los tres estados que el daemon manda como texto (interfaz de red desconectada, autoprueba en curso y ajuste bloqueado por los perfiles internos).
+- **Probado** en el GNOME Shell aislado del equipo de referencia, en español y en inglés: la barra, el menú, las preferencias de la extensión, la app y la terminal. En español se ve igual que antes.
+- **Cambia** el id de un dispositivo USB sin nombre, que salía del texto en español: ahora es `usb_device_<fabricante>_<producto>` en cualquier idioma.
+
+**Estado 12d (2026-11-29):** completada. La extensión carga, muestra la barra y el menú, abre sus preferencias y se desactiva y reactiva sin errores en GNOME Shell 46.0, 47.10, 48.8, 49.0 y 50.1, en contenedores. La app instalada se busca ahora con `Shell.AppSystem`.
+
+**Fase 12 completada.** Falta, antes de la primera versión: el README para quien llega de fuera, un video de demostración, un icono propio para la app y sus metadatos AppStream.
+
 ### Mejoras sueltas
 
 **Discos, sensores y GPU conectados en caliente (2026-11-29):** completada ([ADR 0026](adr/0026-hotplugged-devices.md)). udev avisa también de `block`, `hwmon` y `pci`, y los proveedores de discos, temperaturas NVMe, sensores y GPU vuelven a buscar. Existen aunque al arrancar no encuentren nada, y lo que se queda conserva lo que sabían de ello (los contadores de un disco, la última lectura de un SSD, que así no se despierta).
 
 ### Pendiente sin fase
 
+- **Publicación:** icono propio de la app (usa uno genérico del sistema) y metadatos AppStream, para que aparezca bien en GNOME Software y pueda ir a Flathub; enviar la extensión a extensions.gnome.org.
+- **Traducciones:** la ayuda de `hwpulse --help` sigue solo en inglés ([ADR 0029](adr/0029-translations.md)); comprobar las traducciones de la extensión en GNOME 47 a 50 en un equipo real ([ADR 0030](adr/0030-shell-versions.md)).
 - **Con otro hardware:**
   - la zona `psys` con batería (Fase 4);
   - un equipo AMD real: CPU, GPU y el consumo del CPU por RAPL de AMD en el servicio con privilegios ([ADR 0009](adr/0009-second-vendor-amd.md)).

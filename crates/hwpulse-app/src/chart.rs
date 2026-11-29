@@ -5,7 +5,7 @@
 //! It keeps only the samples inside its time window and redraws only when a
 //! sample arrives, so an open page costs a few redraws per second.
 //!
-//! Fast sources draw a line between samples and mark as "sin lectura" the
+//! Fast sources draw a line between samples and mark as "no reading" the
 //! stretch where nobody read them. Slow and event sources (battery, SMART,
 //! a fan read every few seconds) report a value that holds until the next
 //! one, so they draw steps that reach the present.
@@ -23,6 +23,7 @@ use std::rc::Rc;
 use gtk::prelude::*;
 use gtk::{cairo, gdk};
 use hwpulse_core::{Tier, Unit};
+use hwpulse_i18n::{mark, tr, trf};
 
 /// Seconds of history shown.
 pub(crate) const WINDOW_SECONDS: u32 = 120;
@@ -38,8 +39,9 @@ const PAD_END: f64 = 6.0;
 /// line it sits on.
 const DOT_RADIUS: f64 = 4.0;
 const DOT_RING: f64 = 2.0;
-/// Written across a stretch without samples, when it fits.
-const GAP_TEXT: &str = "sin lectura";
+/// Written across a stretch without samples, when it fits (translated
+/// where it is shown).
+const GAP_TEXT: &str = mark("no reading");
 
 #[derive(Debug)]
 struct Series {
@@ -210,12 +212,12 @@ fn tick_chars(unit: Unit) -> i32 {
     }
 }
 
-/// "hace 2 min", "hace 90 s".
+/// "2 min ago", "90 s ago".
 fn ago_label(seconds: u32) -> String {
     if seconds >= 60 && seconds.is_multiple_of(60) {
-        format!("hace {} min", seconds / 60)
+        trf("{} min ago", &[&(seconds / 60)])
     } else {
-        format!("hace {seconds} s")
+        trf("{} s ago", &[&seconds])
     }
 }
 
@@ -278,19 +280,19 @@ impl Plot {
             .then(|| whole_ms((right - x.min(right)) / right * f64::from(WINDOW_SECONDS) * 1000.0))
     }
 
-    /// "61 °C · hace 34 s" (or "↓ 2.0 KiB/s  ↑ 1.0 KiB/s · …") under the
+    /// "61 °C · 34 s ago" (or "↓ 2.0 KiB/s  ↑ 1.0 KiB/s · …") under the
     /// pointer; `None` while the pointer is elsewhere.
     fn readout(&self, right: f64, names: &[&'static str]) -> Option<String> {
         let ago_ms = self.pointer_ago_ms(right)?;
         let values = self.values_at(self.newest()?.saturating_sub(ago_ms));
         let seconds = ago_ms / 1000;
         let when = if seconds == 0 {
-            "ahora".to_owned()
+            tr("now").to_owned()
         } else {
-            format!("hace {seconds} s")
+            trf("{} s ago", &[&seconds])
         };
         if values.iter().all(Option::is_none) {
-            return Some(format!("{GAP_TEXT} · {when}"));
+            return Some(format!("{} · {when}", tr(GAP_TEXT)));
         }
         let parts: Vec<String> = values
             .iter()
@@ -363,7 +365,7 @@ impl Chart {
         half.set_margin_end(8);
         time.set_start_widget(Some(&caption(&ago_label(WINDOW_SECONDS))));
         time.set_center_widget(Some(&half));
-        time.set_end_widget(Some(&caption("ahora")));
+        time.set_end_widget(Some(&caption(tr("now"))));
 
         let area = gtk::DrawingArea::builder()
             .content_height(PLOT_HEIGHT + 2 * PAD_Y)
@@ -710,6 +712,7 @@ fn draw_run(
 /// The stretches between two runs, where nobody read the metric: a faint
 /// band, named when the name fits, instead of a hole that looks broken.
 fn draw_gaps(runs: &[Vec<(u64, f64)>], frame: &Frame, paint: &Paint<'_>, cr: &cairo::Context) {
+    let gap_text = tr(GAP_TEXT);
     for pair in runs.windows(2) {
         let (Some(&(before, _)), Some(&(after, _))) = (pair[0].last(), pair[1].first()) else {
             continue;
@@ -724,7 +727,7 @@ fn draw_gaps(runs: &[Vec<(u64, f64)>], frame: &Frame, paint: &Paint<'_>, cr: &ca
             cairo::FontWeight::Normal,
         );
         cr.set_font_size(11.0);
-        if let Ok(text) = cr.text_extents(GAP_TEXT)
+        if let Ok(text) = cr.text_extents(gap_text)
             && text.width() + 8.0 <= end - start
         {
             paint.set_ink(cr, 0.5);
@@ -732,7 +735,7 @@ fn draw_gaps(runs: &[Vec<(u64, f64)>], frame: &Frame, paint: &Paint<'_>, cr: &ca
                 f64::midpoint(start, end) - text.width() / 2.0 - text.x_bearing(),
                 f64::midpoint(frame.top, frame.bottom) - text.height() / 2.0 - text.y_bearing(),
             );
-            let _ = cr.show_text(GAP_TEXT);
+            let _ = cr.show_text(gap_text);
         }
     }
 }
@@ -874,8 +877,8 @@ mod tests {
         assert_eq!(tick_label(Unit::Megahertz, 2500.0, 5000.0), "2.5 GHz");
         assert_eq!(tick_label(Unit::Megahertz, 500.0, 1000.0), "0.5 GHz");
         assert_eq!(tick_label(Unit::Megahertz, 250.0, 500.0), "250 MHz");
-        assert_eq!(ago_label(120), "hace 2 min");
-        assert_eq!(ago_label(90), "hace 90 s");
+        assert_eq!(ago_label(120), "2 min ago");
+        assert_eq!(ago_label(90), "90 s ago");
     }
 
     #[test]
@@ -932,19 +935,19 @@ mod tests {
         plot.hover_x = Some(240.0);
         assert_eq!(
             plot.readout(240.0, &["a", "b"]).as_deref(),
-            Some("a 20.0 %  b 90.0 % · ahora")
+            Some("a 20.0 %  b 90.0 % · now")
         );
         plot.series.truncate(1);
         plot.series[0].advance(62_000);
         plot.hover_x = Some(120.0);
         assert_eq!(
             plot.readout(240.0, &[]).as_deref(),
-            Some("20.0 % · hace 60 s")
+            Some("20.0 % · 60 s ago")
         );
         plot.hover_x = Some(180.0);
         assert_eq!(
             plot.readout(240.0, &[]).as_deref(),
-            Some("sin lectura · hace 30 s")
+            Some("no reading · 30 s ago")
         );
     }
 

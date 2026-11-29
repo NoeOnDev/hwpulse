@@ -6,7 +6,7 @@
 //! other, so the wire format is defined in exactly one place. The GNOME Shell
 //! extension mirrors these names in JavaScript.
 //!
-//! # Interface `dev.hwpulse.Daemon1`
+//! # Interface `io.github.NoeOnDev.HwPulse.Daemon1`
 //!
 //! | Member | Signature | Purpose |
 //! |---|---|---|
@@ -38,19 +38,19 @@ use hwpulse_core::Value;
 use zbus::{OwnedVariant, Str};
 
 /// Well-known name of the user daemon on the session bus.
-pub const DAEMON_BUS_NAME: &str = "dev.hwpulse.Daemon";
+pub const DAEMON_BUS_NAME: &str = "io.github.NoeOnDev.HwPulse.Daemon";
 
 /// Object path where the user daemon exports its interface.
-pub const DAEMON_OBJECT_PATH: &str = "/dev/hwpulse/Daemon";
+pub const DAEMON_OBJECT_PATH: &str = "/io/github/NoeOnDev/HwPulse/Daemon";
 
 /// Interface implemented by the user daemon.
-pub const DAEMON_INTERFACE: &str = "dev.hwpulse.Daemon1";
+pub const DAEMON_INTERFACE: &str = "io.github.NoeOnDev.HwPulse.Daemon1";
 
 /// Well-known name of the privileged service on the system bus.
-pub const PRIVILEGED_BUS_NAME: &str = "dev.hwpulse.Privileged";
+pub const PRIVILEGED_BUS_NAME: &str = "io.github.NoeOnDev.HwPulse.Privileged";
 
 /// Object path where the privileged service exports its interface.
-pub const PRIVILEGED_OBJECT_PATH: &str = "/dev/hwpulse/Privileged";
+pub const PRIVILEGED_OBJECT_PATH: &str = "/io/github/NoeOnDev/HwPulse/Privileged";
 
 /// `(id, label, unit, category, tier)` as returned by `ListMetrics`.
 pub type MetricInfo = (String, String, String, String, String);
@@ -102,9 +102,9 @@ pub type ActiveAlertInfo = (String, String, String);
 
 /// Client proxy for the user daemon.
 #[zbus::proxy(
-    interface = "dev.hwpulse.Daemon1",
-    default_service = "dev.hwpulse.Daemon",
-    default_path = "/dev/hwpulse/Daemon"
+    interface = "io.github.NoeOnDev.HwPulse.Daemon1",
+    default_service = "io.github.NoeOnDev.HwPulse.Daemon",
+    default_path = "/io/github/NoeOnDev/HwPulse/Daemon"
 )]
 pub trait Daemon {
     /// Every metric the daemon currently offers.
@@ -183,7 +183,7 @@ pub trait Daemon {
 }
 
 /// Interface implemented by the privileged service.
-pub const PRIVILEGED_INTERFACE: &str = "dev.hwpulse.Privileged1";
+pub const PRIVILEGED_INTERFACE: &str = "io.github.NoeOnDev.HwPulse.Privileged1";
 
 /// `(max capacity in bytes or 0, slots or 0, error correction)`.
 pub type MemoryArrayInfo = (u64, u16, String);
@@ -208,9 +208,9 @@ pub type MemoryModuleInfo = (
 /// Client proxy for the privileged service (system bus). Read-only: it
 /// exposes averaged power, GPU engine usage and memory module details.
 #[zbus::proxy(
-    interface = "dev.hwpulse.Privileged1",
-    default_service = "dev.hwpulse.Privileged",
-    default_path = "/dev/hwpulse/Privileged"
+    interface = "io.github.NoeOnDev.HwPulse.Privileged1",
+    default_service = "io.github.NoeOnDev.HwPulse.Privileged",
+    default_path = "/io/github/NoeOnDev/HwPulse/Privileged"
 )]
 pub trait Privileged {
     /// `(power domains, GPU engines, number of memory modules)` available.

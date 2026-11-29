@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use futures_util::StreamExt;
 use hwpulse_core::{Category, MetricDescriptor, Tier, Unit, Value, sanitize_segment};
+use hwpulse_i18n::{fill, mark, tr};
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 use zbus::fdo::PropertiesProxy;
@@ -155,7 +156,7 @@ impl UpowerProvider {
             for (field, segment, label, unit, category) in specs {
                 if let Some(m) = descriptor(
                     &[prefix, &name, segment],
-                    label.replace("{}", &who),
+                    fill(tr(label), &[&who]),
                     unit,
                     category,
                     Tier::Event,
@@ -234,7 +235,7 @@ fn metric_specs(device: &Device) -> Vec<Spec> {
         return vec![(
             Field::Online,
             "online",
-            "Cargador conectado ({})",
+            mark("Charger connected ({})"),
             Unit::None,
             Category::Power,
         )];
@@ -245,70 +246,76 @@ fn metric_specs(device: &Device) -> Vec<Spec> {
             (
                 Field::Percentage,
                 "percent",
-                "Carga de la batería",
+                mark("Battery charge"),
                 Unit::Percent,
                 p,
             ),
-            (Field::State, "state", "Estado de la batería", Unit::None, p),
+            (Field::State, "state", mark("Battery state"), Unit::None, p),
             (
                 Field::Energy,
                 "energy",
-                "Energía actual",
+                mark("Current energy"),
                 Unit::WattHours,
                 p,
             ),
             (
                 Field::EnergyFull,
                 "energy_full",
-                "Capacidad real",
+                mark("Actual capacity"),
                 Unit::WattHours,
                 p,
             ),
             (
                 Field::EnergyFullDesign,
                 "energy_full_design",
-                "Capacidad de diseño",
+                mark("Design capacity"),
                 Unit::WattHours,
                 p,
             ),
             (
                 Field::Health,
                 "health",
-                "Salud de la batería",
+                mark("Battery health"),
                 Unit::Percent,
                 p,
             ),
             (
                 Field::Rate,
                 "rate",
-                "Consumo desde la batería",
+                mark("Battery power draw"),
                 Unit::Watts,
                 p,
             ),
             (
                 Field::Voltage,
                 "voltage",
-                "Voltaje de la batería",
+                mark("Battery voltage"),
                 Unit::Volts,
                 p,
             ),
             (
                 Field::TimeToEmpty,
                 "time_to_empty",
-                "Tiempo hasta agotarse",
+                mark("Time to empty"),
                 Unit::Seconds,
                 p,
             ),
             (
                 Field::TimeToFull,
                 "time_to_full",
-                "Tiempo hasta cargarse",
+                mark("Time to full"),
                 Unit::Seconds,
                 p,
             ),
         ];
         if device.cycles > 0 {
-            specs.push((Field::Cycles, "cycles", "Ciclos de carga", Unit::Count, p));
+            specs.push((
+                Field::Cycles,
+                "cycles",
+                mark("Charge cycles"),
+                Unit::Count,
+                p,
+            ));
         }
         return specs;
     }
@@ -316,7 +323,7 @@ fn metric_specs(device: &Device) -> Vec<Spec> {
         return vec![(
             Field::Percentage,
             "battery",
-            "Batería: {}",
+            mark("Battery: {}"),
             Unit::Percent,
             Category::Peripherals,
         )];
@@ -601,7 +608,7 @@ mod tests {
             .find(|m| m.id.as_str() == "peripheral.mx_master_4.battery")
             .unwrap()
             .label;
-        assert_eq!(label, "Batería: MX Master 4");
+        assert_eq!(label, "Battery: MX Master 4");
     }
 
     #[test]

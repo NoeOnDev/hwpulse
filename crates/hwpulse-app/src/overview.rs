@@ -7,6 +7,7 @@
 //! extension (`summaryRows` in `format.js`).
 
 use hwpulse_core::{Category, Unit, pattern_matches};
+use hwpulse_i18n::tr;
 
 use crate::client::Metric;
 use crate::page::{PageKind, disk_icon};
@@ -31,7 +32,7 @@ pub(crate) struct Component<'a> {
     /// battery's charge): shown as a meter, not charted.
     pub(crate) meter: bool,
     pub(crate) extras: Vec<Extra<'a>>,
-    /// A GPU's power state: a sleeping GPU shows "En reposo".
+    /// A GPU's power state: a sleeping GPU shows "Asleep".
     pub(crate) state: Option<&'a Metric>,
 }
 
@@ -46,7 +47,7 @@ pub(crate) fn components<'a>(metrics: &'a [Metric]) -> Vec<Component<'a>> {
 
     if let Some(usage) = find("cpu.usage") {
         cards.push(Component {
-            title: "Procesador".into(),
+            title: tr("Processor").into(),
             icon: PageKind::Category(Category::Cpu).icon(),
             page: PageKind::Category(Category::Cpu),
             main: Some(usage),
@@ -66,7 +67,7 @@ pub(crate) fn components<'a>(metrics: &'a [Metric]) -> Vec<Component<'a>> {
             .collect();
         extras.extend(find("memory.swap.usage").map(|m| extra(m, Some("Swap"))));
         cards.push(Component {
-            title: "Memoria".into(),
+            title: tr("Memory").into(),
             icon: PageKind::Category(Category::Memory).icon(),
             page: PageKind::Category(Category::Memory),
             main: Some(usage),
@@ -87,7 +88,7 @@ pub(crate) fn components<'a>(metrics: &'a [Metric]) -> Vec<Component<'a>> {
             continue;
         };
         cards.push(Component {
-            title: "Batería".into(),
+            title: tr("Battery").into(),
             icon: PageKind::Category(Category::Power).icon(),
             page: PageKind::Category(Category::Power),
             main: Some(percent),
@@ -106,7 +107,7 @@ pub(crate) fn components<'a>(metrics: &'a [Metric]) -> Vec<Component<'a>> {
         .collect();
     if let Some((first, rest)) = fans.split_first() {
         cards.push(Component {
-            title: "Ventiladores".into(),
+            title: tr("Fans").into(),
             icon: "hwpulse-fan-symbolic",
             page: PageKind::Category(Category::Sensors),
             main: Some(first),
@@ -118,16 +119,11 @@ pub(crate) fn components<'a>(metrics: &'a [Metric]) -> Vec<Component<'a>> {
     let batteries: Vec<Extra<'_>> = metrics
         .iter()
         .filter(|m| pattern_matches("peripheral.*.battery", &m.id))
-        .map(|m| {
-            extra(
-                m,
-                Some(&short_device_name(m.label.trim_start_matches("Batería: "))),
-            )
-        })
+        .map(|m| extra(m, Some(&short_device_name(device_of(&m.label)))))
         .collect();
     if !batteries.is_empty() {
         cards.push(Component {
-            title: "Periféricos".into(),
+            title: tr("Peripherals").into(),
             icon: PageKind::Category(Category::Peripherals).icon(),
             page: PageKind::Category(Category::Peripherals),
             main: None,
@@ -218,7 +214,7 @@ pub(crate) fn devices(metrics: &[Metric], group: &str) -> Vec<String> {
     list
 }
 
-/// "GPU NVIDIA", "iGPU Intel", "GPU AMD 2", "SSD", "Disco sda"… `all` are
+/// "NVIDIA GPU", "Intel iGPU", "AMD GPU 2", "SSD", "Disk sda"… `all` are
 /// the devices of the same group, to number or name them when there are
 /// several of a kind.
 pub(crate) fn device_title(group: &str, device: &str, all: &[String]) -> String {
@@ -226,9 +222,9 @@ pub(crate) fn device_title(group: &str, device: &str, all: &[String]) -> String 
     match group {
         "gpu" => {
             let name = match vendor {
-                "nvidia" => "GPU NVIDIA",
-                "amd" => "GPU AMD",
-                "intel" => "iGPU Intel",
+                "nvidia" => tr("NVIDIA GPU"),
+                "amd" => tr("AMD GPU"),
+                "intel" => tr("Intel iGPU"),
                 _ => "GPU",
             };
             let same = all
@@ -244,7 +240,7 @@ pub(crate) fn device_title(group: &str, device: &str, all: &[String]) -> String 
             let name = if device.starts_with("nvme") {
                 "SSD"
             } else {
-                "Disco"
+                tr("Disk")
             };
             if all.len() > 1 {
                 format!("{name} {device}")
@@ -254,6 +250,12 @@ pub(crate) fn device_title(group: &str, device: &str, all: &[String]) -> String 
         }
         _ => device.to_owned(),
     }
+}
+
+/// The device a label of the daemon names after a colon ("Battery: MX
+/// Keys" → "MX Keys"), whatever the language of the label.
+fn device_of(label: &str) -> &str {
+    label.split_once(": ").map_or(label, |(_, device)| device)
 }
 
 /// Words that say nothing about which device it is.
@@ -328,7 +330,7 @@ mod tests {
             (
                 "peripheral.g304.battery",
                 Unit::Percent,
-                "Batería: G304 Lightspeed Wireless Gaming Mouse",
+                "Battery: G304 Lightspeed Wireless Gaming Mouse",
             ),
         ]
         .into_iter()
@@ -344,14 +346,14 @@ mod tests {
         assert_eq!(
             titles,
             [
-                "Procesador",
-                "Memoria",
-                "iGPU Intel",
-                "GPU NVIDIA",
+                "Processor",
+                "Memory",
+                "Intel iGPU",
+                "NVIDIA GPU",
                 "SSD",
-                "Batería",
-                "Ventiladores",
-                "Periféricos"
+                "Battery",
+                "Fans",
+                "Peripherals"
             ]
         );
         let nvidia = &cards[3];
@@ -381,14 +383,14 @@ mod tests {
     #[test]
     fn device_titles() {
         let two = ["amd0".to_owned(), "amd1".to_owned()];
-        assert_eq!(device_title("gpu", "amd1", &two), "GPU AMD 2");
+        assert_eq!(device_title("gpu", "amd1", &two), "AMD GPU 2");
         assert_eq!(
             device_title(
                 "gpu",
                 "nvidia0",
                 &["nvidia0".to_owned(), "intel0".to_owned()]
             ),
-            "GPU NVIDIA"
+            "NVIDIA GPU"
         );
         assert_eq!(
             device_title("disk", "nvme0n1", &["nvme0n1".to_owned()]),
@@ -396,7 +398,7 @@ mod tests {
         );
         assert_eq!(
             device_title("disk", "sda", &["nvme0n1".to_owned(), "sda".to_owned()]),
-            "Disco sda"
+            "Disk sda"
         );
     }
 
@@ -408,5 +410,9 @@ mod tests {
         );
         assert_eq!(short_device_name("MX Keys Mini"), "MX Keys Mini");
         assert_eq!(short_device_name("Wireless Mouse"), "Wireless Mouse");
+        // The daemon's label, in either language.
+        assert_eq!(device_of("Battery: MX Keys Mini"), "MX Keys Mini");
+        assert_eq!(device_of("Batería: MX Keys Mini"), "MX Keys Mini");
+        assert_eq!(device_of("MX Keys Mini"), "MX Keys Mini");
     }
 }

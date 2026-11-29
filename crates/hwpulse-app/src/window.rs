@@ -17,6 +17,7 @@ use gtk::{gdk, gio, glib};
 
 use hwpulse_core::export::{Format, Series};
 use hwpulse_core::{Category, Unit};
+use hwpulse_i18n::{tr, trf, trnf};
 
 use crate::chart::WINDOW_SECONDS;
 use crate::client::{Client, Metric};
@@ -25,7 +26,7 @@ use crate::page::{Page, PageKind};
 use crate::peripherals;
 use crate::prefs::{self, AppSettings};
 
-/// How far back "Exportar historial" goes (the daemon keeps 600 samples).
+/// How far back "Export history" goes (the daemon keeps 600 samples).
 const EXPORT_SECONDS: u32 = 600;
 
 const CSS: &str = "
@@ -71,22 +72,27 @@ thread_local! {
     static WINDOW: RefCell<Weak<MainWindow>> = const { RefCell::new(Weak::new()) };
 }
 
-/// The component icons (`hwpulse-cpu-symbolic`…) are those of the GNOME
-/// Shell extension, installed with it; a development build also finds them
-/// in the repository. That directory is laid out as an icon theme
+/// The component icons (`hwpulse-cpu-symbolic`…) come with the app's
+/// package, in `hwpulse/icons` of the data directories. An installation
+/// for development has them in the extension's directory instead, and a
+/// development build also finds them in the repository. Each of those
+/// directories is laid out as an icon theme
 /// (`icons/hicolor/scalable/status/`): GTK only recolours symbolic icons it
 /// finds through a theme, so icons placed directly in a search path stay
 /// dark on a dark background.
 fn add_icon_paths(display: &gdk::Display) {
+    const EXTENSION: &str = "gnome-shell/extensions/hwpulse@noeondev.github.io/icons";
     let theme = gtk::IconTheme::for_display(display);
-    let extension = std::path::Path::new("gnome-shell/extensions/hwpulse@hwpulse.dev/icons");
-    let mut candidates: Vec<std::path::PathBuf> = std::iter::once(glib::user_data_dir())
+    let data_dirs: Vec<std::path::PathBuf> = std::iter::once(glib::user_data_dir())
         .chain(glib::system_data_dirs())
-        .map(|dir| dir.join(extension))
+        .collect();
+    let mut candidates: Vec<std::path::PathBuf> = ["hwpulse/icons", EXTENSION]
+        .into_iter()
+        .flat_map(|icons| data_dirs.iter().map(move |dir| dir.join(icons)))
         .collect();
     if cfg!(debug_assertions) {
         let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        candidates.push(manifest.join("../../extension/hwpulse@hwpulse.dev/icons"));
+        candidates.push(manifest.join("../../extension/hwpulse@noeondev.github.io/icons"));
     }
     for dir in candidates.into_iter().filter(|d| d.is_dir()) {
         theme.add_search_path(dir);
@@ -148,30 +154,31 @@ fn toolbar(
 
 fn refresh_text(interval_ms: u32, saving: Option<&str>) -> String {
     match saving {
-        Some(reason) => format!(
-            "{reason}: se actualiza cada {}",
-            prefs::seconds_text(interval_ms * 2)
+        Some(reason) => trf(
+            "{}: updates every {} s",
+            &[&reason, &prefs::seconds_text(interval_ms * 2)],
         ),
-        None => format!("Se actualiza cada {}", prefs::seconds_text(interval_ms)),
+        None => trf("Updates every {} s", &[&prefs::seconds_text(interval_ms)]),
     }
 }
 
 /// Why intervals are doubled, from `GetPowerState`.
 fn saving_reason((on_battery, saver, power_saver): (bool, bool, bool)) -> Option<&'static str> {
     match (saver, on_battery, power_saver) {
-        (true, true, _) => Some("Con batería"),
-        (true, false, true) => Some("Ahorro de energía"),
+        (true, true, _) => Some(tr("On battery")),
+        // The power profile of the desktop.
+        (true, false, true) => Some(tr("Power saver")),
         _ => None,
     }
 }
 
 fn main_menu() -> gtk::MenuButton {
     let menu = gio::Menu::new();
-    menu.append(Some("Preferencias"), Some("win.preferences"));
-    menu.append(Some("Acerca de HwPulse"), Some("win.about"));
+    menu.append(Some(tr("Preferences")), Some("win.preferences"));
+    menu.append(Some(tr("About HwPulse")), Some("win.about"));
     gtk::MenuButton::builder()
         .icon_name("open-menu-symbolic")
-        .tooltip_text("Menú principal")
+        .tooltip_text(tr("Main menu"))
         .menu_model(&menu)
         .primary(true)
         .build()
@@ -182,7 +189,10 @@ fn show_about(parent: &adw::ApplicationWindow) {
         .application_name("HwPulse")
         .application_icon("utilities-system-monitor")
         .version(env!("CARGO_PKG_VERSION"))
-        .comments("Temperaturas, uso, consumo y baterías de tu hardware en tiempo real, sin perjudicarlo.")
+        .comments(tr(
+            "Temperatures, usage, power and batteries of your hardware in real time, \
+             without harming it.",
+        ))
         .license_type(gtk::License::Gpl30)
         .developer_name("HwPulse")
         .build()
@@ -194,7 +204,7 @@ impl MainWindow {
         let sidebar = gtk::ListBox::builder()
             .css_classes(["navigation-sidebar"])
             .build();
-        // A small heading where a new group starts (Hardware, Sistema…).
+        // A small heading where a new group starts (Hardware, System…).
         sidebar.set_header_func(|row, before| {
             let section = row.widget_name();
             let same = before.is_some_and(|b| b.widget_name() == section);
@@ -234,9 +244,9 @@ impl MainWindow {
             .valign(gtk::Align::Center)
             .build();
         let content = adw::NavigationPage::builder()
-            .title("Resumen")
+            .title(tr("Overview"))
             .child(&toolbar(
-                &adw::WindowTitle::new("Conectando…", ""),
+                &adw::WindowTitle::new(tr("Connecting…"), ""),
                 None,
                 &spinner,
             ))
@@ -386,7 +396,7 @@ impl MainWindow {
         let export = live.then(|| {
             let button = gtk::Button::builder()
                 .icon_name("document-save-symbolic")
-                .tooltip_text("Exportar historial")
+                .tooltip_text(tr("Export history"))
                 .build();
             let weak = Rc::downgrade(self);
             button.connect_clicked(move |_| {
@@ -470,7 +480,7 @@ impl MainWindow {
     fn show_error(self: &Rc<Self>, error: &zbus::Error) {
         glib::g_warning!("hwpulse", "daemon unavailable: {error}");
         let retry = gtk::Button::builder()
-            .label("Reintentar")
+            .label(tr("Retry"))
             .halign(gtk::Align::Center)
             .css_classes(["pill", "suggested-action"])
             .build();
@@ -482,10 +492,10 @@ impl MainWindow {
         });
         let status = adw::StatusPage::builder()
             .icon_name("dialog-warning-symbolic")
-            .title("El daemon de HwPulse no responde")
-            .description(
-                "Verifica que esté instalado (scripts/dev-install.sh) y vuelve a intentarlo.",
-            )
+            .title(tr("The HwPulse daemon is not responding"))
+            .description(tr(
+                "Check that it is installed (scripts/dev-install.sh) and try again.",
+            ))
             .child(&retry)
             .build();
         self.set_content("HwPulse", false, &status);
@@ -602,7 +612,7 @@ async fn activate(window: &Rc<MainWindow>, page: &Rc<Page>, client: &Client, gen
     }
 }
 
-/// Adds "Configurar periféricos" to the Peripherals page.
+/// Adds "Configure peripherals" to the Peripherals page.
 async fn add_peripheral_settings(window: Rc<MainWindow>, page: Rc<Page>, generation: u64) {
     let Some(client) = window.state.borrow().client.clone() else {
         return;
@@ -652,17 +662,19 @@ async fn start_self_test(window: Rc<MainWindow>, disk: String, button: gtk::Butt
     };
     button.set_sensitive(false);
     match client.start_self_test(&disk).await {
-        Ok(()) => window.toast("Autoprueba iniciada: tarda unos minutos"),
+        Ok(()) => window.toast(tr("Self-test started: it takes a few minutes")),
         Err(error) => {
             button.set_sensitive(true);
             let text = error.to_string();
             glib::g_warning!("hwpulse", "self-test not started: {text}");
+            // The name of the D-Bus error and the daemon's own error text,
+            // which is not translated.
             window.toast(if text.contains("AccessDenied") {
-                "Autoprueba cancelada: no se dio la contraseña"
+                tr("Self-test cancelled: the password was not given")
             } else if text.contains("already running") {
-                "Ya hay una autoprueba en curso"
+                tr("A self-test is already running")
             } else {
-                "No se pudo iniciar la autoprueba"
+                tr("Could not start the self-test")
             });
         }
     }
@@ -775,10 +787,10 @@ async fn export(window: Rc<MainWindow>) {
     };
     let stamp = glib::DateTime::now_local()
         .and_then(|now| now.format("%Y-%m-%d_%H%M"))
-        .map_or_else(|_| "historial".to_owned(), |s| s.to_string());
+        .map_or_else(|_| "history".to_owned(), |s| s.to_string());
     let dialog = gtk::FileDialog::builder()
-        .title("Exportar historial")
-        .accept_label("Exportar")
+        .title(tr("Export history"))
+        .accept_label(tr("Export"))
         .initial_name(format!("hwpulse-{}-{stamp}.csv", kind.slug()))
         .modal(true)
         .build();
@@ -803,7 +815,7 @@ async fn export(window: Rc<MainWindow>) {
         }
     }
     if histories.is_empty() {
-        window.toast("No hay historial que exportar en esta página");
+        window.toast(tr("There is no history to export on this page"));
         return;
     }
     let series: Vec<Series<'_>> = histories
@@ -816,15 +828,20 @@ async fn export(window: Rc<MainWindow>) {
         })
         .collect();
     let text = format.render(&series).into_bytes();
-    let count = series.len();
+    let count = u64::try_from(series.len()).unwrap_or(u64::MAX);
     let written = file
         .replace_contents_future(text, None, false, gio::FileCreateFlags::REPLACE_DESTINATION)
         .await;
     match written {
-        Ok(_) => window.toast(&format!("Historial de {count} métricas exportado")),
+        Ok(_) => window.toast(&trnf(
+            "History of {} metric exported",
+            "History of {} metrics exported",
+            count,
+            &[&count],
+        )),
         Err((_, error)) => {
             glib::g_warning!("hwpulse", "cannot export: {error}");
-            window.toast("No se pudo guardar el archivo");
+            window.toast(tr("Could not save the file"));
         }
     }
 }

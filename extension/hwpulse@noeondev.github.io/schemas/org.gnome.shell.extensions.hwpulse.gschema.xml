@@ -16,27 +16,27 @@
   <schema id="org.gnome.shell.extensions.hwpulse" path="/org/gnome/shell/extensions/hwpulse/">
     <key name="panel-metrics" type="as">
       <default>['cpu.usage', 'cpu.package.temp', 'memory.usage', 'gpu.*.usage', 'gpu.*.temp']</default>
-      <summary>Métricas de la barra</summary>
-      <description>Identificadores o patrones con * de las métricas que se muestran en la barra superior, en este orden.</description>
+      <summary>Top bar metrics</summary>
+      <description>Identifiers or patterns with * of the metrics shown in the top bar, in this order.</description>
     </key>
     <key name="panel-interval" type="u">
       <range min="1" max="10"/>
       <default>1</default>
-      <summary>Intervalo de actualización de la barra, en segundos</summary>
+      <summary>Update interval of the top bar, in seconds</summary>
     </key>
     <key name="tag-style" enum="org.gnome.shell.extensions.hwpulse.TagStyle">
       <default>'icons'</default>
-      <summary>Qué se muestra delante de los valores de cada componente</summary>
-      <description>icons: un icono (procesador, memoria, gráfica…); text: una etiqueta corta (CPU, RAM, GPU…); none: solo los valores.</description>
+      <summary>What is shown before the values of each component</summary>
+      <description>icons: an icon (processor, memory, graphics card…); text: a short tag (CPU, RAM, GPU…); none: only the values.</description>
     </key>
     <key name="panel-position" enum="org.gnome.shell.extensions.hwpulse.Position">
       <default>'right'</default>
-      <summary>Zona de la barra donde se coloca el indicador</summary>
+      <summary>Area of the top bar where the indicator is placed</summary>
     </key>
     <key name="menu-rows" type="a(sbas)">
       <default>[]</default>
-      <summary>Filas del menú</summary>
-      <description>Orden, visibilidad y valores de las filas del menú: (fila, visible, valores). La fila es cpu, memory, swap, fans, battery, peripheral, o gpu.DISPOSITIVO y disk.DISPOSITIVO. Los valores son identificadores o patrones en las filas fijas, y lo que sigue al dispositivo en las demás (usage, temp…). Las filas que no aparecen se muestran con sus valores por defecto, después de las nombradas. Vacía: el menú por defecto.</description>
+      <summary>Menu rows</summary>
+      <description>Order, visibility and values of the menu rows: (row, visible, values). The row is cpu, memory, swap, fans, battery, peripheral, or gpu.DEVICE and disk.DEVICE. The values are identifiers or patterns in the fixed rows, and what follows the device in the others (usage, temp…). Rows that are not listed are shown with their default values, after the named ones. Empty: the default menu.</description>
     </key>
   </schema>
 </schemalist>

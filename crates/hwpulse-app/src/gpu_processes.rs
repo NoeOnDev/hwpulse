@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The processes using a GPU (ADR 0024), under its charts on the Gráficos
+//! The processes using a GPU (ADR 0024), under its charts on the Graphics
 //! page: name, user, use and VRAM, with the icon of the application each
 //! one belongs to (ADR 0016). Refreshed every [`INTERVAL`] while the page
 //! is on screen.
@@ -13,14 +13,16 @@ use std::time::Duration;
 use adw::prelude::*;
 use gtk::gio;
 use hwpulse_core::Unit;
+use hwpulse_i18n::{mark, tr, trf};
 use hwpulse_proto::GpuProcessInfo;
 
 /// Refresh interval of the list.
 pub(crate) const INTERVAL: Duration = Duration::from_secs(2);
 /// Icon of processes that belong to no installed application.
 const GENERIC_ICON: &str = "application-x-executable-symbolic";
-/// Grid columns after the icon, with their heading.
-const COLUMNS: [&str; 4] = ["Proceso", "Usuario", "Uso", "VRAM"];
+/// Grid columns after the icon, with their heading (translated where it
+/// is shown; VRAM is the same everywhere).
+const COLUMNS: [&str; 4] = [mark("Process"), mark("User"), mark("Usage"), "VRAM"];
 
 /// The names a process of an application may run under, in lower case,
 /// and whether each is only a guess: the executable and the desktop id
@@ -174,7 +176,7 @@ pub(crate) struct GpuProcessList {
 }
 
 impl GpuProcessList {
-    /// `title` names the GPU (`GPU NVIDIA`).
+    /// `title` names the GPU (`NVIDIA GPU`).
     pub(crate) fn new(title: &str) -> Self {
         let root = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
@@ -182,7 +184,7 @@ impl GpuProcessList {
             .build();
         root.append(
             &gtk::Label::builder()
-                .label(format!("Procesos en la {title}"))
+                .label(trf("Processes on the {}", &[&title]))
                 .xalign(0.0)
                 .css_classes(["heading"])
                 .build(),
@@ -199,7 +201,7 @@ impl GpuProcessList {
         for (column, title) in (1..).zip(COLUMNS) {
             grid.attach(
                 &gtk::Label::builder()
-                    .label(title)
+                    .label(tr(title))
                     .xalign(if column < 3 { 0.0 } else { 1.0 })
                     .margin_start(if column < 3 { 10 } else { 0 })
                     .margin_end(if column < 3 { 0 } else { 10 })
@@ -212,7 +214,7 @@ impl GpuProcessList {
             );
         }
         let empty = gtk::Label::builder()
-            .label("Ningún proceso la está usando.")
+            .label(tr("No process is using it."))
             .xalign(0.0)
             .margin_top(12)
             .margin_bottom(12)

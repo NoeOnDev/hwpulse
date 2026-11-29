@@ -34,7 +34,7 @@
 
 set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-uuid="hwpulse@hwpulse.dev"
+uuid="hwpulse@noeondev.github.io"
 
 if [[ "${1:-}" == "--inside" ]]; then
     # Second stage, inside the private session bus. The XDG directories
@@ -48,7 +48,7 @@ if [[ "${1:-}" == "--inside" ]]; then
     # The shell must not start before the daemon owns its name: the
     # extension would ask for it first and D-Bus would start the installed
     # daemon instead (then this one cannot take the name).
-    if ! gdbus wait --session --timeout 20 dev.hwpulse.Daemon >/dev/null 2>&1; then
+    if ! gdbus wait --session --timeout 20 io.github.NoeOnDev.HwPulse.Daemon >/dev/null 2>&1; then
         echo "nested-shell: the development daemon did not start; see $work/daemon.log" >&3
         kill "$daemon" 2>/dev/null || true
         exit 1
@@ -127,11 +127,15 @@ echo "user-db:hwpulsenested" >"$work/dconf-profile"
 
 cp -r "$repo_root/extension/$uuid" "$work/data/gnome-shell/extensions/"
 glib-compile-schemas "$work/data/gnome-shell/extensions/$uuid/schemas"
+"$repo_root/scripts/extension-locale.sh" "$work/data/gnome-shell/extensions/$uuid" || {
+    [[ $? -eq 3 ]] || exit 1
+    echo "nested-shell: without gettext the extension's texts stay in English." >&2
+}
 
 sed "s|@BINDIR@/hwpulse-app|$repo_root/target/debug/hwpulse-app|" \
-    "$repo_root/packaging/desktop/dev.hwpulse.HwPulse.desktop" \
-    >"$work/data/applications/dev.hwpulse.HwPulse.desktop"
-cp "$repo_root/packaging/gsettings/dev.hwpulse.HwPulse.gschema.xml" "$work/data/glib-2.0/schemas/"
+    "$repo_root/packaging/desktop/io.github.NoeOnDev.HwPulse.desktop" \
+    >"$work/data/applications/io.github.NoeOnDev.HwPulse.desktop"
+cp "$repo_root/packaging/gsettings/io.github.NoeOnDev.HwPulse.gschema.xml" "$work/data/glib-2.0/schemas/"
 glib-compile-schemas "$work/data/glib-2.0/schemas"
 
 echo "nested-shell: starting GNOME Shell ($size); close its window to finish."

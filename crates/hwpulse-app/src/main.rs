@@ -19,9 +19,11 @@ use gtk::{gio, glib};
 
 use crate::page::PageKind;
 
-const APP_ID: &str = "dev.hwpulse.HwPulse";
+const APP_ID: &str = "io.github.NoeOnDev.HwPulse";
 
 fn main() -> glib::ExitCode {
+    // Before any text is built: the language of the interface.
+    hwpulse_i18n::init();
     // zbus runs on Tokio, while GTK owns the main thread. One background
     // Tokio worker does the D-Bus I/O; the UI awaits its futures from the
     // GLib main loop (their wakers are thread-safe).
@@ -101,12 +103,12 @@ mod tests {
             Some(PageKind::Category(Category::Cpu))
         );
         // The process list is gone (ADR 0024).
-        assert_eq!(page(&["hwpulse-app", "--page", "procesos"]), None);
+        assert_eq!(page(&["hwpulse-app", "--page", "processes"]), None);
         assert_eq!(
-            page(&["hwpulse-app", "--page=resumen"]),
+            page(&["hwpulse-app", "--page=overview"]),
             Some(PageKind::Overview)
         );
-        assert_eq!(page(&["hwpulse-app", "--page=nada"]), None);
+        assert_eq!(page(&["hwpulse-app", "--page=nothing"]), None);
         assert_eq!(page(&["hwpulse-app", "--page"]), None);
         assert_eq!(page(&["hwpulse-app", "--pages=gpu"]), None);
     }

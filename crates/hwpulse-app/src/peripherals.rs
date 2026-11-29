@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! "Configurar periféricos": change the settings of Logitech devices (DPI,
+//! "Configure peripherals": change the settings of Logitech devices (DPI,
 //! report rate, wheel, Fn keys). The daemon writes each change to the
 //! device and confirms it by reading it back (ADR 0011).
 
@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use adw::prelude::*;
 use gtk::glib;
+use hwpulse_i18n::{tr, translations, trnf};
 use hwpulse_proto::PeripheralSettingInfo;
 
 use crate::client::Client;
@@ -23,7 +24,7 @@ pub(crate) fn group(
     client: &Client,
     settings: &[PeripheralSettingInfo],
 ) -> Option<adw::PreferencesGroup> {
-    let mut devices: Vec<(String, String, usize)> = Vec::new();
+    let mut devices: Vec<(String, String, u64)> = Vec::new();
     for (device, name, ..) in settings {
         match devices.iter_mut().find(|(d, ..)| d == device) {
             Some((.., count)) => *count += 1,
@@ -34,21 +35,17 @@ pub(crate) fn group(
         return None;
     }
     let group = adw::PreferencesGroup::builder()
-        .title("Configurar periféricos")
-        .description("Los cambios se guardan en el propio dispositivo.")
+        .title(tr("Configure peripherals"))
+        .description(tr("Changes are saved in the device itself."))
         .build();
     for (device, name, count) in devices {
         let button = gtk::Button::builder()
-            .label("Configurar…")
+            .label(tr("Configure…"))
             .valign(gtk::Align::Center)
             .build();
         let row = adw::ActionRow::builder()
             .title(name.as_str())
-            .subtitle(if count == 1 {
-                "1 ajuste".to_owned()
-            } else {
-                format!("{count} ajustes")
-            })
+            .subtitle(trnf("{} setting", "{} settings", count, &[&count]))
             .activatable_widget(&button)
             .build();
         row.add_suffix(&button);
@@ -75,7 +72,7 @@ async fn fill(dialog: adw::PreferencesDialog, client: Client, device: String) {
         Ok(settings) => settings,
         Err(error) => {
             glib::g_warning!("hwpulse", "cannot read peripheral settings: {error}");
-            dialog.add_toast(adw::Toast::new("No se pudieron leer los ajustes"));
+            dialog.add_toast(adw::Toast::new(tr("Could not read the settings")));
             return;
         }
     };
@@ -166,6 +163,14 @@ fn row(
     widget
 }
 
+/// Whether the daemon refused a change because the onboard profiles lock
+/// the setting. That error is the reason it shows on a locked row, a text
+/// in its language and with no code: its words are looked for in every
+/// language.
+fn is_locked_by_profiles(error: &str) -> bool {
+    translations("onboard profiles").any(|text| error.contains(text))
+}
+
 /// Sends one setting to the daemon and refreshes the dialog afterwards.
 #[derive(Clone)]
 struct Sender {
@@ -191,16 +196,16 @@ impl Sender {
                 return;
             };
             match result {
-                Ok(()) => dialog.add_toast(adw::Toast::new("Guardado en el dispositivo")),
+                Ok(()) => dialog.add_toast(adw::Toast::new(tr("Saved in the device"))),
                 Err(error) => {
                     let text = error.to_string();
                     glib::g_warning!("hwpulse", "setting not changed: {text}");
                     dialog.add_toast(adw::Toast::new(if text.contains("did not answer") {
-                        "El dispositivo no respondió: muévelo o presiona una tecla y vuelve a intentarlo"
-                    } else if text.contains("perfiles internos") {
-                        "Desactiva antes los perfiles internos"
+                        tr("The device did not answer: move it or press a key and try again")
+                    } else if is_locked_by_profiles(&text) {
+                        tr("Turn off the onboard profiles first")
                     } else {
-                        "El dispositivo no aceptó el cambio"
+                        tr("The device did not accept the change")
                     }));
                 }
             }

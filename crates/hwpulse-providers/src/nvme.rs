@@ -13,8 +13,9 @@
 use std::time::{Duration, Instant};
 
 use hwpulse_core::{Category, MetricDescriptor, Tier, Unit, sanitize_segment};
+use hwpulse_i18n::{tr, trf};
 
-use crate::disk::{of_disk, parse_diskstats};
+use crate::disk::{DiskName, disk_name, parse_diskstats};
 use crate::sysfs::{CachedFile, list_dir, parse_sensor_file, read_trimmed};
 use crate::{ProviderError, Readings, SysRoot, any_wanted, descriptor, is_wanted};
 
@@ -63,7 +64,11 @@ impl NvmeTempProvider {
         for (position, (_, dir)) in chips.into_iter().enumerate() {
             let controller = controller_name(&dir).unwrap_or_else(|| format!("nvme{position}"));
             let block = namespace_name(root, &controller);
-            let of = of_disk(root, &block, drive_count);
+            let temperature = match disk_name(root, &block, drive_count) {
+                DiskName::Ssd => tr("SSD temperature").to_owned(),
+                DiskName::Model(model) => trf("{} ({}) temperature", &[&model, &block]),
+                DiskName::Block => trf("Disk {} temperature", &[&block]),
+            };
             let mut sensors = Vec::new();
             let inputs = list_dir(&dir, |n| {
                 matches!(parse_sensor_file(n), Some(("temp", _, "input")))
@@ -80,9 +85,9 @@ impl NvmeTempProvider {
                     format!("temp_{}", sanitize_segment(&label))
                 };
                 let human = if label == "Composite" {
-                    format!("Temperatura {of}")
+                    temperature.clone()
                 } else {
-                    format!("Temperatura {of} ({label})")
+                    format!("{temperature} ({label})")
                 };
                 let Some(file) = CachedFile::open_optional(&path) else {
                     continue;
@@ -247,10 +252,7 @@ mod tests {
             ["disk.nvme0n1.temp", "disk.nvme0n1.temp_sensor_2"]
         );
         let labels: Vec<&str> = provider.metrics.iter().map(|m| m.label.as_str()).collect();
-        assert_eq!(
-            labels,
-            ["Temperatura del SSD", "Temperatura del SSD (Sensor 2)"]
-        );
+        assert_eq!(labels, ["SSD temperature", "SSD temperature (Sensor 2)"]);
     }
 
     /// One drive with two sensors; returns the temp dir, the hwmon and

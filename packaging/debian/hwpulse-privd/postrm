@@ -6,16 +6,6 @@ if [ -d /run/systemd/system ] && { [ "$1" = "remove" ] || [ "$1" = "purge" ]; };
     systemctl daemon-reload >/dev/null 2>&1 || true
     systemctl reload dbus.service >/dev/null 2>&1 || true
 fi
-# The user unit's enablement, as deb-systemd-helper keeps it.
-if command -v deb-systemd-helper >/dev/null 2>&1; then
-    if [ "$1" = "remove" ]; then
-        deb-systemd-helper --user mask hwpulsed.service >/dev/null 2>&1 || true
-    fi
-    if [ "$1" = "purge" ]; then
-        deb-systemd-helper --user purge hwpulsed.service >/dev/null 2>&1 || true
-        deb-systemd-helper --user unmask hwpulsed.service >/dev/null 2>&1 || true
-    fi
-fi
 # Left by versions with the "system processes" option (ADR 0012, removed
 # in ADR 0024); postinst already removes it on upgrade.
 if [ "$1" = "purge" ]; then

@@ -1,5 +1,5 @@
 [D-BUS Service]
-Name=dev.hwpulse.Privileged
+Name=io.github.NoeOnDev.HwPulse.Privileged
 Exec=/bin/false
 User=hwpulse
 SystemdService=hwpulse-privd.service

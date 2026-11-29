@@ -3,8 +3,10 @@
 ## Requisitos
 
 ```bash
-sudo apt install rustup libgtk-4-dev libadwaita-1-dev libudev-dev libpipewire-0.3-dev libclang-dev
+sudo apt install rustup libgtk-4-dev libadwaita-1-dev libudev-dev libpipewire-0.3-dev libclang-dev gettext dpkg-dev
 ```
+
+`gettext` compila las traducciones de la extensión y `dpkg-dev` arma los paquetes; para compilar y probar el código en Rust no hacen falta.
 
 La versión de Rust está fijada en `rust-toolchain.toml`. La primera vez que ejecutes `cargo` dentro del proyecto, `rustup` descarga esa versión con sus componentes automáticamente.
 
@@ -14,7 +16,7 @@ La versión de Rust está fijada en `rust-toolchain.toml`. La primera vez que ej
 scripts/check.sh
 ```
 
-Ejecuta, en orden: formato (`cargo fmt --check`), lints (`cargo lint`, que trata los warnings como errores), pruebas (`cargo t`) y, si está instalado, `cargo deny check`. Para que se ejecute solo en cada commit:
+Ejecuta, en orden: formato (`cargo fmt --check`), lints (`cargo lint`, que trata los warnings como errores), pruebas (`cargo t`, que incluyen las de los catálogos de traducción), los esquemas y las pruebas de la extensión, la sintaxis de los scripts y, si están instalados, `msgfmt` sobre los catálogos y `cargo deny check`. Para que se ejecute solo en cada commit:
 
 ```bash
 scripts/install-hooks.sh
@@ -25,7 +27,7 @@ scripts/install-hooks.sh
 Formato [Conventional Commits](https://www.conventionalcommits.org/es/): `tipo(ámbito): descripción`.
 
 - Tipos: `feat`, `fix`, `perf`, `refactor`, `test`, `docs`, `build`, `chore`.
-- Ámbitos: `core`, `proto`, `providers`, `daemon`, `privd`, `cli`, `app`, `extension`, `packaging`.
+- Ámbitos: `core`, `proto`, `i18n`, `providers`, `daemon`, `privd`, `cli`, `app`, `extension`, `packaging`.
 - Ejemplo: `feat(providers): read coretemp package and core temperatures`.
 
 ## Probar y medir el daemon
@@ -44,7 +46,7 @@ Mide durante 60 s la CPU, los despertares y la memoria del daemon mientras hay u
 
 ## Desarrollar la extensión
 
-`scripts/dev-install.sh` enlaza `extension/hwpulse@hwpulse.dev` a tus extensiones de GNOME, así que cada cambio se aplica al recargar GNOME Shell (Alt+F2, `r`, Enter en X11). Los errores aparecen en:
+`scripts/dev-install.sh` enlaza `extension/hwpulse@noeondev.github.io` a tus extensiones de GNOME, así que cada cambio se aplica al recargar GNOME Shell (Alt+F2, `r`, Enter en X11). Los errores aparecen en:
 
 ```bash
 journalctl --user -f -o cat _COMM=gnome-shell
@@ -73,21 +75,54 @@ cargo run -p hwpulse-app
 
 Necesita el daemon instalado (`scripts/dev-install.sh`) o en marcha. `hwpulse-app --page=cpu` (o `gpu`, `power`, `storage`…) abre directamente esa página, también si la app ya está abierta; `HWPULSE_PAGE=cpu` hace lo mismo. Útil para revisar o capturar una en concreto.
 
-## Construir el paquete
+## Textos y traducciones
+
+Los textos de la interfaz se escriben en inglés en el código y se traducen en archivos PO ([ADR 0029](docs/adr/0029-translations.md)):
+
+| Dónde | En el código | Catálogo |
+|---|---|---|
+| Daemon, terminal y app | `tr("Processor")`, `trf("Battery: {}", &[&name])`, `trn(…)`, `mark(…)` de `hwpulse-i18n` | `crates/hwpulse-i18n/po/es.po` |
+| Extensión | `_('Open HwPulse')`, `ngettext(…)` | `extension/po/es.po` |
+
+Al agregar o cambiar un texto, agrega o cambia su entrada en el catálogo en español (de México: "mouse", "dar clic", "computadora"). Las pruebas fallan si un texto del código no tiene traducción o si el catálogo conserva uno que ya no se usa, y dicen cuál. El primer argumento de esas funciones tiene que ser un literal: así es como las pruebas encuentran los textos.
+
+Para probar un idioma sin cambiar el del sistema:
 
 ```bash
-cargo install --locked cargo-deb
+LANGUAGE=en cargo run -p hwpulse-cli -- alerts
 ```
+
+Un idioma nuevo es un archivo `<idioma>.po` en cada una de las dos carpetas, copiado de `es.po`.
+
+## Construir los paquetes
 
 ```bash
 scripts/build-deb.sh
 ```
 
-Genera `target/debian/hwpulse_<versión>_amd64.deb` con todos los componentes. Antes de instalarlo, quita la instalación de desarrollo (`scripts/dev-install.sh --uninstall`): los archivos de tu usuario tienen prioridad sobre los del sistema. Para revisar el servicio con privilegios sin D-Bus:
+Genera en `target/debian/` un `.deb` por componente ([ADR 0028](docs/adr/0028-packages.md)): `hwpulse-daemon`, `hwpulse-privd`, `hwpulse-cli`, `hwpulse-app`, `gnome-shell-extension-hwpulse` y `hwpulse`, que instala los demás. Antes de instalarlos, quita la instalación de desarrollo (`scripts/dev-install.sh --uninstall`): los archivos de tu usuario tienen prioridad sobre los del sistema.
+
+```bash
+sudo apt install ./target/debian/*.deb
+```
+
+Para revisar el servicio con privilegios sin D-Bus:
 
 ```bash
 sudo /usr/libexec/hwpulse/hwpulse-privd --dump
 ```
+
+La extensión sola, en el zip que aceptan extensions.gnome.org y `gnome-extensions install`:
+
+```bash
+scripts/pack-extension.sh
+```
+
+## Publicar una versión
+
+1. Sube la versión en `Cargo.toml` (`[workspace.package]`) y en `metadata.json` de la extensión (`version-name`); `scripts/check.sh` comprueba que coincidan.
+2. Crea y sube la etiqueta `v<versión>`.
+3. El flujo `release` compila los paquetes y el zip de la extensión y los deja en un borrador de versión en GitHub, con sus sumas SHA-256. Escribe sus notas y publícalo.
 
 ## Pruebas con datos reales
 

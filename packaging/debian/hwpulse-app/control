@@ -1,0 +1,13 @@
+Package: hwpulse-app
+Version: @VERSION@
+Architecture: @ARCH@
+Maintainer: NoeOnDev <105474616+NoeOnDev@users.noreply.github.com>
+Installed-Size: @INSTALLED_SIZE@
+Depends: @SHLIBS@, hwpulse-daemon (= @VERSION@)
+Section: utils
+Priority: optional
+Homepage: https://github.com/NoeOnDev/hwpulse
+Description: hardware monitor for the desktop - app
+ Desktop app of HwPulse (GTK 4 and libadwaita): an overview with one card
+ per component and a page for each, with live charts, history export,
+ alerts and the settings of Logitech peripherals.

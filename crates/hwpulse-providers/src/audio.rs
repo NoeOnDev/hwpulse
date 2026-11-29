@@ -14,6 +14,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use hwpulse_core::{Category, Tier, Unit, Value, sanitize_segment};
+use hwpulse_i18n::{tr, trf};
 use pipewire as pw;
 use pw::spa::param::ParamType;
 use pw::spa::pod::deserialize::PodDeserializer;
@@ -300,12 +301,12 @@ fn entries(state: &State) -> Vec<Entry> {
             }
             let is_default = default.as_deref() == Some(node.name.as_str());
             let label = if is_default {
-                format!("{} (predeterminada)", node.description)
+                trf("{} (default)", &[&node.description])
             } else {
                 node.description.clone()
             };
             let value = match node.volume {
-                _ if node.mute => Some(Value::Text("Silenciada".into())),
+                _ if node.mute => Some(Value::Text(tr("Muted").into())),
                 Some(volume) => Some(Value::Number(percent(volume))),
                 None => None,
             };
@@ -319,8 +320,8 @@ fn entries(state: &State) -> Vec<Entry> {
         }
     }
     for (class, id, label) in [
-        (Class::Playing, "playing", "Reproduciendo ahora"),
-        (Class::Recording, "recording", "Usando el micrófono"),
+        (Class::Playing, "playing", tr("Playing now")),
+        (Class::Recording, "recording", tr("Using the microphone")),
     ] {
         let mut apps: Vec<&str> = nodes
             .iter()
@@ -330,7 +331,7 @@ fn entries(state: &State) -> Vec<Entry> {
         apps.sort_unstable();
         apps.dedup();
         let value = if apps.is_empty() {
-            "Nada".to_owned()
+            tr("Nothing").to_owned()
         } else {
             apps.join(", ")
         };
@@ -421,7 +422,7 @@ mod tests {
         // 0.110592 = 0.48³ → 48 %.
         let crusher = list
             .iter()
-            .find(|e| e.label == "Crusher ANC 2 (predeterminada)")
+            .find(|e| e.label == "Crusher ANC 2 (default)")
             .unwrap();
         let Some(Value::Number(volume)) = crusher.value else {
             panic!("no volume")
@@ -429,10 +430,10 @@ mod tests {
         assert!((volume - 48.0).abs() < 0.01, "{volume}");
         assert_eq!(
             value(&list, "audio.output.alsa_output_speaker").as_deref(),
-            Some("Silenciada")
+            Some("Muted")
         );
         assert_eq!(value(&list, "audio.playing").as_deref(), Some("Brave"));
-        assert_eq!(value(&list, "audio.recording").as_deref(), Some("Nada"));
+        assert_eq!(value(&list, "audio.recording").as_deref(), Some("Nothing"));
     }
 
     #[test]

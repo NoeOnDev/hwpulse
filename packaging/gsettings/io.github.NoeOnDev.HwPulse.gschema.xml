@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<schemalist gettext-domain="hwpulse">
+  <schema id="io.github.NoeOnDev.HwPulse" path="/io/github/NoeOnDev/HwPulse/">
+    <key name="refresh-interval" type="u">
+      <range min="500" max="2000"/>
+      <default>500</default>
+      <summary>Update interval of the app, in milliseconds</summary>
+      <description>How often the visible page is updated: 500, 1000 or 2000 ms. With the battery saver of the daemon, the actual interval is twice as long.</description>
+    </key>
+  </schema>
+</schemalist>

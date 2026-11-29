@@ -17,6 +17,7 @@
 use std::time::Instant;
 
 use hwpulse_core::{Category, MetricDescriptor, Tier, Unit};
+use hwpulse_i18n::{mark, tr};
 
 use crate::runtime_pm::{Access, RuntimePm};
 use crate::sysfs::{CachedFile, list_dir, parse_sensor_file, read_trimmed};
@@ -83,16 +84,16 @@ impl AmdGpuProvider {
         let several = devices.len() > 1;
         for (number, device) in devices.iter().enumerate() {
             let gpu_id = format!("amd{number}");
-            // "Temperatura de la GPU" alone is ambiguous with two of them.
+            // "GPU temperature" alone is ambiguous with two of them.
             let suffix = if several {
                 format!(" (AMD {})", number + 1)
             } else {
                 String::new()
             };
-            let mut add = |field: &str, label: &str, unit: Unit| {
+            let mut add = |field: &str, label: &'static str, unit: Unit| {
                 let m = descriptor(
                     &["gpu", &gpu_id, field],
-                    format!("{label}{suffix}"),
+                    format!("{}{suffix}", tr(label)),
                     unit,
                     Category::Gpu,
                     Tier::Fast,
@@ -102,7 +103,7 @@ impl AmdGpuProvider {
             };
 
             let runtime = RuntimePm::open(device)
-                .map(|pm| (add("state", "Estado de energía de la GPU", Unit::None), pm));
+                .map(|pm| (add("state", mark("GPU power state"), Unit::None), pm));
             let mut fields = Vec::new();
             let mut usage = None;
             for source in sources(device) {
@@ -138,17 +139,27 @@ impl AmdGpuProvider {
 
 /// Files of the PCI device directory: `(field, label, unit, file)`.
 const DEVICE_FILES: [(&str, &str, Unit, &str); 4] = [
-    ("usage", "Uso de la GPU", Unit::Percent, "gpu_busy_percent"),
+    (
+        "usage",
+        mark("GPU usage"),
+        Unit::Percent,
+        "gpu_busy_percent",
+    ),
     (
         "mem_bus",
-        "Uso del bus de memoria",
+        mark("Memory bus usage"),
         Unit::Percent,
         "mem_busy_percent",
     ),
-    ("vram_used", "VRAM usada", Unit::Bytes, "mem_info_vram_used"),
+    (
+        "vram_used",
+        mark("Used VRAM"),
+        Unit::Bytes,
+        "mem_info_vram_used",
+    ),
     (
         "vram_total",
-        "VRAM total",
+        mark("Total VRAM"),
         Unit::Bytes,
         "mem_info_vram_total",
     ),
@@ -192,23 +203,23 @@ fn hwmon_sources(hwmon: &std::path::Path) -> Vec<Source<'static>> {
         };
         let label = read_trimmed(&hwmon.join(format!("{kind}{number}_label"))).unwrap_or_default();
         let (field, text, unit, scale) = match (kind, label.as_str()) {
-            ("temp", "edge") => ("temp", "Temperatura de la GPU", Unit::Celsius, 0.001),
+            ("temp", "edge") => ("temp", mark("GPU temperature"), Unit::Celsius, 0.001),
             ("temp", "junction") => (
                 "temp_junction",
-                "Temperatura del punto más caliente",
+                mark("Hotspot temperature"),
                 Unit::Celsius,
                 0.001,
             ),
-            ("temp", "mem") => ("temp_mem", "Temperatura de la VRAM", Unit::Celsius, 0.001),
+            ("temp", "mem") => ("temp_mem", mark("VRAM temperature"), Unit::Celsius, 0.001),
             ("freq", "sclk") => (
                 "clock_graphics",
-                "Frecuencia del núcleo",
+                mark("Core frequency"),
                 Unit::Megahertz,
                 1e-6,
             ),
             ("freq", "mclk") => (
                 "clock_memory",
-                "Frecuencia de la memoria",
+                mark("Memory frequency"),
                 Unit::Megahertz,
                 1e-6,
             ),
@@ -230,7 +241,7 @@ fn hwmon_sources(hwmon: &std::path::Path) -> Vec<Source<'static>> {
     if let Some(path) = power {
         list.push(Source {
             field: "power",
-            label: "Consumo de la GPU",
+            label: mark("GPU power"),
             unit: Unit::Watts,
             path,
             scale: 1e-6,
@@ -238,14 +249,14 @@ fn hwmon_sources(hwmon: &std::path::Path) -> Vec<Source<'static>> {
     }
     list.push(Source {
         field: "power_limit",
-        label: "Límite de consumo",
+        label: mark("Power limit"),
         unit: Unit::Watts,
         path: hwmon.join("power1_cap"),
         scale: 1e-6,
     });
     list.push(Source {
         field: "fan",
-        label: "Ventilador de la GPU",
+        label: mark("GPU fan"),
         unit: Unit::Rpm,
         path: hwmon.join("fan1_input"),
         scale: 1.0,
@@ -366,10 +377,7 @@ mod tests {
                 "gpu.amd1.fan",
             ]
         );
-        assert_eq!(
-            provider.metrics()[13].label,
-            "Temperatura del punto más caliente (AMD 2)"
-        );
+        assert_eq!(provider.metrics()[13].label, "Hotspot temperature (AMD 2)");
     }
 
     #[test]

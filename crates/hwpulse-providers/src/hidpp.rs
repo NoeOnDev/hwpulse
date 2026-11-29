@@ -22,6 +22,8 @@ use std::io::{Read, Write};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use hwpulse_i18n::{tr, trc, trf};
+
 /// Long HID++ report: id, device index, feature index, function/sw id, 16
 /// parameter bytes.
 const LONG_REPORT: u8 = 0x11;
@@ -341,10 +343,10 @@ pub(crate) fn parse_report_rate(reply: &[u8]) -> Option<u16> {
 pub(crate) fn describe_onboard(mode: &[u8], profile: Option<&[u8]>) -> Option<String> {
     match *mode.first()? {
         1 => Some(match profile.and_then(|p| p.get(1)) {
-            Some(n) if *n > 0 => format!("Activos (perfil {n})"),
-            _ => "Activos".to_owned(),
+            Some(n) if *n > 0 => trf("Active (profile {})", &[n]),
+            _ => trc("onboard profiles", "Active").to_owned(),
         }),
-        2 => Some("Desactivados: mandan los ajustes del equipo".to_owned()),
+        2 => Some(tr("Disabled: the settings of the computer apply").to_owned()),
         _ => None,
     }
 }
@@ -373,39 +375,41 @@ pub(crate) fn parse_dpi(reply: &[u8]) -> Option<u16> {
     (dpi > 0).then_some(dpi)
 }
 
-/// `SMART_SHIFT_ENHANCED` function 1 reply → Spanish description.
+/// `SMART_SHIFT_ENHANCED` function 1 reply → description.
 pub(crate) fn describe_smart_shift(reply: &[u8]) -> Option<String> {
     let mode = match reply.first()? {
-        1 => "Giro libre",
-        2 => "Carraca",
+        1 => tr("Free spin"),
+        2 => tr("Ratchet"),
         _ => return None,
     };
     let mut text = mode.to_owned();
     match reply.get(1) {
         Some(255) => {}
-        Some(0) | None => text.push_str(", SmartShift desactivado"),
+        Some(0) | None => {
+            let _ = write!(text, ", {}", tr("SmartShift off"));
+        }
         Some(threshold) => {
-            let _ = write!(text, ", libre desde la velocidad {threshold}");
+            let _ = write!(text, ", {}", trf("free from speed {}", &[threshold]));
         }
     }
     if let Some(torque) = reply.get(2).filter(|t| **t > 0) {
-        let _ = write!(text, ", fuerza {torque} %");
+        let _ = write!(text, ", {}", trf("force {} %", &[torque]));
     }
     Some(text)
 }
 
-/// `HIRES_WHEEL` function 1 reply → Spanish description.
+/// `HIRES_WHEEL` function 1 reply → description.
 pub(crate) fn describe_wheel(reply: &[u8]) -> Option<String> {
     let flags = *reply.first()?;
     let resolution = if flags & 0x02 != 0 {
-        "Alta resolución"
+        tr("High resolution")
     } else {
-        "Resolución normal"
+        tr("Normal resolution")
     };
     let direction = if flags & 0x04 != 0 {
-        "sentido invertido"
+        tr("inverted direction")
     } else {
-        "sentido normal"
+        tr("normal direction")
     };
     Some(format!("{resolution}, {direction}"))
 }
@@ -416,17 +420,17 @@ pub(crate) fn parse_haptic(reply: &[u8]) -> Option<u8> {
     Some(if enabled { *reply.get(1)? } else { 0 })
 }
 
-/// `BACKLIGHT2` function 0 reply → Spanish description.
+/// `BACKLIGHT2` function 0 reply → description.
 pub(crate) fn describe_backlight(reply: &[u8]) -> Option<String> {
     let (enabled, options) = (*reply.first()?, *reply.get(1)?);
     if enabled == 0 {
-        return Some("Desactivada".to_owned());
+        return Some(trc("backlight", "Off").to_owned());
     }
     let level = reply.get(5).copied().unwrap_or(0);
     Some(match (options >> 3) & 0x03 {
-        1 => format!("Automática, nivel {level}"),
-        2 => format!("Manual, nivel {level}"),
-        _ => format!("Activada, nivel {level}"),
+        1 => trf("Automatic, level {}", &[&level]),
+        2 => trf("Manual, level {}", &[&level]),
+        _ => trf("On, level {}", &[&level]),
     })
 }
 
@@ -529,21 +533,21 @@ mod tests {
         assert_eq!(parse_dpi(&[0, 0x03, 0xE8, 0x03, 0xE8]), Some(1000));
         assert_eq!(
             describe_smart_shift(&[2, 12, 75]).as_deref(),
-            Some("Carraca, libre desde la velocidad 12, fuerza 75 %")
+            Some("Ratchet, free from speed 12, force 75 %")
         );
         assert_eq!(
             describe_wheel(&[0x03]).as_deref(),
-            Some("Alta resolución, sentido normal")
+            Some("High resolution, normal direction")
         );
         assert_eq!(parse_haptic(&[0x01, 60]), Some(60));
         assert_eq!(parse_haptic(&[0x00, 50]), Some(0));
         assert_eq!(
             describe_backlight(&[1, 0x08, 0x38, 0, 0, 4]).as_deref(),
-            Some("Automática, nivel 4")
+            Some("Automatic, level 4")
         );
         assert_eq!(
             describe_backlight(&[0, 0, 0, 0, 0, 0]).as_deref(),
-            Some("Desactivada")
+            Some("Off")
         );
         assert_eq!(parse_host(&[3, 0]), Some((1, 3)));
         // G304: 200–12000 DPI every 50; 125, 250, 500 and 1000 Hz.
@@ -565,11 +569,11 @@ mod tests {
         assert_eq!(parse_report_rate(&[0x08]), Some(125));
         assert_eq!(
             describe_onboard(&[0x01, 0], Some(&[0x00, 0x01])).as_deref(),
-            Some("Activos (perfil 1)")
+            Some("Active (profile 1)")
         );
         assert_eq!(
             describe_onboard(&[0x02], None).as_deref(),
-            Some("Desactivados: mandan los ajustes del equipo")
+            Some("Disabled: the settings of the computer apply")
         );
     }
 }

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # HwPulse privileged service: read-only RAPL power, i915 PMU engine usage and
 # DMI memory modules on the system bus. Started on demand by D-Bus activation
-# (packaging/dbus/dev.hwpulse.Privileged.service); exits after a minute idle.
+# (packaging/dbus/io.github.NoeOnDev.HwPulse.Privileged.service); exits after a minute idle.
 # See docs/adr/0003-privilege-model.md. Check the hardening with:
 #   systemd-analyze security hwpulse-privd.service
 
@@ -10,7 +10,7 @@ Description=HwPulse privileged hardware reader
 
 [Service]
 Type=dbus
-BusName=dev.hwpulse.Privileged
+BusName=io.github.NoeOnDev.HwPulse.Privileged
 ExecStart=@LIBEXECDIR@/hwpulse-privd
 User=hwpulse
 Group=hwpulse

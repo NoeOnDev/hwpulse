@@ -6,7 +6,7 @@ Monitor de hardware para Linux/GNOME: lo esencial en la barra superior y todo el
 
 ## Instalar
 
-Probado en Ubuntu 24.04 y Zorin OS 18 (GNOME 46). Hacen falta Rust (con `rustup`), las librerías de desarrollo y `cargo-deb`; la lista exacta está en [CONTRIBUTING.md](CONTRIBUTING.md#requisitos).
+Probado en Ubuntu 24.04 y Zorin OS 18 (GNOME 46). Hacen falta Rust (con `rustup`) y las librerías de desarrollo; la lista exacta está en [CONTRIBUTING.md](CONTRIBUTING.md#requisitos).
 
 ```bash
 git clone https://github.com/NoeOnDev/hwpulse.git && cd hwpulse
@@ -17,13 +17,31 @@ scripts/build-deb.sh
 ```
 
 ```bash
-sudo apt install ./target/debian/hwpulse_0.1.0-1_amd64.deb
+sudo apt install ./target/debian/*.deb
 ```
 
-Es la única vez que se pide la contraseña. Después, recarga GNOME Shell (Alt+F2, `r`, Enter en X11) y activa la extensión si no lo estaba:
+Es la única vez que se pide la contraseña. Después, cierra la sesión y vuelve a entrar (en X11 basta Alt+F2, `r`, Enter) y activa la extensión si no lo estaba:
 
 ```bash
-gnome-extensions enable hwpulse@hwpulse.dev
+gnome-extensions enable hwpulse@noeondev.github.io
+```
+
+### Solo una parte
+
+Cada componente tiene su paquete; todos necesitan `hwpulse-daemon`, que `apt` instala con ellos.
+
+| Quiero | Paquetes |
+|---|---|
+| Todo | `hwpulse` |
+| Solo el indicador de la barra | `gnome-shell-extension-hwpulse` |
+| Solo la app | `hwpulse-app` |
+| Solo la terminal | `hwpulse-cli` |
+| Sin el servicio con privilegios | cualquiera de los anteriores con `--no-install-recommends` |
+
+Por ejemplo, solo la terminal:
+
+```bash
+sudo apt install ./target/debian/hwpulse-daemon_*.deb ./target/debian/hwpulse-privd_*.deb ./target/debian/hwpulse-cli_*.deb
 ```
 
 ## La barra y su menú
@@ -45,7 +63,7 @@ hwpulse watch
 La primera vez hay que recargar GNOME Shell (Alt+F2, `r`, Enter en X11) y activar la extensión:
 
 ```bash
-gnome-extensions enable hwpulse@hwpulse.dev
+gnome-extensions enable hwpulse@noeondev.github.io
 ```
 
 La app aparece en el menú de aplicaciones como **HwPulse**, y también se abre desde el menú de la barra. Su Resumen tiene una tarjeta por componente que lleva a su página; las gráficas muestran los últimos 2 minutos, con su escala a la derecha, y al pasar el cursor, el valor de cada momento; las baterías se ven como medidores.
@@ -70,13 +88,15 @@ La app aparece en el menú de aplicaciones como **HwPulse**, y también se abre 
 
 ## Componentes
 
-| Componente | Qué hace |
-|---|---|
-| `hwpulsed` | Daemon de usuario: lee el hardware y lo sirve por D-Bus |
-| `hwpulse-privd` | Servicio de sistema opcional para los datos que necesitan privilegios |
-| `hwpulse` | Cliente de terminal |
-| `hwpulse-app` | App de escritorio (GTK4 + libadwaita) |
-| Extensión GNOME | Indicador en la barra superior |
+| Componente | Paquete | Qué hace |
+|---|---|---|
+| `hwpulsed` | `hwpulse-daemon` | Daemon de usuario: lee el hardware y lo sirve por D-Bus |
+| `hwpulse-privd` | `hwpulse-privd` | Servicio de sistema opcional para los datos que necesitan privilegios |
+| `hwpulse` | `hwpulse-cli` | Cliente de terminal |
+| `hwpulse-app` | `hwpulse-app` | App de escritorio (GTK4 + libadwaita) |
+| Extensión GNOME | `gnome-shell-extension-hwpulse` | Indicador en la barra superior |
+
+La interfaz está en inglés y en español; sigue el idioma de la sesión.
 
 ## Documentación
 

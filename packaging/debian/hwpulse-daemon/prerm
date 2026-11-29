@@ -1,0 +1,15 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -e
+
+# On removal (not on upgrade, where postinst restarts it) stop the daemon in
+# the running user sessions: it would go on from a binary that is gone.
+if [ "$1" = "remove" ] && [ -d /run/systemd/system ]; then
+    for unit in $(systemctl --no-legend --plain list-units 'user@*.service' 2>/dev/null | awk '{print $1}'); do
+        uid="${unit#user@}"
+        uid="${uid%.service}"
+        systemctl --user --machine="$uid@" stop hwpulsed.service >/dev/null 2>&1 || true
+    done
+fi
+
+exit 0

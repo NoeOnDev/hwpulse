@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Name=HwPulse
+GenericName=Hardware monitor
+GenericName[es]=Monitor de hardware
+Comment=Temperatures, usage, power and batteries of your hardware in real time
+Comment[es]=Temperaturas, uso, consumo y baterías de tu hardware en tiempo real
+Exec=@BINDIR@/hwpulse-app
+Icon=utilities-system-monitor
+Terminal=false
+Categories=System;Monitor;GTK;
+Keywords=hardware;temperature;cpu;gpu;ram;ssd;sensors;battery;fan;
+Keywords[es]=hardware;temperatura;cpu;gpu;ram;ssd;sensores;batería;ventilador;
+StartupNotify=true
+StartupWMClass=io.github.NoeOnDev.HwPulse

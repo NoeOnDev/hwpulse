@@ -11,6 +11,7 @@ use clap::{Parser, Subcommand, ValueEnum};
 use futures_util::StreamExt;
 use hwpulse_core::export::{Format, Series};
 use hwpulse_core::{Unit, Value, pattern_matches};
+use hwpulse_i18n::{tr, trc, trf};
 use hwpulse_proto::{DaemonProxy, MetricInfo, value_from_variant};
 use tokio::signal::unix::{SignalKind, signal};
 
@@ -150,23 +151,25 @@ const OVERVIEW: [&str; 14] = [
 ];
 
 fn main() -> anyhow::Result<()> {
+    // What is printed for people is in their language; the help that clap
+    // writes and the exported data are not translated.
+    hwpulse_i18n::init();
     let cli = Cli::parse();
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
-        .context("cannot start the Tokio runtime")?
+        .context(tr("cannot start the Tokio runtime"))?
         .block_on(run(cli.command))
 }
 
 async fn run(command: Command) -> anyhow::Result<()> {
     let connection = zbus::Connection::session()
         .await
-        .context("cannot reach the session bus")?;
+        .context(tr("cannot reach the session bus"))?;
     let daemon = DaemonProxy::new(&connection).await?;
-    let metrics = daemon
-        .list_metrics()
-        .await
-        .context("the HwPulse daemon is not running (start it with `hwpulsed`)")?;
+    let metrics = daemon.list_metrics().await.context(tr(
+        "the HwPulse daemon is not running (start it with `hwpulsed`)",
+    ))?;
     let mut out = BufWriter::new(io::stdout().lock());
 
     match command {
@@ -187,19 +190,7 @@ async fn run(command: Command) -> anyhow::Result<()> {
             watch(&daemon, &metrics, &patterns, interval).await?;
             return Ok(());
         }
-        Command::Stats => {
-            writeln!(
-                out,
-                "{:<10} {:<7} {:>7} {:>9} {:>10} {:>10}",
-                "PROVIDER", "TIER", "METRICS", "READS", "AVG (µs)", "MAX (µs)"
-            )?;
-            for (name, tier, count, reads, avg, max) in daemon.get_provider_stats().await? {
-                writeln!(
-                    out,
-                    "{name:<10} {tier:<7} {count:>7} {reads:>9} {avg:>10} {max:>10}"
-                )?;
-            }
-        }
+        Command::Stats => print_stats(&mut out, &daemon).await?,
         Command::Export {
             patterns,
             seconds,
@@ -213,14 +204,15 @@ async fn run(command: Command) -> anyhow::Result<()> {
             let text = export(&daemon, &metrics, &patterns, seconds, format).await?;
             match output {
                 Some(path) => std::fs::write(&path, text)
-                    .with_context(|| format!("cannot write {}", path.display()))?,
+                    .with_context(|| trf("cannot write {}", &[&path.display()]))?,
                 None => out.write_all(text.as_bytes())?,
             }
         }
         Command::Power { saver } => power(&mut out, &daemon, saver).await?,
         Command::Selftest { disk } => {
             daemon.start_self_test(&disk).await?;
-            writeln!(out, "Self-test started on {disk}; it takes a few minutes.")?;
+            let started = trf("Self-test started on {}; it takes a few minutes.", &[&disk]);
+            writeln!(out, "{started}")?;
         }
         Command::Peripherals { action } => {
             if let Some(PeripheralAction::Set { device, key, value }) = action {
@@ -240,7 +232,13 @@ async fn run(command: Command) -> anyhow::Result<()> {
         } => {
             let rules = daemon.list_alert_rules().await?;
             let Some(current) = rules.iter().find(|r| r.0 == rule) else {
-                bail!("unknown rule {rule:?}; see `hwpulse alerts`");
+                bail!(
+                    "{}",
+                    trf(
+                        "unknown rule {}; see `hwpulse alerts`",
+                        &[&format_args!("{rule:?}")]
+                    )
+                );
             };
             let enabled = if off { false } else { on || current.2 };
             daemon
@@ -250,6 +248,33 @@ async fn run(command: Command) -> anyhow::Result<()> {
         }
     }
     out.flush()?;
+    Ok(())
+}
+
+async fn print_stats(out: &mut impl Write, daemon: &DaemonProxy<'_>) -> anyhow::Result<()> {
+    let headers = [
+        tr("PROVIDER"),
+        tr("TIER"),
+        tr("METRICS"),
+        tr("READS"),
+        tr("AVG (µs)"),
+        tr("MAX (µs)"),
+    ];
+    let [name_w, tier_w, count_w, reads_w, avg_w, max_w] =
+        column_widths(headers, [10, 7, 7, 9, 10, 10]);
+    let [name, tier, count, reads, avg, max] = headers;
+    writeln!(
+        out,
+        "{name:<name_w$} {tier:<tier_w$} {count:>count_w$} {reads:>reads_w$} \
+         {avg:>avg_w$} {max:>max_w$}"
+    )?;
+    for (name, tier, count, reads, avg, max) in daemon.get_provider_stats().await? {
+        writeln!(
+            out,
+            "{name:<name_w$} {tier:<tier_w$} {count:>count_w$} {reads:>reads_w$} \
+             {avg:>avg_w$} {max:>max_w$}"
+        )?;
+    }
     Ok(())
 }
 
@@ -264,21 +289,37 @@ async fn power(
             .await?;
     }
     let (on_battery, saver, power_saver) = daemon.get_power_state().await?;
-    let source = if on_battery { "battery" } else { "mains" };
-    let profile = if power_saver {
-        "power saver"
+    let source = if on_battery {
+        tr("battery")
     } else {
-        "not power saver"
+        tr("mains")
+    };
+    let profile = if power_saver {
+        tr("power saver")
+    } else {
+        tr("not power saver")
     };
     let effect = if saver && (on_battery || power_saver) {
-        "intervals doubled"
+        tr("intervals doubled")
     } else {
-        "normal intervals"
+        tr("normal intervals")
     };
-    let saver = if saver { "on" } else { "off" };
-    writeln!(out, "power source:  {source}")?;
-    writeln!(out, "power profile: {profile}")?;
-    writeln!(out, "battery saver: {saver} ({effect})")?;
+    let saver = if saver {
+        trc("battery saver", "on")
+    } else {
+        trc("battery saver", "off")
+    };
+    let rows = [
+        (tr("power source:"), source.to_owned()),
+        (tr("power profile:"), profile.to_owned()),
+        (tr("battery saver:"), format!("{saver} ({effect})")),
+    ];
+    // The values line up whatever the length of the translated names.
+    let width = rows.iter().map(|(name, _)| char_width(name)).max();
+    let width = width.unwrap_or(0);
+    for (name, value) in rows {
+        writeln!(out, "{name:<width$} {value}")?;
+    }
     Ok(())
 }
 
@@ -300,8 +341,12 @@ async fn export(
     }
     if histories.is_empty() {
         bail!(
-            "no history for {patterns:?}: the daemon only keeps samples of \
-             metrics a client has read recently"
+            "{}",
+            trf(
+                "no history for {}: the daemon only keeps samples of metrics a \
+                 client has read recently",
+                &[&format_args!("{patterns:?}")]
+            )
         );
     }
     let series: Vec<Series<'_>> = histories
@@ -319,7 +364,11 @@ async fn export(
 async fn print_peripherals(out: &mut impl Write, daemon: &DaemonProxy<'_>) -> anyhow::Result<()> {
     let settings = daemon.list_peripheral_settings().await?;
     if settings.is_empty() {
-        writeln!(out, "No Logitech device with changeable settings.")?;
+        writeln!(
+            out,
+            "{}",
+            tr("No Logitech device with changeable settings.")
+        )?;
     }
     let mut last_device = String::new();
     for (device, name, key, _label, kind, value, min, max, step, choices, locked, _note) in settings
@@ -329,14 +378,15 @@ async fn print_peripherals(out: &mut impl Write, daemon: &DaemonProxy<'_>) -> an
             last_device = device;
         }
         let accepted = match kind.as_str() {
-            "number" => format!("{min}..{max} step {step}"),
+            "number" => trf("{}..{} step {}", &[&min, &max, &step]),
             "choice" => choices.join(" | "),
+            // The values to type, not words: as the daemon takes them.
             _ => "true | false".to_owned(),
         };
         let lock = if locked.is_empty() {
             String::new()
         } else {
-            format!("  (locked: {locked})")
+            format!("  ({})", trf("locked: {}", &[&locked]))
         };
         writeln!(out, "  {key:<22} {value:<10} [{accepted}]{lock}")?;
     }
@@ -344,10 +394,13 @@ async fn print_peripherals(out: &mut impl Write, daemon: &DaemonProxy<'_>) -> an
 }
 
 async fn print_alerts(out: &mut impl Write, daemon: &DaemonProxy<'_>) -> anyhow::Result<()> {
+    let headers = [tr("ID"), tr("ON"), tr("THRESHOLD"), tr("DEFAULT")];
+    let [id_w, on_w, threshold_w, default_w] = column_widths(headers, [20, 4, 10, 10]);
+    let [id, on, threshold, default] = headers;
     writeln!(
         out,
-        "{:<20} {:<4} {:>10} {:>10}  RULE",
-        "ID", "ON", "THRESHOLD", "DEFAULT"
+        "{id:<id_w$} {on:<on_w$} {threshold:>threshold_w$} {default:>default_w$}  {}",
+        tr("RULE")
     )?;
     for (id, label, enabled, passive, unit, threshold, default, ..) in
         daemon.list_alert_rules().await?
@@ -358,24 +411,26 @@ async fn print_alerts(out: &mut impl Write, daemon: &DaemonProxy<'_>) -> anyhow:
         } else {
             (unit.format(threshold), unit.format(default))
         };
-        let on = if enabled { "yes" } else { "no" };
+        let on = if enabled { tr("yes") } else { tr("no") };
         let note = if passive {
-            " (only while another client reads it)"
+            format!(" ({})", tr("only while another client reads it"))
         } else {
-            ""
+            String::new()
         };
         writeln!(
             out,
-            "{id:<20} {on:<4} {threshold:>10} {default:>10}  {label}{note}"
+            "{id:<id_w$} {on:<on_w$} {threshold:>threshold_w$} {default:>default_w$}  \
+             {label}{note}"
         )?;
     }
     let active = daemon.get_active_alerts().await?;
     writeln!(out)?;
     if active.is_empty() {
-        writeln!(out, "No active alerts.")?;
+        writeln!(out, "{}", tr("No active alerts."))?;
     }
     for (rule, metric, text) in active {
-        writeln!(out, "ACTIVE {rule}: {text}   \x1b[2m{metric}\x1b[0m")?;
+        let active = tr("ACTIVE");
+        writeln!(out, "{active} {rule}: {text}   \x1b[2m{metric}\x1b[0m")?;
     }
     Ok(())
 }
@@ -414,7 +469,8 @@ async fn watch(
                 let mut out = BufWriter::new(io::stdout().lock());
                 // Clear the screen and move to the top-left corner.
                 write!(out, "\x1b[2J\x1b[H")?;
-                writeln!(out, "HwPulse · cada {interval} ms · Ctrl+C para salir\n")?;
+                let heading = trf("HwPulse · every {} ms · Ctrl+C to quit", &[&interval]);
+                writeln!(out, "{heading}\n")?;
                 print_values(&mut out, &selected, &args.values)?;
                 out.flush()?;
             }
@@ -422,17 +478,29 @@ async fn watch(
             _ = terminate.recv() => break,
             () = tokio::time::sleep(quiet), if !silent => {
                 silent = true;
-                writeln!(
-                    io::stderr(),
-                    "Sin datos del daemon desde hace {} s (¿pantalla bloqueada?); esperando…",
-                    quiet.as_secs()
-                )?;
+                let waiting = trf(
+                    "No data from the daemon for {} s (screen locked?); waiting…",
+                    &[&quiet.as_secs()],
+                );
+                writeln!(io::stderr(), "{waiting}")?;
             }
         }
     }
     // The daemon also drops it when we disconnect; this is just tidy.
     daemon.unsubscribe(subscription).await.ok();
     Ok(())
+}
+
+/// How many columns a text takes: its characters, as the padding of
+/// `format!` counts them (bytes would misplace accented headers).
+fn char_width(text: &str) -> usize {
+    text.chars().count()
+}
+
+/// The width of each column of a table: the usual one, or more when the
+/// translated header needs it.
+fn column_widths<const N: usize>(headers: [&str; N], usual: [usize; N]) -> [usize; N] {
+    std::array::from_fn(|column| char_width(headers[column]).max(usual[column]))
 }
 
 /// Metrics matching any pattern (all of them when there is none), in the
@@ -457,8 +525,14 @@ fn select_reporting<'a>(
         .iter()
         .filter(|p| !metrics.iter().any(|m| pattern_matches(p, &m.0)))
         .map(|p| match suggestion(p, metrics) {
-            Some(fix) => format!("no metric matches {p:?}; did you mean {fix:?}?"),
-            None => format!("no metric matches {p:?}; `hwpulse list` shows them all"),
+            Some(fix) => trf(
+                "no metric matches {}; did you mean {}?",
+                &[&format_args!("{p:?}"), &format_args!("{fix:?}")],
+            ),
+            None => trf(
+                "no metric matches {}; `hwpulse list` shows them all",
+                &[&format_args!("{p:?}")],
+            ),
         })
         .collect();
     if selected.is_empty() && !unmatched.is_empty() {
@@ -592,6 +666,15 @@ mod tests {
         assert_eq!(suggest("cpu.package.temperature"), None);
         assert_eq!(suggest("sensors.*"), None);
         assert_eq!(suggest("*.nothing"), None);
+    }
+
+    #[test]
+    fn columns_grow_for_longer_translated_headers() {
+        // English headers keep the usual widths.
+        assert_eq!(column_widths(["ID", "ON"], [20, 4]), [20, 4]);
+        // Counted in characters, not bytes: "MÉTRICAS" is 8 wide, not 9.
+        assert_eq!(column_widths(["MÉTRICAS", "ACTIVA"], [7, 4]), [8, 6]);
+        assert_eq!(column_widths(["MÁX. (µs)"], [10]), [10]);
     }
 
     #[test]

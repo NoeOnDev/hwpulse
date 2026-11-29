@@ -29,6 +29,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use hwpulse_core::{Category, Tier, sanitize_segment};
+use hwpulse_i18n::{tr, trc, trf};
 use rustix::event::{EventfdFlags, PollFd, PollFlags, Timespec};
 use tokio::sync::{Notify, oneshot};
 
@@ -433,9 +434,9 @@ fn connection_text(bus: &str, parent: &str) -> String {
         "C548" => "Bolt",
         "C539" | "C53A" | "C53D" | "C53F" | "C541" | "C545" | "C547" | "C54D" => "Lightspeed",
         "C52F" | "C531" | "C534" | "C542" => "Nano",
-        _ => return "Receptor USB de Logitech".to_owned(),
+        _ => return tr("Logitech USB receiver").to_owned(),
     };
-    format!("Receptor {kind} (USB)")
+    trf("{} receiver (USB)", &[&kind])
 }
 
 /// Reads everything HwPulse shows about one device; `None` if it does not
@@ -448,9 +449,9 @@ fn read_device(device: &mut Device, connection: &str) -> Option<(Vec<Entry>, Vec
         name,
         list: Vec::new(),
     };
-    sink.text("connection", "conexión", connection.to_owned());
+    sink.text("connection", tr("connection"), connection.to_owned());
     if let Some(firmware) = device.firmware() {
-        sink.text("firmware", "firmware", firmware);
+        sink.text("firmware", tr("firmware"), firmware);
     }
     read_pointer(device, &mut sink);
     read_keyboard(device, &mut sink);
@@ -483,21 +484,21 @@ fn read_pointer(device: &mut Device, sink: &mut Sink) {
         .as_deref()
         .and_then(hidpp::parse_dpi)
     {
-        sink.text("dpi", "sensibilidad", format!("{dpi} DPI"));
+        sink.text("dpi", tr("sensitivity"), format!("{dpi} DPI"));
     }
     if let Some(hz) = device
         .feature_call(feature::REPORT_RATE, 1, &[])
         .as_deref()
         .and_then(hidpp::parse_report_rate)
     {
-        sink.text("report_rate", "tasa de sondeo", format!("{hz} Hz"));
+        sink.text("report_rate", tr("polling rate"), format!("{hz} Hz"));
     }
     if let Some(index) = device.feature(feature::ONBOARD_PROFILES)
         && let Some(mode) = device.call(index, 2, &[])
     {
         let profile = device.call(index, 4, &[]);
         if let Some(state) = hidpp::describe_onboard(&mode, profile.as_deref()) {
-            sink.text("onboard_profiles", "perfiles internos", state);
+            sink.text("onboard_profiles", tr("onboard profiles"), state);
         }
     }
     if let Some(shift) = device
@@ -505,14 +506,14 @@ fn read_pointer(device: &mut Device, sink: &mut Sink) {
         .as_deref()
         .and_then(hidpp::describe_smart_shift)
     {
-        sink.text("smartshift", "rueda (SmartShift)", shift);
+        sink.text("smartshift", tr("wheel (SmartShift)"), shift);
     }
     if let Some(wheel) = device
         .feature_call(feature::HIRES_WHEEL, 1, &[])
         .as_deref()
         .and_then(hidpp::describe_wheel)
     {
-        sink.text("scrolling", "desplazamiento", wheel);
+        sink.text("scrolling", tr("scrolling"), wheel);
     }
     if let Some(haptic) = device
         .feature_call(feature::HAPTIC, 1, &[])
@@ -520,11 +521,11 @@ fn read_pointer(device: &mut Device, sink: &mut Sink) {
         .and_then(hidpp::parse_haptic)
     {
         let value = if haptic == 0 {
-            "Desactivada".to_owned()
+            trc("haptic feedback", "Off").to_owned()
         } else {
             format!("{haptic} %")
         };
-        sink.text("haptic", "respuesta háptica", value);
+        sink.text("haptic", tr("haptic feedback"), value);
     }
 }
 
@@ -535,7 +536,7 @@ fn read_keyboard(device: &mut Device, sink: &mut Sink) {
         .as_deref()
         .and_then(hidpp::describe_backlight)
     {
-        sink.text("backlight", "retroiluminación", light);
+        sink.text("backlight", tr("backlight"), light);
     }
     let host = device
         .feature_call(feature::CHANGE_HOST, 0, &[])
@@ -544,8 +545,8 @@ fn read_keyboard(device: &mut Device, sink: &mut Sink) {
     if let Some((current, count)) = host {
         sink.text(
             "channel",
-            "canal Easy-Switch",
-            format!("{current} de {count}"),
+            tr("Easy-Switch channel"),
+            trf("{} of {}", &[&current, &count]),
         );
         // The Fn setting is stored per host channel.
         if let Some(reply) =
@@ -553,11 +554,11 @@ fn read_keyboard(device: &mut Device, sink: &mut Sink) {
             && let Some(inverted) = reply.get(1)
         {
             let value = if *inverted == 1 {
-                "Funciones especiales (Fn para F1–F12)"
+                tr("Special functions (Fn for F1–F12)")
             } else {
-                "F1–F12 (Fn para funciones especiales)"
+                tr("F1–F12 (Fn for special functions)")
             };
-            sink.text("fn_keys", "teclas F1–F12", value.to_owned());
+            sink.text("fn_keys", tr("F1–F12 keys"), value.to_owned());
         }
     }
     if let Some(hosts) = device.host_names().filter(|h| !h.is_empty()) {
@@ -566,7 +567,7 @@ fn read_keyboard(device: &mut Device, sink: &mut Sink) {
             .enumerate()
             .map(|(i, h)| format!("{}: {h}", i + 1))
             .collect();
-        sink.text("hosts", "equipos emparejados", joined.join(" · "));
+        sink.text("hosts", tr("paired computers"), joined.join(" · "));
     }
 }
 
@@ -579,19 +580,19 @@ mod tests {
         assert_eq!(connection_text("0005", "hci0"), "Bluetooth");
         assert_eq!(
             connection_text("0003", "0003:046D:C53F.0007"),
-            "Receptor Lightspeed (USB)"
+            "Lightspeed receiver (USB)"
         );
         assert_eq!(
             connection_text("0003", "0003:046D:C548.0002"),
-            "Receptor Bolt (USB)"
+            "Bolt receiver (USB)"
         );
         assert_eq!(
             connection_text("0003", "0003:046D:C52B.0001"),
-            "Receptor Unifying (USB)"
+            "Unifying receiver (USB)"
         );
         assert_eq!(
             connection_text("0003", "0003:046D:C999.0001"),
-            "Receptor USB de Logitech"
+            "Logitech USB receiver"
         );
     }
 

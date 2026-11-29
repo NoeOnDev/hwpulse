@@ -7,6 +7,7 @@
 use std::time::Instant;
 
 use hwpulse_core::{Category, MetricDescriptor, Tier, Unit};
+use hwpulse_i18n::{tr, trf};
 
 use crate::sysfs::{CachedFile, read_trimmed};
 use crate::{ProviderError, Readings, SysRoot, any_wanted, descriptor, is_wanted};
@@ -53,12 +54,12 @@ impl DiskProvider {
             .filter(|(name, _)| is_whole_disk(name) && name.starts_with("nvme"))
             .count();
         for (name, counters) in parse_diskstats(&text).filter(|(name, _)| is_whole_disk(name)) {
-            let of = of_disk(root, name, nvme_drives);
+            let [read, write, busy] = labels(&disk_name(root, name, nvme_drives), name);
             let mut indexes = [0; 3];
             let specs = [
-                ("read", format!("Lectura {of}"), Unit::BytesPerSecond),
-                ("write", format!("Escritura {of}"), Unit::BytesPerSecond),
-                ("busy", format!("Actividad {of}"), Unit::Percent),
+                ("read", read, Unit::BytesPerSecond),
+                ("write", write, Unit::BytesPerSecond),
+                ("busy", busy, Unit::Percent),
             ];
             let mut complete = true;
             for (slot, (field, label, unit)) in indexes.iter_mut().zip(specs) {
@@ -195,16 +196,49 @@ pub(crate) fn parse_diskstats(text: &str) -> impl Iterator<Item = (&str, Counter
     })
 }
 
-/// How labels refer to a disk: "del SSD" when it is the only NVMe drive,
-/// otherwise its model and kernel name, or just the kernel name.
-pub(crate) fn of_disk(root: &SysRoot, block: &str, nvme_drives: usize) -> String {
+/// How labels refer to a disk. Each label is a whole message per case, so
+/// a translation can word and order it as its language needs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum DiskName {
+    /// The only NVMe drive: "the SSD".
+    Ssd,
+    /// Its model, shown with its kernel name.
+    Model(String),
+    /// Its kernel name alone.
+    Block,
+}
+
+/// "The SSD" when it is the only NVMe drive, otherwise its model and kernel
+/// name, or just the kernel name.
+pub(crate) fn disk_name(root: &SysRoot, block: &str, nvme_drives: usize) -> DiskName {
     let model = nvme_controller(block)
         .and_then(|c| read_trimmed(&root.path(&format!("/sys/class/nvme/{c}/model"))))
         .filter(|m| !m.is_empty());
     match model {
-        Some(_) if nvme_drives == 1 => "del SSD".to_owned(),
-        Some(model) => format!("de {model} ({block})"),
-        None => format!("de {block}"),
+        Some(_) if nvme_drives == 1 => DiskName::Ssd,
+        Some(model) => DiskName::Model(model),
+        None => DiskName::Block,
+    }
+}
+
+/// Labels of the read rate, the write rate and the busy time of a disk.
+fn labels(disk: &DiskName, block: &str) -> [String; 3] {
+    match disk {
+        DiskName::Ssd => [
+            tr("SSD read").to_owned(),
+            tr("SSD write").to_owned(),
+            tr("SSD activity").to_owned(),
+        ],
+        DiskName::Model(model) => [
+            trf("{} ({}) read", &[model, &block]),
+            trf("{} ({}) write", &[model, &block]),
+            trf("{} ({}) activity", &[model, &block]),
+        ],
+        DiskName::Block => [
+            trf("Disk {} read", &[&block]),
+            trf("Disk {} write", &[&block]),
+            trf("Disk {} activity", &[&block]),
+        ],
     }
 }
 
@@ -265,10 +299,7 @@ mod tests {
     fn single_nvme_drive_is_called_the_ssd() {
         let provider = DiskProvider::discover(&victus()).unwrap().unwrap();
         let labels: Vec<&str> = provider.metrics.iter().map(|m| m.label.as_str()).collect();
-        assert_eq!(
-            labels,
-            ["Lectura del SSD", "Escritura del SSD", "Actividad del SSD"]
-        );
+        assert_eq!(labels, ["SSD read", "SSD write", "SSD activity"]);
     }
 
     #[test]

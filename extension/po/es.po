@@ -1,0 +1,386 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Spanish (Mexico) translation of the HwPulse extension for GNOME Shell.
+# The daemon, the terminal client and the app have their own catalogue in
+# crates/hwpulse-i18n/po/.
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: hwpulse\n"
+"PO-Revision-Date: 2026-11-29 12:00-0600\n"
+"Last-Translator: HwPulse contributors\n"
+"Language-Team: Spanish\n"
+"Language: es\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+#: hwpulse@noeondev.github.io/extension.js:210
+#: hwpulse@noeondev.github.io/prefs.js:156
+#: hwpulse@noeondev.github.io/prefs.js:221
+#: hwpulse@noeondev.github.io/prefs.js:516
+msgid "The HwPulse daemon is not responding"
+msgstr "El daemon de HwPulse no responde"
+
+#. Translators: a sleeping GPU, in place of its values in the top bar: as short
+#. as possible.
+#: hwpulse@noeondev.github.io/extension.js:437
+msgid "asleep"
+msgstr "reposo"
+
+#: hwpulse@noeondev.github.io/extension.js:492
+msgid "Open HwPulse"
+msgstr "Abrir HwPulse"
+
+#: hwpulse@noeondev.github.io/extension.js:494
+msgid "Preferences"
+msgstr "Preferencias"
+
+#: hwpulse@noeondev.github.io/extension.js:528
+msgid "Connecting to the HwPulse daemon…"
+msgstr "Conectando con el daemon de HwPulse…"
+
+#: hwpulse@noeondev.github.io/extension.js:599
+#: hwpulse@noeondev.github.io/format.js:72
+msgid "Asleep"
+msgstr "En reposo"
+
+#: hwpulse@noeondev.github.io/format.js:64
+msgid "Charging"
+msgstr "Cargando"
+
+#: hwpulse@noeondev.github.io/format.js:65
+msgid "Discharging"
+msgstr "Descargando"
+
+#: hwpulse@noeondev.github.io/format.js:66
+msgid "Fully charged"
+msgstr "Completa"
+
+#: hwpulse@noeondev.github.io/format.js:67
+msgid "Empty"
+msgstr "Vacía"
+
+#: hwpulse@noeondev.github.io/format.js:68
+msgid "Pending charge"
+msgstr "Carga pendiente"
+
+#: hwpulse@noeondev.github.io/format.js:69
+msgid "Pending discharge"
+msgstr "Descarga pendiente"
+
+#: hwpulse@noeondev.github.io/format.js:70
+msgid "Unknown"
+msgstr "Desconocido"
+
+#: hwpulse@noeondev.github.io/format.js:71
+msgid "Active"
+msgstr "Activa"
+
+#: hwpulse@noeondev.github.io/format.js:114
+msgid "Connected"
+msgstr "Conectado"
+
+#: hwpulse@noeondev.github.io/format.js:114
+msgid "Disconnected"
+msgstr "Desconectado"
+
+#. Translators: kinds of Bluetooth device. They must be the same words as in
+#. the daemon's catalogue, which names the devices with them.
+#: hwpulse@noeondev.github.io/format.js:187
+msgid "mouse"
+msgstr "mouse"
+
+#: hwpulse@noeondev.github.io/format.js:188
+msgid "keyboard"
+msgstr "teclado"
+
+#: hwpulse@noeondev.github.io/format.js:189
+msgid "controller"
+msgstr "control"
+
+#: hwpulse@noeondev.github.io/format.js:190
+msgid "tablet"
+msgstr "tableta"
+
+#: hwpulse@noeondev.github.io/format.js:191
+msgid "headphones"
+msgstr "audífonos"
+
+#: hwpulse@noeondev.github.io/format.js:192
+msgid "speaker"
+msgstr "bocina"
+
+#: hwpulse@noeondev.github.io/format.js:193
+msgid "phone"
+msgstr "teléfono"
+
+#: hwpulse@noeondev.github.io/format.js:194
+msgid "computer"
+msgstr "computadora"
+
+#. Translators: {} is the name of a device. It must be the same text as in the
+#. daemon's catalogue.
+#: hwpulse@noeondev.github.io/format.js:203
+msgid "Battery: {}"
+msgstr "Batería: {}"
+
+#. Translators: short tag before the values of a disk in the top bar, like "CPU"
+#. or "SSD"; also the name of a disk in the menu.
+#: hwpulse@noeondev.github.io/format.js:289
+#: hwpulse@noeondev.github.io/format.js:529
+msgid "Disk"
+msgstr "Disco"
+
+#. Translators: short tag before the values of a network interface in the top
+#. bar, like "CPU" or "RAM".
+#: hwpulse@noeondev.github.io/format.js:293
+msgid "Net"
+msgstr "Red"
+
+#: hwpulse@noeondev.github.io/format.js:470
+msgid "NVIDIA GPU"
+msgstr "GPU NVIDIA"
+
+#: hwpulse@noeondev.github.io/format.js:471
+msgid "AMD GPU"
+msgstr "GPU AMD"
+
+#: hwpulse@noeondev.github.io/format.js:472
+msgid "Intel iGPU"
+msgstr "iGPU Intel"
+
+#: hwpulse@noeondev.github.io/format.js:490
+#: hwpulse@noeondev.github.io/prefs.js:34
+msgid "Processor"
+msgstr "Procesador"
+
+#: hwpulse@noeondev.github.io/format.js:496
+#: hwpulse@noeondev.github.io/prefs.js:34
+msgid "Memory"
+msgstr "Memoria"
+
+#: hwpulse@noeondev.github.io/format.js:501
+msgid "Swap"
+msgstr "Swap"
+
+#: hwpulse@noeondev.github.io/format.js:508
+#: hwpulse@noeondev.github.io/format.js:533
+#: hwpulse@noeondev.github.io/format.js:668
+msgid "Battery"
+msgstr "Batería"
+
+#: hwpulse@noeondev.github.io/format.js:512
+msgid "Fans"
+msgstr "Ventiladores"
+
+#: hwpulse@noeondev.github.io/format.js:516
+#: hwpulse@noeondev.github.io/prefs.js:35
+msgid "Peripherals"
+msgstr "Periféricos"
+
+#: hwpulse@noeondev.github.io/format.js:831
+msgid "One value does not fit in the top bar"
+msgid_plural "{} values do not fit in the top bar"
+msgstr[0] "Un valor no cabe en la barra"
+msgstr[1] "{} valores no caben en la barra"
+
+#: hwpulse@noeondev.github.io/prefs.js:26
+msgid "Left"
+msgstr "Izquierda"
+
+#: hwpulse@noeondev.github.io/prefs.js:26
+msgid "Center"
+msgstr "Centro"
+
+#: hwpulse@noeondev.github.io/prefs.js:26
+msgid "Right"
+msgstr "Derecha"
+
+#: hwpulse@noeondev.github.io/prefs.js:28
+msgid "Icons"
+msgstr "Iconos"
+
+#: hwpulse@noeondev.github.io/prefs.js:28
+msgid "Text (CPU, RAM, GPU…)"
+msgstr "Texto (CPU, RAM, GPU…)"
+
+#: hwpulse@noeondev.github.io/prefs.js:28
+msgid "Nothing, only the values"
+msgstr "Nada, solo los valores"
+
+#: hwpulse@noeondev.github.io/prefs.js:34
+msgid "Graphics"
+msgstr "Gráficos"
+
+#: hwpulse@noeondev.github.io/prefs.js:34
+msgid "Storage"
+msgstr "Almacenamiento"
+
+#: hwpulse@noeondev.github.io/prefs.js:35
+msgid "Sensors"
+msgstr "Sensores"
+
+#: hwpulse@noeondev.github.io/prefs.js:35
+msgid "Power"
+msgstr "Energía"
+
+#: hwpulse@noeondev.github.io/prefs.js:36
+msgid "Network"
+msgstr "Red"
+
+#: hwpulse@noeondev.github.io/prefs.js:36
+msgid "Audio"
+msgstr "Audio"
+
+#: hwpulse@noeondev.github.io/prefs.js:36
+msgid "Displays"
+msgstr "Pantallas"
+
+#: hwpulse@noeondev.github.io/prefs.js:36
+msgid "Devices"
+msgstr "Dispositivos"
+
+#: hwpulse@noeondev.github.io/prefs.js:37
+msgid "System"
+msgstr "Sistema"
+
+#: hwpulse@noeondev.github.io/prefs.js:56
+#: hwpulse@noeondev.github.io/prefs.js:593
+msgid "Top bar"
+msgstr "Barra"
+
+#: hwpulse@noeondev.github.io/prefs.js:100
+msgid "Preview"
+msgstr "Vista previa"
+
+#: hwpulse@noeondev.github.io/prefs.js:155
+msgid "No metrics: the top bar shows only an icon"
+msgstr "Sin métricas: la barra muestra solo un icono"
+
+#: hwpulse@noeondev.github.io/prefs.js:198
+msgid "Top bar metrics"
+msgstr "Métricas de la barra"
+
+#: hwpulse@noeondev.github.io/prefs.js:199
+msgid ""
+"They are shown in this order, grouped by component. If they do not all fit, "
+"the top bar hides the last ones."
+msgstr ""
+"Se muestran en este orden, agrupadas por componente. Si no caben todas, la "
+"barra oculta las últimas."
+
+#: hwpulse@noeondev.github.io/prefs.js:203
+msgid "Add"
+msgstr "Agregar"
+
+#: hwpulse@noeondev.github.io/prefs.js:206
+#: hwpulse@noeondev.github.io/prefs.js:516
+msgid "Asking the daemon…"
+msgstr "Consultando al daemon…"
+
+#: hwpulse@noeondev.github.io/prefs.js:220
+msgid "Add a metric to the top bar"
+msgstr "Agregar una métrica a la barra"
+
+#: hwpulse@noeondev.github.io/prefs.js:258
+msgid "No matches on this computer"
+msgstr "Sin coincidencias en este equipo"
+
+#: hwpulse@noeondev.github.io/prefs.js:276
+#: hwpulse@noeondev.github.io/prefs.js:550
+msgid "Move up"
+msgstr "Subir"
+
+#: hwpulse@noeondev.github.io/prefs.js:277
+#: hwpulse@noeondev.github.io/prefs.js:549
+msgid "Move down"
+msgstr "Bajar"
+
+#: hwpulse@noeondev.github.io/prefs.js:278
+msgid "Remove"
+msgstr "Quitar"
+
+#: hwpulse@noeondev.github.io/prefs.js:284
+msgid "The top bar shows no metrics, only an icon"
+msgstr "La barra no muestra métricas, solo un icono"
+
+#: hwpulse@noeondev.github.io/prefs.js:318
+msgid "Add to the top bar"
+msgstr "Agregar a la barra"
+
+#: hwpulse@noeondev.github.io/prefs.js:319
+msgid "Search by name or identifier"
+msgstr "Buscar por nombre o identificador"
+
+#: hwpulse@noeondev.github.io/prefs.js:322
+msgid "No metric matches"
+msgstr "Ninguna métrica coincide"
+
+#: hwpulse@noeondev.github.io/prefs.js:342
+msgid "included by {}"
+msgstr "incluida por {}"
+
+#: hwpulse@noeondev.github.io/prefs.js:384
+msgid "Identifier or pattern with * (cpu.core.*.temp)"
+msgstr "Identificador o patrón con * (cpu.core.*.temp)"
+
+#: hwpulse@noeondev.github.io/prefs.js:440
+msgid "Menu"
+msgstr "Menú"
+
+#: hwpulse@noeondev.github.io/prefs.js:442
+msgid "Menu rows"
+msgstr "Filas del menú"
+
+#: hwpulse@noeondev.github.io/prefs.js:443
+msgid ""
+"The switch of each row shows or hides it; open it to choose its values. The "
+"menu follows this order, and if the first value is a percentage, it draws it "
+"as a bar."
+msgstr ""
+"El interruptor de cada fila la muestra u oculta; ábrela para elegir sus "
+"valores. El menú sigue este orden, y si el primer valor es un porcentaje, lo "
+"dibuja como una barra."
+
+#: hwpulse@noeondev.github.io/prefs.js:447
+msgid "Reset"
+msgstr "Restablecer"
+
+#: hwpulse@noeondev.github.io/prefs.js:450
+msgid "Go back to the default rows and values"
+msgstr "Volver a las filas y los valores por defecto"
+
+#: hwpulse@noeondev.github.io/prefs.js:500
+msgid "Not shown in the menu"
+msgstr "No aparece en el menú"
+
+#: hwpulse@noeondev.github.io/prefs.js:503
+msgid "No values: not shown in the menu"
+msgstr "Ningún valor: no aparece en el menú"
+
+#: hwpulse@noeondev.github.io/prefs.js:596
+msgid "Before each component"
+msgstr "Delante de cada componente"
+
+#: hwpulse@noeondev.github.io/prefs.js:604
+msgid "Update every (seconds)"
+msgstr "Actualizar cada (segundos)"
+
+#: hwpulse@noeondev.github.io/prefs.js:610
+msgid "Position in the top bar"
+msgstr "Posición en la barra"
+
+#: hwpulse@noeondev.github.io/prefs.js:624
+msgid "Warning colors"
+msgstr "Colores de aviso"
+
+#: hwpulse@noeondev.github.io/prefs.js:625
+msgid ""
+"Temperatures turn amber 10 °C before their alert and red on reaching it; "
+"peripheral batteries turn amber on dropping below theirs. The thresholds are "
+"changed in the HwPulse app: menu ☰ → Preferences → Alerts."
+msgstr ""
+"Las temperaturas se ponen en ámbar 10 °C antes de su alerta y en rojo al "
+"alcanzarla; las baterías de los periféricos, en ámbar al bajar de la suya. "
+"Los umbrales se cambian en la app HwPulse: menú ☰ → Preferencias → Alertas."

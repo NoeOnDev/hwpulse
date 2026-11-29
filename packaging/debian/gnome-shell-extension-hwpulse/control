@@ -1,0 +1,15 @@
+Package: gnome-shell-extension-hwpulse
+Version: @VERSION@
+Architecture: all
+Maintainer: NoeOnDev <105474616+NoeOnDev@users.noreply.github.com>
+Installed-Size: @INSTALLED_SIZE@
+Depends: gnome-shell (>= 46), gnome-shell (<< @SHELL_NEXT@~), hwpulse-daemon (>= @UPSTREAM@)
+Suggests: hwpulse-app
+Section: gnome
+Priority: optional
+Homepage: https://github.com/NoeOnDev/hwpulse
+Description: hardware monitor for the desktop - GNOME Shell extension
+ Shows the chosen readings of HwPulse (use and temperature of the processor,
+ memory, graphics card…) in the top bar, with a summary of every component
+ when clicked. The values, their order and the rows of the summary are
+ chosen in its preferences.

@@ -9,6 +9,7 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 use hwpulse_core::{Category, Unit, Value};
+use hwpulse_i18n::{tr, translations, trc, trf};
 
 use crate::chart::Chart;
 use crate::client::{Metric, Values};
@@ -38,7 +39,7 @@ impl PageKind {
     /// Parses a [`PageKind::slug`] (`--page` on the command line).
     pub(crate) fn from_slug(name: &str) -> Option<Self> {
         match name {
-            "resumen" => Some(PageKind::Overview),
+            "overview" => Some(PageKind::Overview),
             _ => Category::from_wire(name).map(PageKind::Category),
         }
     }
@@ -82,36 +83,63 @@ impl PageKind {
     pub(crate) fn section(self) -> Option<&'static str> {
         match self {
             PageKind::Overview => None,
-            PageKind::Category(Category::HwPulse) => Some("Herramientas"),
-            PageKind::Category(Category::System) => Some("Sistema"),
-            PageKind::Category(_) => Some("Hardware"),
+            PageKind::Category(Category::HwPulse) => Some(tr("Tools")),
+            PageKind::Category(Category::System) => Some(tr("System")),
+            PageKind::Category(_) => Some(tr("Hardware")),
         }
     }
 
-    /// ASCII name for file names and `--page` (`cpu`, `resumen`).
+    /// ASCII name for file names and `--page` (`cpu`, `overview`).
     pub(crate) fn slug(self) -> &'static str {
         match self {
-            PageKind::Overview => "resumen",
+            PageKind::Overview => "overview",
             PageKind::Category(category) => category.as_str(),
         }
     }
 }
 
-const CATEGORIES: [(Category, &str); 13] = [
-    (Category::Cpu, "Procesador"),
-    (Category::Memory, "Memoria"),
-    (Category::Gpu, "Gráficos"),
-    (Category::Storage, "Almacenamiento"),
-    (Category::Sensors, "Sensores"),
-    (Category::Power, "Energía"),
-    (Category::Network, "Red"),
-    (Category::Audio, "Audio"),
-    (Category::Displays, "Pantallas"),
-    (Category::Peripherals, "Periféricos"),
-    (Category::Devices, "Dispositivos"),
-    (Category::System, "Sistema"),
-    (Category::HwPulse, "HwPulse"),
+/// The categories with a page, in the order of the sidebar.
+const CATEGORIES: [Category; 13] = [
+    Category::Cpu,
+    Category::Memory,
+    Category::Gpu,
+    Category::Storage,
+    Category::Sensors,
+    Category::Power,
+    Category::Network,
+    Category::Audio,
+    Category::Displays,
+    Category::Peripherals,
+    Category::Devices,
+    Category::System,
+    Category::HwPulse,
 ];
+
+/// Title of the page of a category.
+fn category_title(category: Category) -> &'static str {
+    match category {
+        Category::Cpu => tr("Processor"),
+        Category::Memory => tr("Memory"),
+        Category::Gpu => tr("Graphics"),
+        Category::Storage => tr("Storage"),
+        Category::Sensors => tr("Sensors"),
+        Category::Power => power_title(),
+        Category::Network => tr("Network"),
+        Category::Audio => tr("Audio"),
+        Category::Displays => tr("Displays"),
+        Category::Peripherals => tr("Peripherals"),
+        Category::Devices => tr("Devices"),
+        Category::System => tr("System"),
+        Category::HwPulse => "HwPulse",
+    }
+}
+
+/// "Power", the category: batteries and what feeds the computer. Other
+/// languages have another word for the power a component draws, hence the
+/// context.
+pub(crate) fn power_title() -> &'static str {
+    trc("category", "Power")
+}
 
 /// Last id segments of values that rarely change: listed, not charted.
 const STATIC_FIELDS: [&str; 10] = [
@@ -130,10 +158,10 @@ const STATIC_FIELDS: [&str; 10] = [
 impl PageKind {
     /// Sidebar entries that have at least one metric, in order.
     pub(crate) fn available(metrics: &[Metric]) -> Vec<(PageKind, &'static str)> {
-        let mut pages = vec![(PageKind::Overview, "Resumen")];
-        for (category, title) in CATEGORIES {
+        let mut pages = vec![(PageKind::Overview, tr("Overview"))];
+        for category in CATEGORIES {
             if metrics.iter().any(|m| m.category == Some(category)) {
-                pages.push((PageKind::Category(category), title));
+                pages.push((PageKind::Category(category), category_title(category)));
             }
         }
         pages
@@ -163,21 +191,18 @@ fn layout(metric: &Metric, overview: bool) -> Layout {
     let field = segments.last().copied().unwrap_or_default();
     // cpu.thread.3.usage, cpu.core.2.temp, cpu.ccd.1.temp → compact tiles.
     if !overview && let [_, kind @ ("thread" | "core" | "ccd"), number, _] = segments.as_slice() {
-        let (noun, of) = match *kind {
-            "thread" => ("Hilo", "por hilo"),
-            "ccd" => ("CCD", "por CCD"),
-            _ => ("Núcleo", "por núcleo"),
-        };
         let what = match field {
-            "usage" => "Uso",
-            "freq" => "Frecuencia",
-            "temp" => "Temperatura",
+            "usage" => tr("Usage"),
+            "freq" => tr("Frequency"),
+            "temp" => tr("Temperature"),
             other => other,
         };
-        return Layout::Tile {
-            group: format!("{what} {of}"),
-            name: format!("{noun} {number}"),
+        let (group, name) = match *kind {
+            "thread" => (trf("{} per thread", &[&what]), trf("Thread {}", &[number])),
+            "ccd" => (trf("{} per CCD", &[&what]), trf("CCD {}", &[number])),
+            _ => (trf("{} per core", &[&what]), trf("Core {}", &[number])),
         };
+        return Layout::Tile { group, name };
     }
     // Inventories and slowly-changing health data read better as a list.
     let listed = metric.id.contains(".smart.")
@@ -218,7 +243,7 @@ struct Card {
     second: Option<Metric>,
     /// Last texts of both metrics, for "↓ 2.0 KiB/s  ↑ 1.0 KiB/s".
     texts: RefCell<(String, String)>,
-    /// A GPU card shows "En reposo" while its power state says so.
+    /// A GPU card shows "Asleep" while its power state says so.
     asleep: RefCell<bool>,
 }
 
@@ -262,7 +287,7 @@ pub(crate) struct Page {
     /// Overview cards and the page each one opens.
     targets: Rc<Vec<(gtk::FlowBoxChild, PageKind)>>,
     overview: Option<gtk::FlowBox>,
-    /// "Iniciar" buttons of the SMART self-test rows, by drive name.
+    /// "Start" buttons of the SMART self-test rows, by drive name.
     self_tests: Vec<(String, gtk::Button)>,
     /// The process list of each NVIDIA GPU, by device (`nvidia0`).
     gpu_processes: Vec<(String, GpuProcessList)>,
@@ -310,8 +335,8 @@ impl Page {
         if page.ids.is_empty() {
             content.append(
                 &adw::StatusPage::builder()
-                    .title("Sin datos")
-                    .description("Este equipo no ofrece métricas de esta categoría.")
+                    .title(tr("No data"))
+                    .description(tr("This computer offers no metrics of this category."))
                     .build(),
             );
         }
@@ -358,7 +383,7 @@ impl Page {
         // the data the pointer is reading.
         let heading = gtk::Box::builder()
             .spacing(8)
-            .tooltip_text("Abrir su página")
+            .tooltip_text(tr("Open its page"))
             .build();
         heading.append(&gtk::Image::from_icon_name(component.icon));
         heading.append(
@@ -550,11 +575,11 @@ impl Page {
                     let (row, detail) = build_detail(metric);
                     if let Some(disk) = self_test_disk(&metric.id) {
                         let button = gtk::Button::builder()
-                            .label("Iniciar")
-                            .tooltip_text(
-                                "Autoprueba corta: unos minutos, sin afectar a los datos. \
-                                 Pide la contraseña de administrador.",
-                            )
+                            .label(tr("Start"))
+                            .tooltip_text(tr(
+                                "Short self-test: a few minutes, without affecting the data. \
+                                 Asks for the administrator password.",
+                            ))
                             .valign(gtk::Align::Center)
                             .build();
                         row.add_suffix(&button);
@@ -643,7 +668,7 @@ impl Page {
     }
 
     /// Whether the page shows changing data (charts or tiles). A page of
-    /// details only (Sistema, Dispositivos…) has no refresh rate to show
+    /// details only (System, Devices…) has no refresh rate to show
     /// and no history to export.
     pub(crate) fn is_live(&self) -> bool {
         !self.cards.is_empty() || !self.tiles.is_empty()
@@ -734,7 +759,7 @@ impl Page {
                     && let Some((heading, flow, headed)) = self.sections.get(base)
                     && let Value::Text(state) = value
                 {
-                    let connected = &**state != "Desconectado";
+                    let connected = !is_disconnected(state);
                     heading.set_visible(connected && *headed);
                     flow.set_visible(connected);
                 }
@@ -742,7 +767,7 @@ impl Page {
                 if let (Some(disk), Value::Text(text)) = (self_test_disk(id), value)
                     && let Some((_, button)) = self.self_tests.iter().find(|(d, _)| d == disk)
                 {
-                    button.set_sensitive(!text.starts_with("En curso"));
+                    button.set_sensitive(!is_running(text));
                 }
             }
         }
@@ -750,12 +775,12 @@ impl Page {
 }
 
 impl Card {
-    /// Shows the latest text: both values for a pair, "En reposo" for a
+    /// Shows the latest text: both values for a pair, "Asleep" for a
     /// sleeping GPU.
     fn show(&self) {
         let (first, second) = &*self.texts.borrow();
         let text = if *self.asleep.borrow() {
-            "En reposo".to_owned()
+            tr("Asleep").to_owned()
         } else if self.second.is_some() {
             format!("↓ {first}   ↑ {second}")
         } else {
@@ -775,7 +800,7 @@ fn paired_with(id: &str, selected: &[&Metric]) -> Option<String> {
 }
 
 /// The device a chart belongs to, as `(key, heading)`: `("gpu.nvidia0",
-/// "GPU NVIDIA")`, `("net.wlo1", "Wi-Fi")`. Metrics of no device share
+/// "NVIDIA GPU")`, `("net.wlo1", "Wi-Fi")`. Metrics of no device share
 /// the empty key.
 fn section_of(metric: &Metric, selected: &[&Metric]) -> (String, String) {
     let mut parts = metric.id.split('.');
@@ -785,17 +810,30 @@ fn section_of(metric: &Metric, selected: &[&Metric]) -> (String, String) {
     let owned: Vec<Metric> = selected.iter().map(|m| (*m).clone()).collect();
     let title = match group {
         "gpu" | "disk" => overview::device_title(group, device, &overview::devices(&owned, group)),
-        // "Descarga (Wi-Fi)" → "Wi-Fi".
+        // "Download (Wi-Fi)" → "Wi-Fi", whatever the language of the label.
         "net" => metric
             .label
             .rsplit_once('(')
             .and_then(|(_, rest)| rest.strip_suffix(')'))
             .unwrap_or(device)
             .to_owned(),
-        "battery" => "Batería".to_owned(),
+        "battery" => tr("Battery").to_owned(),
         _ => return (String::new(), String::new()),
     };
     (format!("{group}.{device}"), title)
+}
+
+/// Whether the state of a network interface says it is disconnected. The
+/// daemon has no code for it, only a text in the language it started in,
+/// which may not be the app's: the message is looked for in every language.
+fn is_disconnected(state: &str) -> bool {
+    translations("Disconnected").any(|text| text == state)
+}
+
+/// Whether the result of the last self-test, also a text of the daemon,
+/// says one is running ("In progress (70% done)").
+fn is_running(self_test: &str) -> bool {
+    translations("In progress").any(|text| self_test.starts_with(text))
 }
 
 /// `nvme0n1` for `disk.nvme0n1.smart.selftest`.
@@ -840,14 +878,14 @@ fn detail_group(
 /// Title of a group of detail rows, from the first id segment.
 fn detail_title(group: &str) -> &'static str {
     match group {
-        "system" => "Equipo",
-        "firmware" => "Firmware",
-        "devices" => "Dispositivos",
-        "audio" => "Audio",
-        "display" => "Pantallas",
+        "system" => tr("Computer"),
+        "firmware" => tr("Firmware"),
+        "devices" => tr("Devices"),
+        "audio" => tr("Audio"),
+        "display" => tr("Displays"),
         "bluetooth" => "Bluetooth",
-        "peripheral" => "Ajustes de los periféricos",
-        _ => "Detalles",
+        "peripheral" => tr("Peripheral settings"),
+        _ => tr("Details"),
     }
 }
 
@@ -883,7 +921,7 @@ fn build_card(metric: &Metric, second: Option<Metric>) -> (gtk::Box, Card) {
         .margin_end(14)
         .build();
     let title = if second.is_some() {
-        "Descarga y subida".to_owned()
+        tr("Download and upload").to_owned()
     } else {
         metric.label.clone()
     };
@@ -1010,7 +1048,7 @@ mod tests {
         assert!(matches!(layout(&usage, false), Layout::Card));
         let thread = metric("cpu.thread.3.usage", Unit::Percent, Category::Cpu);
         assert!(
-            matches!(layout(&thread, false), Layout::Tile { ref group, ref name } if group == "Uso por hilo" && name == "Hilo 3")
+            matches!(layout(&thread, false), Layout::Tile { ref group, ref name } if group == "Usage per thread" && name == "Thread 3")
         );
         let total = metric("memory.total", Unit::Bytes, Category::Memory);
         assert!(matches!(layout(&total, false), Layout::Detail));
@@ -1033,7 +1071,7 @@ mod tests {
     #[test]
     fn charts_are_grouped_by_device() {
         let mut rx = metric("net.wlo1.rx", Unit::BytesPerSecond, Category::Network);
-        rx.label = "Descarga (Wi-Fi)".into();
+        rx.label = "Download (Wi-Fi)".into();
         let tx = metric("net.wlo1.tx", Unit::BytesPerSecond, Category::Network);
         let gpu = metric("gpu.nvidia0.temp", Unit::Celsius, Category::Gpu);
         let igpu = metric("gpu.intel0.busy", Unit::Percent, Category::Gpu);
@@ -1044,15 +1082,24 @@ mod tests {
         );
         assert_eq!(
             section_of(&gpu, &selected),
-            ("gpu.nvidia0".into(), "GPU NVIDIA".into())
+            ("gpu.nvidia0".into(), "NVIDIA GPU".into())
         );
-        assert_eq!(section_of(&igpu, &selected).1, "iGPU Intel");
+        assert_eq!(section_of(&igpu, &selected).1, "Intel iGPU");
         // Upload is drawn with its download; download pairs with nothing.
         assert_eq!(
             paired_with("net.wlo1.tx", &selected).as_deref(),
             Some("net.wlo1.rx")
         );
         assert_eq!(paired_with("net.wlo1.rx", &selected), None);
+    }
+
+    #[test]
+    fn daemon_texts_are_recognized() {
+        assert!(is_disconnected("Disconnected"));
+        assert!(!is_disconnected("Connected"));
+        assert!(is_running("In progress (70% completed)"));
+        assert!(is_running("In progress"));
+        assert!(!is_running("Passed"));
     }
 
     #[test]
@@ -1078,8 +1125,8 @@ mod tests {
         assert_eq!(
             pages,
             [
-                (PageKind::Overview, "Resumen"),
-                (PageKind::Category(Category::Cpu), "Procesador"),
+                (PageKind::Overview, "Overview"),
+                (PageKind::Category(Category::Cpu), "Processor"),
             ]
         );
     }

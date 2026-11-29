@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Preferences: the app's own settings (`GSettings` schema `dev.hwpulse.HwPulse`)
+//! Preferences: the app's own settings (`GSettings` schema `io.github.NoeOnDev.HwPulse`)
 //! and the daemon's (alert rules and battery saver, over D-Bus).
 
 use std::cell::RefCell;
@@ -10,14 +10,21 @@ use std::time::Duration;
 use adw::prelude::*;
 use gtk::{gio, glib};
 use hwpulse_core::Unit;
+use hwpulse_i18n::{mark, tr, trc, trf};
 use hwpulse_proto::AlertRuleInfo;
 
 use crate::client::Client;
+use crate::page::power_title;
 
-const SCHEMA_ID: &str = "dev.hwpulse.HwPulse";
+const SCHEMA_ID: &str = "io.github.NoeOnDev.HwPulse";
 
-/// Refresh intervals offered, in milliseconds, with their labels.
-const INTERVALS: [(u32, &str); 3] = [(500, "Cada 0,5 s"), (1000, "Cada 1 s"), (2000, "Cada 2 s")];
+/// Refresh intervals offered, in milliseconds, with their labels. Each is
+/// a whole message, so a language writes its number in its own way.
+const INTERVALS: [(u32, &str); 3] = [
+    (500, mark("Every 0.5 s")),
+    (1000, mark("Every 1 s")),
+    (2000, mark("Every 2 s")),
+];
 
 /// A threshold is saved this long after the last change, so dragging the
 /// value does not write the daemon's file at every step.
@@ -69,12 +76,17 @@ impl AppSettings {
     }
 }
 
-/// Text for a refresh interval: "0,5 s", "1 s", "4 s".
+/// The seconds of a refresh interval, as the number of a sentence: "0.5",
+/// "1", "4".
 pub(crate) fn seconds_text(ms: u32) -> String {
     if ms.is_multiple_of(1000) {
-        format!("{} s", ms / 1000)
+        (ms / 1000).to_string()
     } else {
-        format!("{},{} s", ms / 1000, ms % 1000 / 100)
+        // The message holds the decimal separator of the language.
+        hwpulse_i18n::fill(
+            trc("decimal number", "{}.{}"),
+            &[&(ms / 1000), &(ms % 1000 / 100)],
+        )
     }
 }
 
@@ -88,7 +100,7 @@ pub(crate) fn present(
 ) {
     // The pages arrive after the daemon answers: size the dialog up front.
     let dialog = adw::PreferencesDialog::builder()
-        .title("Preferencias")
+        .title(tr("Preferences"))
         .search_enabled(false)
         .content_width(640)
         .content_height(680)
@@ -115,9 +127,7 @@ async fn fill(
         Ok(rules) => dialog.add(&alerts_page(&dialog, &client, &rules)),
         Err(error) => {
             glib::g_warning!("hwpulse", "cannot read alert rules: {error}");
-            dialog.add_toast(adw::Toast::new(
-                "No se pudieron leer las alertas del daemon",
-            ));
+            dialog.add_toast(adw::Toast::new(tr("Could not read the daemon's alerts")));
         }
     }
 }
@@ -130,16 +140,20 @@ fn general_page(
     power: Option<(bool, bool, bool)>,
 ) -> adw::PreferencesPage {
     let page = adw::PreferencesPage::builder()
-        .title("General")
+        .title(tr("General"))
         .icon_name("emblem-system-symbolic")
         .build();
 
-    let app = adw::PreferencesGroup::builder().title("Aplicación").build();
-    let labels: Vec<&str> = INTERVALS.iter().map(|(_, label)| *label).collect();
+    let app = adw::PreferencesGroup::builder()
+        .title(tr("Application"))
+        .build();
+    let labels: Vec<&str> = INTERVALS.iter().map(|(_, label)| tr(label)).collect();
     let current = settings.interval_ms();
     let interval = adw::ComboRow::builder()
-        .title("Frecuencia de actualización")
-        .subtitle("De la página visible; leer más a menudo gasta algo más")
+        .title(tr("Update frequency"))
+        .subtitle(tr(
+            "Of the visible page; reading more often uses a little more power",
+        ))
         .model(&gtk::StringList::new(&labels))
         .selected(
             INTERVALS
@@ -159,18 +173,21 @@ fn general_page(
     app.add(&interval);
     page.add(&app);
 
-    let energy = adw::PreferencesGroup::builder().title("Energía").build();
+    let energy = adw::PreferencesGroup::builder()
+        .title(power_title())
+        .build();
     let (on_battery, saver, power_saver) = power.unwrap_or((false, true, false));
     let source = match (on_battery, power_saver) {
-        (true, _) => "Ahora funciona con batería.",
-        (false, true) => "Ahora está activo el perfil «Ahorro de energía».",
-        (false, false) => "Ahora está conectado a la corriente.",
+        (true, _) => tr("It is running on battery now."),
+        (false, true) => tr("The “Power Saver” profile is active now."),
+        (false, false) => tr("It is plugged in now."),
     };
     let saver_row = adw::SwitchRow::builder()
-        .title("Modo batería")
-        .subtitle(format!(
-            "Con la laptop desconectada de la corriente o el perfil «Ahorro de energía» de GNOME, HwPulse \
-             lee y envía los datos la mitad de veces. {source}"
+        .title(tr("Battery saver"))
+        .subtitle(trf(
+            "With the laptop unplugged or the GNOME “Power Saver” profile active, HwPulse reads \
+             and sends the data half as often. {}",
+            &[&source],
         ))
         .active(saver)
         .sensitive(power.is_some())
@@ -185,7 +202,7 @@ fn general_page(
             if let Err(error) = client.set_battery_saver(enabled).await {
                 glib::g_warning!("hwpulse", "cannot change the battery saver: {error}");
                 if let Some(dialog) = dialog.upgrade() {
-                    dialog.add_toast(adw::Toast::new("No se pudo guardar el modo batería"));
+                    dialog.add_toast(adw::Toast::new(tr("Could not save the battery saver")));
                 }
             }
         });
@@ -201,15 +218,15 @@ fn alerts_page(
     rules: &[AlertRuleInfo],
 ) -> adw::PreferencesPage {
     let page = adw::PreferencesPage::builder()
-        .title("Alertas")
+        .title(tr("Alerts"))
         .icon_name("dialog-warning-symbolic")
         .build();
     let group = adw::PreferencesGroup::builder()
-        .title("Notificaciones")
-        .description(
-            "HwPulse avisa con una notificación aunque la app esté cerrada. Cada alerta \
-             avisa una vez y no se repite antes de 10 minutos.",
-        )
+        .title(tr("Notifications"))
+        .description(tr(
+            "HwPulse warns with a notification even when the app is closed. Each alert \
+             warns once and does not repeat within 10 minutes.",
+        ))
         .build();
     for rule in rules {
         group.add(&rule_row(dialog, client, rule));
@@ -224,8 +241,10 @@ fn rule_row(dialog: &adw::PreferencesDialog, client: &Client, rule: &AlertRuleIn
     let (id, label, enabled, passive, unit, threshold, _default, min, max) = rule.clone();
     let unit = Unit::from_wire(&unit).unwrap_or(Unit::None);
     let note = if passive {
-        "Solo mientras la barra u otra ventana muestran la GPU, para no tener el driver de \
-         NVIDIA cargado todo el tiempo"
+        tr(
+            "Only while the top bar or another window shows the GPU, so that the NVIDIA driver \
+             is not loaded all the time",
+        )
     } else {
         ""
     };
@@ -258,7 +277,7 @@ fn rule_row(dialog: &adw::PreferencesDialog, client: &Client, rule: &AlertRuleIn
         _ => "",
     };
     let spin = adw::SpinRow::builder()
-        .title(format!("Umbral ({symbol})"))
+        .title(trf("Threshold ({})", &[&symbol]))
         .adjustment(&gtk::Adjustment::new(threshold, min, max, 1.0, 5.0, 0.0))
         .digits(0)
         .build();
@@ -300,7 +319,7 @@ impl Saver {
             if let Err(error) = client.set_alert_rule(&id, enabled, threshold).await {
                 glib::g_warning!("hwpulse", "cannot change alert {id}: {error}");
                 if let Some(dialog) = dialog.upgrade() {
-                    dialog.add_toast(adw::Toast::new("No se pudo guardar el cambio"));
+                    dialog.add_toast(adw::Toast::new(tr("Could not save the change")));
                 }
             }
         });
@@ -325,9 +344,9 @@ mod tests {
 
     #[test]
     fn interval_texts() {
-        assert_eq!(seconds_text(500), "0,5 s");
-        assert_eq!(seconds_text(1000), "1 s");
-        assert_eq!(seconds_text(4000), "4 s");
-        assert_eq!(seconds_text(1500), "1,5 s");
+        assert_eq!(seconds_text(500), "0.5");
+        assert_eq!(seconds_text(1000), "1");
+        assert_eq!(seconds_text(4000), "4");
+        assert_eq!(seconds_text(1500), "1.5");
     }
 }

@@ -8,6 +8,8 @@
 //! with the matching "set" function and read back to confirm. Writes only
 //! happen when the user asks for them.
 
+use hwpulse_i18n::{mark, tr, trc};
+
 use crate::hidpp::{self, Device, DpiChoices, feature};
 
 /// How a setting is edited.
@@ -57,9 +59,16 @@ pub enum SettingError {
     Unavailable,
 }
 
-const LOCKED_BY_PROFILES: &str = "Desactiva los perfiles internos para cambiarla";
-const RATCHET: &str = "Carraca";
-const FREE: &str = "Libre";
+const LOCKED_BY_PROFILES: &str = mark("Turn off the onboard profiles to change it");
+
+/// The two modes of a `SmartShift` wheel, as the choices of its setting.
+fn ratchet() -> &'static str {
+    tr("Ratchet")
+}
+
+fn free() -> &'static str {
+    trc("wheel", "Free")
+}
 
 /// The changeable settings a device offers.
 pub(crate) fn read_settings(device: &mut Device, id: &str, name: &str) -> Vec<Setting> {
@@ -112,11 +121,11 @@ fn read_pointer(device: &mut Device, found: &mut Found<'_>) {
     if let Some(mode) = onboard {
         found.add(
             "onboard_profiles",
-            "Perfiles internos",
+            tr("Onboard profiles"),
             SettingKind::Toggle,
             (mode == 1).to_string(),
             None,
-            "Activos: el mouse usa la sensibilidad y la tasa guardadas en su memoria",
+            tr("Active: the mouse uses the sensitivity and the rate stored in its memory"),
         );
     }
     if let (Some(choices), Some(current)) = (
@@ -141,11 +150,11 @@ fn read_pointer(device: &mut Device, found: &mut Found<'_>) {
         };
         found.add(
             "dpi",
-            "Sensibilidad (DPI)",
+            tr("Sensitivity (DPI)"),
             kind,
             current.to_string(),
             None,
-            "Más DPI mueve el puntero más lejos con el mismo movimiento",
+            tr("More DPI moves the pointer farther with the same movement"),
         );
     }
     if let Some(index) = device.feature(feature::REPORT_RATE)
@@ -159,11 +168,11 @@ fn read_pointer(device: &mut Device, found: &mut Found<'_>) {
             .map_or_else(Vec::new, |reply| hidpp::parse_report_rates(&reply));
         found.add(
             "report_rate",
-            "Tasa de sondeo",
+            tr("Polling rate"),
             SettingKind::Choice(rates.iter().map(|hz| format!("{hz} Hz")).collect()),
             format!("{current} Hz"),
-            (onboard == Some(1)).then_some(LOCKED_BY_PROFILES),
-            "Más alta: respuesta más rápida y algo más de batería",
+            (onboard == Some(1)).then(|| tr(LOCKED_BY_PROFILES)),
+            tr("Higher: faster response and somewhat more battery use"),
         );
     }
 }
@@ -173,18 +182,18 @@ fn read_wheel(device: &mut Device, found: &mut Found<'_>) {
     if let Some(reply) = device.feature_call(feature::SMART_SHIFT_ENHANCED, 1, &[])
         && let [mode, threshold, force, ..] = reply.as_slice()
     {
-        let mode = if *mode == 2 { RATCHET } else { FREE };
+        let mode = if *mode == 2 { ratchet() } else { free() };
         found.add(
             "smartshift_mode",
-            "Modo de la rueda",
-            SettingKind::Choice(vec![RATCHET.to_owned(), FREE.to_owned()]),
+            tr("Wheel mode"),
+            SettingKind::Choice(vec![ratchet().to_owned(), free().to_owned()]),
             mode.to_owned(),
             None,
-            "Carraca: con pasos; libre: gira sin resistencia",
+            tr("Ratchet: with steps; free: spins without resistance"),
         );
         found.add(
             "smartshift_threshold",
-            "SmartShift: velocidad para pasar a libre",
+            tr("SmartShift: speed to switch to free spin"),
             SettingKind::Number {
                 min: 1.0,
                 max: 50.0,
@@ -192,12 +201,12 @@ fn read_wheel(device: &mut Device, found: &mut Found<'_>) {
             },
             threshold.min(&50).to_string(),
             None,
-            "Más bajo: pasa a giro libre con un impulso más suave",
+            tr("Lower: switches to free spin with a gentler push"),
         );
         if *force > 0 {
             found.add(
                 "smartshift_force",
-                "Fuerza de la carraca (%)",
+                tr("Ratchet force (%)"),
                 SettingKind::Number {
                     min: 1.0,
                     max: 100.0,
@@ -205,7 +214,7 @@ fn read_wheel(device: &mut Device, found: &mut Found<'_>) {
                 },
                 force.to_string(),
                 None,
-                "Resistencia de cada paso de la rueda",
+                tr("Resistance of each step of the wheel"),
             );
         }
     }
@@ -215,11 +224,11 @@ fn read_wheel(device: &mut Device, found: &mut Found<'_>) {
     {
         found.add(
             "scroll_invert",
-            "Invertir el desplazamiento",
+            tr("Invert scrolling"),
             SettingKind::Toggle,
             (mode & 0x04 != 0).to_string(),
             None,
-            "Desplazamiento «natural», como en un panel táctil",
+            tr("“Natural” scrolling, as on a touchpad"),
         );
     }
 }
@@ -233,11 +242,11 @@ fn read_keys(device: &mut Device, found: &mut Found<'_>) {
     {
         found.add(
             "fn_direct",
-            "F1–F12 sin presionar Fn",
+            tr("F1–F12 without pressing Fn"),
             SettingKind::Toggle,
             (state == 0).to_string(),
             None,
-            "Desactivado: las teclas hacen sus funciones especiales (brillo, volumen…)",
+            tr("Off: the keys do their special functions (brightness, volume…)"),
         );
     }
 }

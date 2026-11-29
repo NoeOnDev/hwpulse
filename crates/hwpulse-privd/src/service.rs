@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The `dev.hwpulse.Privileged1` interface on the system bus: read-only
+//! The `io.github.NoeOnDev.HwPulse.Privileged1` interface on the system bus: read-only
 //! data.
 
 use std::collections::HashMap;
@@ -40,7 +40,7 @@ impl Service {
     }
 }
 
-#[interface(name = "dev.hwpulse.Privileged1")]
+#[interface(name = "io.github.NoeOnDev.HwPulse.Privileged1")]
 impl Service {
     fn get_capabilities(&self) -> (Vec<String>, Vec<String>, u32) {
         let sources = self.touch();

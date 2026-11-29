@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # HwPulse user daemon. Started on demand by D-Bus activation (see
-# packaging/dbus/dev.hwpulse.Daemon.service) or with the graphical session.
+# packaging/dbus/io.github.NoeOnDev.HwPulse.Daemon.service) or with the graphical session.
 
 [Unit]
 Description=HwPulse hardware monitor
@@ -13,7 +13,7 @@ StartLimitBurst=3
 
 [Service]
 Type=dbus
-BusName=dev.hwpulse.Daemon
+BusName=io.github.NoeOnDev.HwPulse.Daemon
 ExecStart=@BINDIR@/hwpulsed
 Restart=on-failure
 RestartSec=5

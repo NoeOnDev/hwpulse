@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The `dev.hwpulse.Daemon1` D-Bus interface.
+//! The `io.github.NoeOnDev.HwPulse.Daemon1` D-Bus interface.
 //!
 //! Handlers only lock the shared [`State`], do their (fast) work and wake
 //! the scheduler when subscriptions change. Signals are sent by the
@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
 use hwpulse_core::Value;
+use hwpulse_i18n::{tr, trf};
 use hwpulse_proto::{
     ActiveAlertInfo, AlertRuleInfo, DAEMON_INTERFACE, DAEMON_OBJECT_PATH, GpuProcessInfo,
     MetricInfo, PeripheralSettingInfo, ProviderStats, value_to_variant,
@@ -61,6 +62,14 @@ fn sender(header: &Header<'_>) -> fdo::Result<String> {
         .sender()
         .map(ToString::to_string)
         .ok_or_else(|| fdo::Error::Failed("message has no sender".into()))
+}
+
+/// The error of a change that works but will not outlive the daemon.
+fn not_saved(error: &std::io::Error) -> fdo::Error {
+    fdo::Error::IOError(trf(
+        "the change applies until the daemon restarts but could not be saved: {}",
+        &[error],
+    ))
 }
 
 /// Builds the `Sample` signal for one subscriber. Its values are written
@@ -116,7 +125,7 @@ impl From<AlertError> for fdo::Error {
 // The `interface` macro deserializes each argument into an owned value and
 // passes it by value, so borrowing is not an option here.
 #[allow(clippy::needless_pass_by_value)]
-#[interface(name = "dev.hwpulse.Daemon1")]
+#[interface(name = "io.github.NoeOnDev.HwPulse.Daemon1")]
 impl Service {
     fn list_metrics(&self) -> Vec<MetricInfo> {
         lock(&self.state)
@@ -203,7 +212,7 @@ impl Service {
             .map(|rule| {
                 (
                     rule.id.to_owned(),
-                    rule.label.to_owned(),
+                    rule.label().to_owned(),
                     alerts.enabled(rule),
                     rule.passive,
                     rule.unit.as_str().to_owned(),
@@ -232,9 +241,7 @@ impl Service {
             && let Err(error) = paths.save_settings(&settings)
         {
             tracing::warn!(%error, "cannot save alert settings");
-            return Err(fdo::Error::IOError(format!(
-                "the change applies until the daemon restarts but could not be saved: {error}"
-            )));
+            return Err(not_saved(&error));
         }
         Ok(())
     }
@@ -268,9 +275,7 @@ impl Service {
             };
             paths.save_daemon(&settings).map_err(|error| {
                 tracing::warn!(%error, "cannot save daemon settings");
-                fdo::Error::IOError(format!(
-                    "the change applies until the daemon restarts but could not be saved: {error}"
-                ))
+                not_saved(&error)
             })?;
         }
         Ok(())
@@ -279,7 +284,9 @@ impl Service {
     async fn start_self_test(&self, disk: String) -> fdo::Result<()> {
         use hwpulse_providers::SelfTestError;
         if self.paths.is_none() {
-            return Err(fdo::Error::NotSupported("no self-tests on fixtures".into()));
+            return Err(fdo::Error::NotSupported(
+                tr("no self-tests on fixtures").into(),
+            ));
         }
         tracing::info!(disk, "SMART self-test requested");
         hwpulse_providers::start_self_test(&disk)
@@ -336,10 +343,9 @@ impl Service {
         key: String,
         value: String,
     ) -> fdo::Result<()> {
-        let control = self
-            .logitech
-            .as_ref()
-            .ok_or_else(|| fdo::Error::NotSupported("Logitech devices are not watched".into()))?;
+        let control = self.logitech.as_ref().ok_or_else(|| {
+            fdo::Error::NotSupported(tr("Logitech devices are not watched").into())
+        })?;
         control
             .set(&device, &key, &value)
             .await

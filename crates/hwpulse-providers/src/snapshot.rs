@@ -280,21 +280,21 @@ mod tests {
             &["bluetooth", "hci0", "powered"],
             "Bluetooth",
             Category::Peripherals,
-            "Encendido",
+            "On",
         )]);
         assert!(provider.refresh());
         let values = crate::test_support::read_all(&mut provider);
-        assert_eq!(values[0].1, Value::Text("Encendido".into()));
+        assert_eq!(values[0].1, Value::Text("On".into()));
 
         // Same shape, new value: no rebuild needed.
         publisher.publish(vec![Entry::text(
             &["bluetooth", "hci0", "powered"],
             "Bluetooth",
             Category::Peripherals,
-            "Apagado",
+            "Off",
         )]);
         assert!(!provider.refresh());
         let values = crate::test_support::read_all(&mut provider);
-        assert_eq!(values[0].1, Value::Text("Apagado".into()));
+        assert_eq!(values[0].1, Value::Text("Off".into()));
     }
 }

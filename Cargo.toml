@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "crates/hwpulse-core",
+    "crates/hwpulse-i18n",
     "crates/hwpulse-proto",
     "crates/hwpulse-providers",
     "crates/hwpulsed",
@@ -23,6 +24,7 @@ repository = "https://github.com/NoeOnDev/hwpulse"
 [workspace.dependencies]
 # Internal crates
 hwpulse-core = { path = "crates/hwpulse-core" }
+hwpulse-i18n = { path = "crates/hwpulse-i18n" }
 hwpulse-proto = { path = "crates/hwpulse-proto" }
 hwpulse-providers = { path = "crates/hwpulse-providers" }
 

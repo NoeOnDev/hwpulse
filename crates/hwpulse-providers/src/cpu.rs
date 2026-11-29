@@ -4,6 +4,7 @@
 //! (`coretemp`/`k10temp`) and load average.
 
 use hwpulse_core::{Category, MetricDescriptor, Tier, Unit};
+use hwpulse_i18n::{tr, trf};
 
 use crate::sysfs::{CachedFile, list_dir, parse_sensor_file, read_trimmed};
 use crate::{ProviderError, Readings, SysRoot, any_wanted, descriptor, is_wanted};
@@ -62,7 +63,7 @@ impl CpuProvider {
         let mut usage = Vec::new();
         if let Some(i) = push(descriptor(
             &["cpu", "usage"],
-            "Uso total".into(),
+            tr("Total usage").into(),
             Unit::Percent,
             cpu,
             fast,
@@ -70,7 +71,7 @@ impl CpuProvider {
             usage.push((i, None));
         }
         for thread in &threads {
-            let label = format!("Uso del hilo {thread}");
+            let label = trf("Thread {} usage", &[thread]);
             let segments = ["cpu", "thread", thread, "usage"];
             if let Some(i) = push(descriptor(&segments, label, Unit::Percent, cpu, fast)) {
                 usage.push((i, thread.parse().ok()));
@@ -79,7 +80,7 @@ impl CpuProvider {
 
         let freq_avg = push(descriptor(
             &["cpu", "freq"],
-            "Frecuencia media".into(),
+            tr("Average frequency").into(),
             Unit::Megahertz,
             cpu,
             fast,
@@ -93,7 +94,7 @@ impl CpuProvider {
             let Some(file) = CachedFile::open_optional(path) else {
                 continue;
             };
-            let label = format!("Frecuencia del hilo {thread}");
+            let label = trf("Thread {} frequency", &[thread]);
             let segments = ["cpu", "thread", thread, "freq"];
             if let Some(i) = push(descriptor(&segments, label, Unit::Megahertz, cpu, fast)) {
                 freqs.push((i, file));
@@ -110,7 +111,7 @@ impl CpuProvider {
         let loadavg = CachedFile::open_optional(root.path("/proc/loadavg")).and_then(|file| {
             let mut indexes = [0; 3];
             for (slot, minutes) in indexes.iter_mut().zip(["1", "5", "15"]) {
-                let label = format!("Carga media ({minutes} min)");
+                let label = trf("Load average ({} min)", &[&minutes]);
                 *slot = push(descriptor(
                     &["cpu", "load", minutes],
                     label,
@@ -299,7 +300,7 @@ fn discover_temperatures(root: &SysRoot) -> Vec<(MetricDescriptor, CachedFile)> 
     found
 }
 
-/// Maps a hwmon label to id segments and a Spanish label. The package
+/// Maps a hwmon label to id segments and a label. The package
 /// temperature is always `cpu.package.temp`, whatever the vendor, so the
 /// panel, the overview and the alerts work on Intel and AMD alike.
 fn classify_cpu_sensor(label: &str, has_tdie: bool) -> (Vec<String>, String) {
@@ -311,39 +312,39 @@ fn classify_cpu_sensor(label: &str, has_tdie: bool) -> (Vec<String>, String) {
         };
         return (
             vec!["cpu".into(), segment, "temp".into()],
-            "Temperatura del paquete".into(),
+            tr("Package temperature").into(),
         );
     }
     if let Some(core) = label.strip_prefix("Core ") {
         return (
             vec!["cpu".into(), "core".into(), core.into(), "temp".into()],
-            format!("Temperatura del núcleo {core}"),
+            trf("Core {} temperature", &[&core]),
         );
     }
     // k10temp (AMD): Tctl, Tdie, Tccd1…
     match label {
         "Tdie" => (
             vec!["cpu".into(), "package".into(), "temp".into()],
-            "Temperatura del paquete".into(),
+            tr("Package temperature").into(),
         ),
         "Tctl" if !has_tdie => (
             vec!["cpu".into(), "package".into(), "temp".into()],
-            "Temperatura del paquete".into(),
+            tr("Package temperature").into(),
         ),
         "Tctl" => (
             vec!["cpu".into(), "tctl".into(), "temp".into()],
-            "Temperatura de control (Tctl)".into(),
+            tr("Control temperature (Tctl)").into(),
         ),
         _ => {
             if let Some(ccd) = label.strip_prefix("Tccd") {
                 return (
                     vec!["cpu".into(), "ccd".into(), ccd.into(), "temp".into()],
-                    format!("Temperatura del CCD {ccd}"),
+                    trf("CCD {} temperature", &[&ccd]),
                 );
             }
             (
                 vec!["cpu".into(), label.to_lowercase(), "temp".into()],
-                format!("Temperatura {label}"),
+                trf("{} temperature", &[&label]),
             )
         }
     }
@@ -373,7 +374,7 @@ mod tests {
             classify_cpu_sensor("Tctl", true),
             (
                 vec!["cpu".into(), "tctl".into(), "temp".into()],
-                "Temperatura de control (Tctl)".into()
+                "Control temperature (Tctl)".into()
             )
         );
         assert_eq!(classify_cpu_sensor("Tdie", true).0[1], "package");

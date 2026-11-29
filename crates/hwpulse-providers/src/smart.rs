@@ -16,6 +16,7 @@ use std::time::Duration;
 
 use futures_util::StreamExt;
 use hwpulse_core::{Category, MetricDescriptor, Tier, Unit, Value};
+use hwpulse_i18n::{mark, tr, trf};
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 use zbus::fdo::{ObjectManagerProxy, PropertiesProxy};
@@ -65,71 +66,76 @@ enum Field {
 
 /// `(field, id segment, label, unit)` offered for every NVMe drive.
 const FIELDS: [(Field, &str, &str, Unit); 15] = [
-    (Field::Health, "health", "Estado de salud", Unit::None),
+    (Field::Health, "health", mark("Health status"), Unit::None),
     (
         Field::Attribute("percent_used", 1.0),
         "percent_used",
-        "Vida útil gastada",
+        mark("Lifespan used"),
         Unit::Percent,
     ),
     (
         Field::Attribute("avail_spare", 1.0),
         "available_spare",
-        "Bloques de reserva disponibles",
+        mark("Available spare blocks"),
         Unit::Percent,
     ),
     (
         Field::Attribute("total_data_written", 1.0),
         "data_written",
-        "Datos escritos en total",
+        mark("Total data written"),
         Unit::Bytes,
     ),
     (
         Field::Attribute("total_data_read", 1.0),
         "data_read",
-        "Datos leídos en total",
+        mark("Total data read"),
         Unit::Bytes,
     ),
     (
         Field::PowerOn,
         "power_on",
-        "Tiempo encendido",
+        mark("Power-on time"),
         Unit::Seconds,
     ),
     (
         Field::Attribute("power_cycles", 1.0),
         "power_cycles",
-        "Encendidos",
+        mark("Power cycles"),
         Unit::Count,
     ),
     (
         Field::Attribute("unsafe_shutdowns", 1.0),
         "unsafe_shutdowns",
-        "Apagados inesperados",
+        mark("Unsafe shutdowns"),
         Unit::Count,
     ),
     (
         Field::Attribute("media_errors", 1.0),
         "media_errors",
-        "Errores de integridad de datos",
+        mark("Data integrity errors"),
         Unit::Count,
     ),
     (
         Field::Attribute("num_err_log_entries", 1.0),
         "error_log",
-        "Entradas del registro de errores",
+        mark("Error log entries"),
         Unit::Count,
     ),
     (
         Field::Attribute("warning_temp_time", 60.0),
         "warning_temp_time",
-        "Tiempo sobre la temperatura de aviso",
+        mark("Time above the warning temperature"),
         Unit::Seconds,
     ),
-    (Field::SelfTest, "selftest", "Última autoprueba", Unit::None),
-    (Field::Model, "model", "Modelo", Unit::None),
-    (Field::Firmware, "firmware", "Firmware", Unit::None),
-    (Field::Size, "capacity", "Capacidad", Unit::Bytes),
+    (
+        Field::SelfTest,
+        "selftest",
+        mark("Last self-test"),
+        Unit::None,
+    ),
+    (Field::Model, "model", mark("Model"), Unit::None),
+    (Field::Firmware, "firmware", mark("Firmware"), Unit::None),
+    (Field::Size, "capacity", mark("Capacity"), Unit::Bytes),
 ];
 
 /// SMART health of NVMe drives from UDisks2.
@@ -178,7 +184,7 @@ impl SmartProvider {
                 };
                 if let Some(m) = descriptor(
                     &segments,
-                    format!("{label}{suffix}"),
+                    format!("{}{suffix}", tr(label)),
                     unit,
                     Category::Storage,
                     Tier::Event,
@@ -259,33 +265,33 @@ fn field_value(drive: &Drive, field: Field) -> Option<Value> {
 
 fn health_text(warnings: &[String]) -> String {
     if warnings.is_empty() {
-        return "Correcta".to_owned();
+        return tr("Healthy").to_owned();
     }
     let described: Vec<&str> = warnings
         .iter()
         .map(|w| match w.as_str() {
-            "spare" => "reserva baja",
-            "temperature" => "temperatura",
-            "degraded" => "confiabilidad degradada",
-            "readonly" => "solo lectura",
-            "volatile_mem" => "memoria volátil",
-            "pmr_readonly" => "PMR de solo lectura",
+            "spare" => tr("low spare"),
+            "temperature" => tr("temperature"),
+            "degraded" => tr("degraded reliability"),
+            "readonly" => tr("read-only"),
+            "volatile_mem" => tr("volatile memory"),
+            "pmr_readonly" => tr("read-only PMR"),
             other => other,
         })
         .collect();
-    format!("Aviso: {}", described.join(", "))
+    trf("Warning: {}", &[&described.join(", ")])
 }
 
 fn selftest_text(status: &str, remaining: i32) -> String {
     match status {
-        "success" => "Superada".to_owned(),
-        "inprogress" if remaining >= 0 => format!("En curso ({}% completado)", 100 - remaining),
-        "inprogress" => "En curso".to_owned(),
-        "aborted" | "ctrl_reset" | "ns_removed" | "aborted_format" => "Cancelada".to_owned(),
+        "success" => tr("Passed").to_owned(),
+        "inprogress" if remaining >= 0 => trf("In progress ({}% done)", &[&(100 - remaining)]),
+        "inprogress" => tr("In progress").to_owned(),
+        "aborted" | "ctrl_reset" | "ns_removed" | "aborted_format" => tr("Aborted").to_owned(),
         "fatal_error" | "unknown_seg_fail" | "known_seg_fail" | "error_unknown" => {
-            "Con errores".to_owned()
+            tr("Failed").to_owned()
         }
-        "" => "Ninguna registrada".to_owned(),
+        "" => tr("None recorded").to_owned(),
         other => other.to_owned(),
     }
 }
@@ -662,11 +668,11 @@ mod tests {
         );
         assert_eq!(
             text("disk.nvme0n1.smart.health").as_deref(),
-            Some("Correcta")
+            Some("Healthy")
         );
         assert_eq!(
             text("disk.nvme0n1.smart.selftest").as_deref(),
-            Some("Superada")
+            Some("Passed")
         );
         assert_eq!(
             text("disk.nvme0n1.model").as_deref(),
@@ -678,17 +684,17 @@ mod tests {
             .find(|m| m.id.as_str() == "disk.nvme0n1.smart.percent_used")
             .unwrap()
             .label;
-        assert_eq!(label, "Vida útil gastada");
+        assert_eq!(label, "Lifespan used");
     }
 
     #[test]
     fn warnings_and_self_test_progress() {
         assert_eq!(
             health_text(&["spare".into(), "temperature".into()]),
-            "Aviso: reserva baja, temperatura"
+            "Warning: low spare, temperature"
         );
-        assert_eq!(selftest_text("inprogress", 30), "En curso (70% completado)");
-        assert_eq!(selftest_text("", -1), "Ninguna registrada");
+        assert_eq!(selftest_text("inprogress", 30), "In progress (70% done)");
+        assert_eq!(selftest_text("", -1), "None recorded");
     }
 
     #[test]
@@ -702,7 +708,7 @@ mod tests {
             .find(|m| m.id.as_str() == "disk.nvme1n1.smart.percent_used")
             .unwrap()
             .label;
-        assert_eq!(label, "Vida útil gastada (nvme1n1)");
+        assert_eq!(label, "Lifespan used (nvme1n1)");
     }
 
     #[test]
