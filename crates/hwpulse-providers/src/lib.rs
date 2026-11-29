@@ -68,7 +68,7 @@ pub use upower::UpowerProvider;
 /// Logs that a watched service is unavailable: at info the first time,
 /// then at debug, so a service that stays away (no fwupd, no PipeWire)
 /// does not add a journal line, which reaches the SSD, every retry.
-pub(crate) fn log_unavailable(already: &mut bool, error: &dyn std::fmt::Display, what: &str) {
+pub fn log_unavailable(already: &mut bool, error: &dyn std::fmt::Display, what: &str) {
     if *already {
         tracing::debug!(%error, "{what}");
     } else {
@@ -259,7 +259,7 @@ pub fn discover(options: &DiscoveryOptions) -> Discovered {
     let mut add =
         |result: Result<Option<Box<dyn Provider>>, ProviderError>, name: &str| match result {
             Ok(Some(provider)) => {
-                tracing::info!(
+                tracing::debug!(
                     provider = provider.name(),
                     metrics = provider.metrics().len(),
                     "provider ready"
@@ -334,6 +334,9 @@ pub fn discover(options: &DiscoveryOptions) -> Discovered {
     if root.is_host() {
         add(boxed(SelfProvider::discover(root)), "self");
     }
+    // One line for all of them: the journal reaches the SSD.
+    let names: Vec<&str> = providers.iter().map(|p| p.name()).collect();
+    tracing::info!(providers = %names.join(" "), "providers found");
     Discovered {
         providers,
         logitech,

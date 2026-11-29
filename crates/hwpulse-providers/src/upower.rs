@@ -404,9 +404,11 @@ impl Device {
 
 /// Keeps the cache in sync with UPower, reconnecting if the service restarts.
 async fn run(shared: Arc<Mutex<Shared>>, changes: Arc<Notify>, bus: SystemBus) {
+    let mut logged = false;
     loop {
         if let Err(error) = watch(&shared, &changes, &bus).await {
-            tracing::warn!(%error, "UPower unavailable; retrying later");
+            let what = "UPower unavailable; batteries and peripherals disabled for now";
+            crate::log_unavailable(&mut logged, &error, what);
         }
         {
             let mut state = lock(&shared);
