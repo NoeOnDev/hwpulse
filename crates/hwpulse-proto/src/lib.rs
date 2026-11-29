@@ -28,7 +28,7 @@
 //! | `StartSelfTest(disk)` | `s →` | short SMART self-test (asks for the admin password) |
 //! | `ListPeripheralSettings()` | `→ a(ssssssdddasss)` | changeable Logitech settings |
 //! | `SetPeripheralSetting(device, key, value)` | `s, s, s →` | change one, confirmed by the device |
-//! | `GetProcesses()` | `→ a(ussdtdddt)` | process list; rates since the previous call |
+//! | `GetProcesses()` | `→ a(ussdtdddtus)` | process list (see [`ProcessInfo`]); rates since the previous call |
 //! | `GetRootProcesses()` | `→ (bb)` | privileged service installed, system processes' I/O enabled |
 //! | `SetRootProcesses(enabled)` | `b →` | change that option (administrator password) |
 //!

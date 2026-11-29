@@ -100,7 +100,10 @@ impl Serialize for SampleValues<'_> {
 
 impl From<RequestError> for fdo::Error {
     fn from(error: RequestError) -> Self {
-        fdo::Error::InvalidArgs(error.to_string())
+        match error {
+            RequestError::TooManySubscriptions => fdo::Error::LimitsExceeded(error.to_string()),
+            _ => fdo::Error::InvalidArgs(error.to_string()),
+        }
     }
 }
 
@@ -389,4 +392,121 @@ impl Service {
     /// The set of metrics changed (device plugged or removed).
     #[zbus(signal)]
     pub(crate) async fn metrics_changed(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
+}
+
+#[cfg(test)]
+mod tests {
+    use hwpulse_providers::{SysRoot, SystemBus};
+    use zbus::object_server::Interface;
+
+    use super::*;
+
+    fn service(root: &std::path::Path) -> Service {
+        Service {
+            state: Arc::new(Mutex::new(State::new(Vec::new()))),
+            wake: Arc::new(Notify::new()),
+            alerts: Arc::new(Mutex::new(Alerts::default())),
+            paths: None,
+            rules_changed: Arc::new(Notify::new()),
+            power: Arc::new(Mutex::new(PowerState {
+                on_battery: false,
+                power_saver: false,
+                saver_enabled: true,
+            })),
+            power_changed: Arc::new(Notify::new()),
+            logitech: None,
+            processes: Arc::new(Processes::new(SysRoot::new(root), SystemBus::default())),
+        }
+    }
+
+    /// `(member, in → out)` of every method and signal, from the
+    /// introspection data the bus serves.
+    fn introspected(xml: &str) -> Vec<(String, String)> {
+        let attribute = |line: &str, name: &str| {
+            let start = line.find(&format!("{name}=\""))? + name.len() + 2;
+            Some(line[start..].split('"').next()?.to_owned())
+        };
+        let mut members = Vec::new();
+        let mut current: Option<(String, bool, String, String)> = None;
+        for line in xml.lines().map(str::trim) {
+            for kind in ["<method ", "<signal "] {
+                if line.starts_with(kind) {
+                    let name = attribute(line, "name").unwrap();
+                    current = Some((name, kind == "<signal ", String::new(), String::new()));
+                }
+            }
+            if let Some((_, signal, inputs, outputs)) = current.as_mut()
+                && line.starts_with("<arg ")
+            {
+                let kind = attribute(line, "type").unwrap();
+                if *signal || attribute(line, "direction").as_deref() == Some("out") {
+                    outputs.push_str(&kind);
+                } else {
+                    inputs.push_str(&kind);
+                }
+            }
+            let closes = line == "</method>" || line == "</signal>";
+            let empty = (line.starts_with("<method ") || line.starts_with("<signal "))
+                && line.ends_with("/>");
+            if (closes || empty)
+                && let Some((name, signal, inputs, outputs)) = current.take()
+            {
+                let signature = if signal {
+                    outputs
+                } else {
+                    format!("{inputs}→{outputs}")
+                };
+                members.push((name, signature));
+            }
+        }
+        members.sort();
+        members
+    }
+
+    /// The same, from the table in `hwpulse-proto`'s documentation. A
+    /// tuple result is written `(bb)` there and is two `out` args on the
+    /// bus.
+    fn documented(source: &str) -> Vec<(String, String)> {
+        let mut members: Vec<(String, String)> = source
+            .lines()
+            .filter_map(|line| line.strip_prefix("//! | "))
+            .filter(|row| row.starts_with('`') || row.starts_with("signal `"))
+            .map(|row| {
+                let mut cells = row.split('|').map(str::trim);
+                let member = cells.next().unwrap();
+                let name = member.split('`').nth(1).unwrap();
+                let name = name.split('(').next().unwrap().to_owned();
+                let signature = cells
+                    .next()
+                    .unwrap()
+                    .trim_matches('`')
+                    .replace([' ', ','], "");
+                let signature = match signature.split_once('→') {
+                    Some((inputs, outputs)) => {
+                        let outputs = outputs
+                            .strip_prefix('(')
+                            .and_then(|o| o.strip_suffix(')'))
+                            .filter(|o| !o.contains(['(', ')']))
+                            .unwrap_or(outputs);
+                        format!("{inputs}→{outputs}")
+                    }
+                    None => signature,
+                };
+                (name, signature)
+            })
+            .collect();
+        members.sort();
+        members
+    }
+
+    #[test]
+    fn the_documented_interface_is_the_one_served() {
+        let root = tempfile::tempdir().unwrap();
+        let mut xml = String::new();
+        service(root.path()).introspect_to_writer(&mut xml, 0);
+        let served = introspected(&xml);
+        assert!(served.len() > 15, "{xml}");
+        let documented = documented(include_str!("../../hwpulse-proto/src/lib.rs"));
+        assert_eq!(documented, served);
+    }
 }

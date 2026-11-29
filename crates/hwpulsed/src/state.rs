@@ -34,6 +34,14 @@ const RELEASE_GRACE: Duration = Duration::from_secs(5);
 /// arrives after its client left (unique bus names are never reused).
 const DEPARTED_MEMORY: usize = 64;
 
+/// Most subscriptions one client may hold. The app and the panel use a
+/// few; more is a client subscribing in a loop, and each subscription
+/// costs work every cycle.
+const MAX_SUBSCRIPTIONS_PER_CLIENT: usize = 32;
+
+/// Most metric ids one request may name: more than any machine offers.
+const MAX_METRICS_PER_REQUEST: usize = 1024;
+
 /// Consecutive reads over (or well under) its budget before a provider is
 /// read one tier slower (or back at its pace).
 const DEMOTE_AFTER: u8 = 5;
@@ -172,6 +180,10 @@ pub(crate) enum RequestError {
     UnknownMetric(String),
     #[error("the client left the bus")]
     ClientGone,
+    #[error("more than {MAX_METRICS_PER_REQUEST} metric ids in one request")]
+    TooManyMetrics,
+    #[error("more than {MAX_SUBSCRIPTIONS_PER_CLIENT} subscriptions for one client")]
+    TooManySubscriptions,
 }
 
 /// The daemon's whole mutable state.
@@ -310,6 +322,9 @@ impl State {
         interval_ms: u32,
         now: Instant,
     ) -> Result<u32, RequestError> {
+        if ids.len() > MAX_METRICS_PER_REQUEST {
+            return Err(RequestError::TooManyMetrics);
+        }
         // Unknown but valid ids are accepted: a peripheral may come back.
         let metrics: Vec<MetricId> = ids.iter().filter_map(|id| MetricId::new(id).ok()).collect();
         if metrics.is_empty() {
@@ -320,6 +335,14 @@ impl State {
         // not leave it behind, read for nobody until the daemon restarts.
         if self.departed.iter().any(|gone| gone == owner) {
             return Err(RequestError::ClientGone);
+        }
+        let held = self
+            .subscriptions
+            .values()
+            .filter(|s| s.owner == owner)
+            .count();
+        if held >= MAX_SUBSCRIPTIONS_PER_CLIENT {
+            return Err(RequestError::TooManySubscriptions);
         }
         let interval =
             Duration::from_millis(u64::from(interval_ms)).clamp(MIN_INTERVAL, MAX_INTERVAL);
@@ -641,6 +664,7 @@ impl State {
     ) -> Vec<(MetricId, Value)> {
         let requested: Vec<usize> = ids
             .iter()
+            .take(MAX_METRICS_PER_REQUEST)
             .filter_map(|id| MetricId::new(id).ok())
             .filter_map(|id| self.by_id.get(&id).copied())
             .collect();
@@ -1086,6 +1110,29 @@ mod tests {
         let later = now + Duration::from_secs(3);
         let (emissions, _) = state.collect_tick(later, 3000);
         assert_eq!(emissions.len(), 1, "back as soon as it unlocks");
+    }
+
+    #[test]
+    fn a_client_cannot_pile_up_subscriptions_or_ids() {
+        let (fake, _) = Fake::new("a", Tier::Bar, 1);
+        let mut state = State::new(vec![Box::new(fake)]);
+        let now = Instant::now();
+        for _ in 0..MAX_SUBSCRIPTIONS_PER_CLIENT {
+            state.subscribe(":1.7", &ids(&["a.m0"]), 1000, now).unwrap();
+        }
+        assert!(matches!(
+            state.subscribe(":1.7", &ids(&["a.m0"]), 1000, now),
+            Err(RequestError::TooManySubscriptions)
+        ));
+        // Another client is not affected, and a freed place can be used.
+        assert!(state.subscribe(":1.8", &ids(&["a.m0"]), 1000, now).is_ok());
+        state.unsubscribe(":1.7", 1).unwrap();
+        assert!(state.subscribe(":1.7", &ids(&["a.m0"]), 1000, now).is_ok());
+        let many = vec!["a.m0".to_owned(); MAX_METRICS_PER_REQUEST + 1];
+        assert!(matches!(
+            state.subscribe(":1.8", &many, 1000, now),
+            Err(RequestError::TooManyMetrics)
+        ));
     }
 
     #[test]

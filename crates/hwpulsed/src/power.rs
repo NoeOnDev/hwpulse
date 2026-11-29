@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures_util::StreamExt;
-use hwpulse_providers::SystemBus;
+use hwpulse_providers::{SystemBus, log_unavailable};
 use tokio::sync::Notify;
 
 use crate::service::lock;
@@ -59,9 +59,14 @@ impl PowerState {
 
 /// Follows `OnBattery` forever; `changed` fires on every change.
 pub(crate) async fn watch(power: Arc<Mutex<PowerState>>, changed: Arc<Notify>, bus: SystemBus) {
+    let mut logged = false;
     loop {
         if let Err(error) = follow(&power, &changed, &bus).await {
-            tracing::info!(%error, "UPower unavailable; assuming mains power");
+            log_unavailable(
+                &mut logged,
+                &error,
+                "UPower unavailable; assuming mains power",
+            );
         }
         update(&power, &changed, false);
         tokio::time::sleep(RETRY).await;
@@ -105,9 +110,14 @@ pub(crate) async fn watch_profile(
     changed: Arc<Notify>,
     bus: SystemBus,
 ) {
+    let mut logged = false;
     loop {
         if let Err(error) = follow_profile(&power, &changed, &bus).await {
-            tracing::info!(%error, "power profiles unavailable; ignoring them");
+            log_unavailable(
+                &mut logged,
+                &error,
+                "power profiles unavailable; ignoring them",
+            );
         }
         update_profile(&power, &changed, "");
         tokio::time::sleep(RETRY).await;

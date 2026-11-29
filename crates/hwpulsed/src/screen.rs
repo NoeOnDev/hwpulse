@@ -21,7 +21,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures_util::StreamExt;
-use hwpulse_providers::SystemBus;
+use hwpulse_providers::{SystemBus, log_unavailable};
 use tokio::sync::Notify;
 use zbus::OwnedObjectPath;
 
@@ -39,12 +39,8 @@ pub(crate) async fn watch(state: Arc<Mutex<State>>, wake: Arc<Notify>, bus: Syst
     let mut logged = false;
     loop {
         if let Err(error) = follow(&state, &wake, &bus).await {
-            if logged {
-                tracing::debug!(%error, "cannot follow the screen lock; screen taken as unlocked");
-            } else {
-                tracing::info!(%error, "cannot follow the screen lock; screen taken as unlocked");
-                logged = true;
-            }
+            let what = "cannot follow the screen lock; screen taken as unlocked";
+            log_unavailable(&mut logged, &error, what);
         }
         apply(&state, &wake, false);
         tokio::time::sleep(RETRY).await;

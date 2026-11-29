@@ -400,12 +400,14 @@ async fn forget_departed_clients(
 ) {
     let result: zbus::Result<()> = async {
         let bus = zbus::fdo::DBusProxy::new(&connection).await?;
-        let mut changes = bus.receive_name_owner_changed().await?;
+        // Only departures (no new owner): the bus does not wake the daemon
+        // for every name that appears in the session.
+        let mut changes = bus.receive_name_owner_changed_with_args(&[(2, "")]).await?;
         while let Some(signal) = changes.next().await {
             let Ok(args) = signal.args() else { continue };
-            let name = args.name.to_string();
+            let name = args.name.as_str();
             if args.new_owner.is_none() && name.starts_with(':') {
-                let removed = lock(&state).remove_owner(&name);
+                let removed = lock(&state).remove_owner(name);
                 if removed > 0 {
                     tracing::debug!(client = name, removed, "client left; subscriptions dropped");
                     wake.notify_one();
