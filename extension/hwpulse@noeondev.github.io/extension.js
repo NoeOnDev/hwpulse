@@ -123,7 +123,7 @@ class HwPulseIndicator extends PanelMenu.Button {
             if (this.menu.isOpen)
                 this._onMenuToggled(true);
         }));
-        this.menu.connect('open-state-changed', (_menu, open) => this._onMenuToggled(open));
+        this._menuId = this.menu.connect('open-state-changed', (_menu, open) => this._onMenuToggled(open));
         // A different screen changes how much fits.
         this._monitorsId = Main.layoutManager.connect('monitors-changed', () => this._queueFit());
 
@@ -698,6 +698,7 @@ class HwPulseIndicator extends PanelMenu.Button {
         for (const id of this._settingsIds)
             this._settings.disconnect(id);
         this._settingsIds = [];
+        this.menu.disconnect(this._menuId);
         Main.layoutManager.disconnect(this._monitorsId);
         if (this._staleId)
             GLib.source_remove(this._staleId);

@@ -101,6 +101,17 @@
   <content_rating type="oars-1.1"/>
 
   <releases>
+    <release version="0.1.1" date="2026-11-29">
+      <url type="details">https://github.com/NoeOnDev/hwpulse/releases/tag/v0.1.1</url>
+      <description>
+        <ul>
+          <li>Software centres show the description and the screenshots of the app</li>
+          <li xml:lang="es">Los centros de software muestran la descripción y las capturas de la app</li>
+          <li>The extension disconnects the signal of its menu when it is disabled</li>
+          <li xml:lang="es">La extensión desconecta la señal de su menú al desactivarse</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.0" date="2026-11-29">
       <url type="details">https://github.com/NoeOnDev/hwpulse/releases/tag/v0.1.0</url>
       <description>

@@ -402,7 +402,7 @@ Revisión de lo que faltaba para publicar, en cuatro partes:
 
 **Estado 12d (2026-11-29):** completada. La extensión carga, muestra la barra y el menú, abre sus preferencias y se desactiva y reactiva sin errores en GNOME Shell 46.0, 47.10, 48.8, 49.0 y 50.1, en contenedores. La app instalada se busca ahora con `Shell.AppSystem`.
 
-**Fase 12 completada.** El icono propio llegó con la revisión final ([ADR 0031](adr/0031-final-review.md)). El README para quien llega de fuera está en inglés (`README.md`) con su versión en español (`README.es.md`) y sus capturas en `docs/media/`; el video de demostración se monta con `tools/demo-video/`. La versión 0.1.0 se publicó en GitHub el 2026-11-29, y el video está en el README. Los paquetes de cada versión se publican además en un repositorio APT propio ([ADR 0032](adr/0032-apt-repository.md)), para instalar con `sudo apt install hwpulse` y recibir las actualizaciones. La app lleva sus metadatos AppStream (`packaging/metainfo/`), que llegan con la versión siguiente a la 0.1.0.
+**Fase 12 completada.** El icono propio llegó con la revisión final ([ADR 0031](adr/0031-final-review.md)). El README para quien llega de fuera está en inglés (`README.md`) con su versión en español (`README.es.md`) y sus capturas en `docs/media/`; el video de demostración se monta con `tools/demo-video/`. La versión 0.1.0 se publicó en GitHub el 2026-11-29, y el video está en el README. Los paquetes de cada versión se publican además en un repositorio APT propio ([ADR 0032](adr/0032-apt-repository.md)), para instalar con `sudo apt install hwpulse` y recibir las actualizaciones. La app lleva sus metadatos AppStream (`packaging/metainfo/`), desde la versión 0.1.1.
 
 ### Mejoras sueltas
 

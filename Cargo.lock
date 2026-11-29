@@ -693,7 +693,7 @@ checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
 
 [[package]]
 name = "hwpulse-app"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "futures-util",
  "gtk4",
@@ -707,7 +707,7 @@ dependencies = [
 
 [[package]]
 name = "hwpulse-cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -721,18 +721,18 @@ dependencies = [
 
 [[package]]
 name = "hwpulse-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "hwpulse-i18n"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "hwpulse-privd"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "hwpulse-proto",
@@ -747,7 +747,7 @@ dependencies = [
 
 [[package]]
 name = "hwpulse-proto"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "hwpulse-core",
  "zbus",
@@ -755,7 +755,7 @@ dependencies = [
 
 [[package]]
 name = "hwpulse-providers"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "futures-util",
  "hwpulse-core",
@@ -774,7 +774,7 @@ dependencies = [
 
 [[package]]
 name = "hwpulsed"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "futures-util",
