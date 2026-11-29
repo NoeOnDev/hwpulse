@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- The icon of HwPulse: a chip with the pulse of the symbolic icon on it. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="body" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3a4b57"/>
+      <stop offset="1" stop-color="#27343d"/>
+    </linearGradient>
+    <linearGradient id="pulse" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#3ad6c8"/>
+      <stop offset="1" stop-color="#8ff0a4"/>
+    </linearGradient>
+  </defs>
+  <rect x="34" y="8" width="8" height="18" rx="3" fill="#b5b4b1"/>
+  <rect x="34" y="104" width="8" height="18" rx="3" fill="#8a8986"/>
+  <rect x="8" y="34" width="18" height="8" rx="3" fill="#b5b4b1"/>
+  <rect x="102" y="34" width="18" height="8" rx="3" fill="#b5b4b1"/>
+  <rect x="47" y="8" width="8" height="18" rx="3" fill="#b5b4b1"/>
+  <rect x="47" y="104" width="8" height="18" rx="3" fill="#8a8986"/>
+  <rect x="8" y="47" width="18" height="8" rx="3" fill="#b5b4b1"/>
+  <rect x="102" y="47" width="18" height="8" rx="3" fill="#b5b4b1"/>
+  <rect x="60" y="8" width="8" height="18" rx="3" fill="#b5b4b1"/>
+  <rect x="60" y="104" width="8" height="18" rx="3" fill="#8a8986"/>
+  <rect x="8" y="60" width="18" height="8" rx="3" fill="#b5b4b1"/>
+  <rect x="102" y="60" width="18" height="8" rx="3" fill="#b5b4b1"/>
+  <rect x="73" y="8" width="8" height="18" rx="3" fill="#b5b4b1"/>
+  <rect x="73" y="104" width="8" height="18" rx="3" fill="#8a8986"/>
+  <rect x="8" y="73" width="18" height="8" rx="3" fill="#b5b4b1"/>
+  <rect x="102" y="73" width="18" height="8" rx="3" fill="#b5b4b1"/>
+  <rect x="86" y="8" width="8" height="18" rx="3" fill="#b5b4b1"/>
+  <rect x="86" y="104" width="8" height="18" rx="3" fill="#8a8986"/>
+  <rect x="8" y="86" width="18" height="8" rx="3" fill="#b5b4b1"/>
+  <rect x="102" y="86" width="18" height="8" rx="3" fill="#b5b4b1"/>
+  <rect x="20" y="24" width="88" height="88" rx="14" fill="#151c21"/>
+  <rect x="20" y="20" width="88" height="88" rx="14" fill="url(#body)"/>
+  <rect x="30" y="30" width="68" height="68" rx="9" fill="#10171b"/>
+  <polyline points="36,64 47,64 53,48 64,83 75,37 81,64 92,64" fill="none" stroke="url(#pulse)" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

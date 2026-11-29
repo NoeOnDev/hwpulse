@@ -1,12 +1,99 @@
-# HwPulse
+<p align="center">
+  <img src="packaging/icons/hicolor/scalable/apps/io.github.NoeOnDev.HwPulse.svg" width="112" alt="">
+</p>
 
-Monitor de hardware para Linux/GNOME: lo esencial en la barra superior y todo el detalle en una app de escritorio, en tiempo real y sin perjudicar al propio hardware.
+<h1 align="center">HwPulse</h1>
 
-> **Estado:** Fase 8 completada (alertas, modo batería, exportación del historial, preferencias, autoprueba SMART, soporte de AMD, ajustes de periféricos Logitech y procesos de la GPU). El daemon lee CPU (Intel y AMD), RAM, disco y salud del SSD, sensores, GPU Intel, NVIDIA y AMD, batería, periféricos y Bluetooth (incluidos los ajustes de mouses y teclados Logitech por HID++, por Bluetooth o con receptor Unifying, Bolt o Lightspeed), red, audio, pantallas, dispositivos USB y PCI, sistema y firmware; la extensión muestra lo esencial en la barra superior y la app de escritorio, todo con gráficas e historial. Un servicio de sistema opcional agrega los vatios del CPU, el uso de la iGPU por motor y los módulos de RAM, sin pedir contraseña.
+<p align="center">
+  A hardware monitor for GNOME: the essentials in the top bar, every detail in a desktop app, and the same data in your terminal.
+</p>
 
-## Instalar
+<p align="center">
+  <b>English</b> · <a href="README.es.md">Español</a>
+</p>
 
-Probado en Ubuntu 24.04 y Zorin OS 18 (GNOME 46). Hacen falta Rust (con `rustup`) y las librerías de desarrollo; la lista exacta está en [CONTRIBUTING.md](CONTRIBUTING.md#requisitos).
+![The top bar, its menu, and the app opening on the Processor page](docs/media/demo.webp)
+
+HwPulse reads your hardware in real time without getting in its way: it never starts a process to read a value, never wakes a GPU or a wireless device that is asleep, reads only what is being shown or watched by an alert, and keeps its history in memory instead of writing it to the SSD.
+
+It comes in parts, and you install only the ones you want:
+
+- **A GNOME Shell extension** that shows the values you choose in the top bar, with a summary on click.
+- **A desktop app** (GTK 4 and libadwaita) with a page per component, charts and history.
+- **A terminal client**, `hwpulse`, to list, read, watch and export the same data.
+
+All three talk to a small user daemon that does the reading.
+
+## Screenshots
+
+| | |
+|---|---|
+| ![Overview page](docs/media/overview.png) | ![Processor page](docs/media/processor.png) |
+| **Overview.** One card per component; a click opens its page. | **Processor.** Usage and frequency of every thread, temperature of every core. |
+| ![Storage page](docs/media/storage.png) | ![Peripherals page](docs/media/peripherals.png) |
+| **Storage.** Activity, temperature and the health the SSD reports. | **Peripherals.** Batteries of mice, keyboards and headphones, and the settings of Logitech devices. |
+
+<p align="center">
+  <img src="docs/media/menu.png" width="45%" alt="The menu of the top bar">
+  &nbsp;
+  <img src="docs/media/preferences.png" width="45%" alt="The preferences of the extension">
+</p>
+
+<p align="center">
+  The menu of the top bar, and the preferences where you choose what the bar and the menu show.
+</p>
+
+## What it reads
+
+- **Processor** (Intel and AMD): usage and frequency in total and per thread, temperature of the package and of each core, power draw, load average.
+- **Memory:** RAM and swap, and each module with its type, speed and slot.
+- **Graphics:** Intel, NVIDIA and AMD GPUs: usage, temperature, power, VRAM and frequencies. On NVIDIA, the processes using the GPU.
+- **Storage:** read and write rates, temperature, and the SMART health of NVMe drives: life used, spare, data written, power-on time, unsafe shutdowns.
+- **Sensors:** board temperatures and fans.
+- **Power:** battery charge, state, health and cycles; what the battery is drawing; chargers.
+- **Peripherals:** batteries of wireless mice, keyboards and headphones; Bluetooth devices; settings of Logitech mice and keyboards.
+- **Network, audio, displays, USB and PCI devices, system and firmware.**
+
+It was developed and tested on an HP Victus 16 (Intel Core i5-11400H, Intel UHD and NVIDIA RTX 3050 Ti, NVMe SSD). The AMD processor and GPU support is written from the kernel's documentation and checked against synthetic data; it has not been tried on real AMD hardware yet. Reports from other machines are welcome.
+
+## Install
+
+HwPulse needs **GNOME Shell 46 to 50**. The packages are built on **Ubuntu 24.04** and were tested there, on Ubuntu 26.04 and on Zorin OS 18.
+
+Download the `.deb` files of the [latest release](https://github.com/NoeOnDev/hwpulse/releases/latest) into an empty folder and, from that folder, install them:
+
+```bash
+sudo apt install ./*.deb
+```
+
+Then log out and back in, and turn the extension on if it is not already:
+
+```bash
+gnome-extensions enable hwpulse@noeondev.github.io
+```
+
+### Only one part
+
+Every part is its own package. All of them need `hwpulse-daemon`, which goes along.
+
+| I want | Packages to install |
+|---|---|
+| Everything | all six |
+| Only the top bar | `gnome-shell-extension-hwpulse`, `hwpulse-daemon` |
+| Only the app | `hwpulse-app`, `hwpulse-daemon` |
+| Only the terminal | `hwpulse-cli`, `hwpulse-daemon` |
+
+For example, only the terminal client:
+
+```bash
+sudo apt install ./hwpulse-daemon_*.deb ./hwpulse-cli_*.deb
+```
+
+`hwpulse-privd` is optional. It is a small system service that adds what needs privileges to read: the watts of the processor, the usage of the Intel GPU by engine and the details of the memory modules. Nothing else runs as root.
+
+### Build it yourself
+
+You need Rust (through `rustup`) and the development libraries listed in [CONTRIBUTING.md](CONTRIBUTING.md#requisitos).
 
 ```bash
 git clone https://github.com/NoeOnDev/hwpulse.git && cd hwpulse
@@ -20,91 +107,102 @@ scripts/build-deb.sh
 sudo apt install ./target/debian/*.deb
 ```
 
-Es la única vez que se pide la contraseña. Después, cierra la sesión y vuelve a entrar (en X11 basta Alt+F2, `r`, Enter) y activa la extensión si no lo estaba:
+## Using it
 
-```bash
-gnome-extensions enable hwpulse@noeondev.github.io
+### The top bar
+
+By default the bar shows the usage and temperature of the processor, the usage of the RAM and the usage and temperature of the GPU. A value turns amber when it gets near its alert and red when it reaches it. If not everything fits, the bar hides the last values and says how many.
+
+A click opens a summary with one row per component. A click on a row opens the app on that page.
+
+In the preferences of the extension you choose the values of the bar, with a search and a live preview, whether each component gets an icon, a short tag or nothing, and which rows the menu has, in what order and with what values.
+
+### The app
+
+**HwPulse** is in the applications menu. Its Overview has a card per component, and each page has its charts (the last two minutes, with the value under the pointer), its details and, where it applies, its actions:
+
+- **Graphics:** the processes using each NVIDIA GPU, with their usage and VRAM. A GPU that is asleep is not asked, so looking does not wake it.
+- **Storage:** a button starts the short self-test of an NVMe drive. GNOME asks for the administrator password; HwPulse never sees it.
+- **Peripherals:** "Configure…" opens the settings of each Logitech mouse or keyboard: sensitivity, polling rate, onboard profiles, SmartShift, scroll direction, Fn keys. They are saved on the device.
+- **Export history:** every page with charts saves the last ten minutes of its values as CSV or JSON.
+
+The preferences (☰ → Preferences) hold the update interval, the battery saver and the alerts.
+
+### The terminal
+
+```console
+$ hwpulse get cpu.usage cpu.package.temp memory.usage 'gpu.*.temp' 'disk.*.temp'
+Total usage                                     5.4 %   cpu.usage
+Package temperature                             58 °C   cpu.package.temp
+RAM usage                                      41.5 %   memory.usage
+SSD temperature                                 42 °C   disk.nvme0n1.temp
+GPU temperature                                 57 °C   gpu.nvidia0.temp
 ```
 
-### Solo una parte
-
-Cada componente tiene su paquete; todos necesitan `hwpulse-daemon`, que `apt` instala con ellos.
-
-| Quiero | Paquetes |
+| Command | What it does |
 |---|---|
-| Todo | `hwpulse` |
-| Solo el indicador de la barra | `gnome-shell-extension-hwpulse` |
-| Solo la app | `hwpulse-app` |
-| Solo la terminal | `hwpulse-cli` |
-| Sin el servicio con privilegios | cualquiera de los anteriores con `--no-install-recommends` |
+| `hwpulse list` | Lists every value this computer offers |
+| `hwpulse get 'gpu.*'` | Reads the matching ones once |
+| `hwpulse watch` | Shows them live |
+| `hwpulse export 'cpu.*' -o cpu.csv` | Saves their recent history |
+| `hwpulse alerts` | Shows the alert rules and the active alerts |
+| `hwpulse peripherals` | Shows the settings of the Logitech devices |
+| `hwpulse stats` | Shows what each source costs to read |
 
-Por ejemplo, solo la terminal:
+`hwpulse --help` lists the rest.
+
+### Alerts
+
+The daemon sends a desktop notification, with or without the app open, when:
+
+- the processor, the GPU or the SSD stays too hot for a minute;
+- the SSD reports a problem or nears the end of its life;
+- a peripheral runs low on battery;
+- the computer was shut down unexpectedly.
+
+The thresholds are in the preferences of the app, or in the terminal: `hwpulse alerts set cpu_temp --threshold 90`.
+
+### On battery
+
+With the laptop unplugged, or with GNOME's "Power Saver" profile, HwPulse reads and sends the data half as often. `hwpulse power --saver off` turns that off.
+
+## Access to Logitech devices
+
+To talk to Logitech mice and keyboards, the daemon's package installs a udev rule (`60-hwpulse-logitech.rules`) that gives the user of the active session access to their `hidraw` nodes, as Solaar does. That node also carries what is typed on the keyboard, so any program of your session could read it, not only HwPulse.
+
+To take that access away, at the cost of the batteries read over HID++ and the settings of the peripherals:
 
 ```bash
-sudo apt install ./target/debian/hwpulse-daemon_*.deb ./target/debian/hwpulse-privd_*.deb ./target/debian/hwpulse-cli_*.deb
+sudo ln -s /dev/null /etc/udev/rules.d/60-hwpulse-logitech.rules
 ```
 
-## La barra y su menú
+Then restart. If you have Solaar installed, its own rule gives the same access to every Logitech device, so masking only this one changes nothing.
 
-La barra muestra el uso y la temperatura del procesador, el uso de la RAM y el uso y la temperatura de la GPU, cada componente con su icono; si la GPU dedicada está en reposo pone "reposo". Un valor se marca en ámbar cerca de su alerta y en rojo al alcanzarla. En las preferencias de la extensión se eligen las métricas (con buscador y vista previa) y si cada componente lleva un icono, una etiqueta corta (CPU, RAM, GPU) o nada. Si no caben todas, la barra oculta las últimas y pone «+N»; si el daemon no responde, muestra un aviso. Al hacer clic se abre un resumen con una fila por componente, con su icono y una barra de uso; al dar clic en una fila se abre la app en esa página. En la página «Menú» de las preferencias se elige qué filas aparecen, en qué orden y qué valores lleva cada una (por ejemplo, la temperatura y la frecuencia de la GPU NVIDIA, sin la iGPU); «Restablecer» vuelve al menú por defecto.
+## The parts
 
-## Probarlo durante el desarrollo
-
-Sin empaquetar, para tu usuario y sin el servicio con privilegios:
-
-```bash
-scripts/dev-install.sh
-```
-
-```bash
-hwpulse watch
-```
-
-La primera vez hay que recargar GNOME Shell (Alt+F2, `r`, Enter en X11) y activar la extensión:
-
-```bash
-gnome-extensions enable hwpulse@noeondev.github.io
-```
-
-La app aparece en el menú de aplicaciones como **HwPulse**, y también se abre desde el menú de la barra. Su Resumen tiene una tarjeta por componente que lleva a su página; las gráficas muestran los últimos 2 minutos, con su escala a la derecha, y al pasar el cursor, el valor de cada momento; las baterías se ven como medidores.
-
-`hwpulse list` muestra todas las métricas, `hwpulse get 'gpu.*'` lee las que coincidan y `hwpulse stats` enseña cuánto cuesta leer cada fuente. El daemon arranca solo la primera vez que un cliente lo necesita.
-
-**Alertas.** El daemon avisa con una notificación del escritorio si el procesador, la GPU o el SSD se calientan demasiado durante un minuto, si el SSD informa de un problema o se acerca al final de su vida útil, si un periférico se queda con poca batería o si hubo un apagado inesperado. `hwpulse alerts` muestra las reglas y las alertas activas; `hwpulse alerts set cpu_temp --threshold 90` cambia un umbral y `hwpulse alerts set ssd_temp --off` desactiva una regla.
-
-**Modo batería.** Con la laptop desconectada de la corriente o con el perfil «Ahorro de energía» de GNOME, HwPulse lee y envía los datos la mitad de veces: la barra se actualiza cada 2 s y la app cada 1 s. `hwpulse power` muestra el estado y `hwpulse power --saver off` lo desactiva.
-
-**Exportar el historial.** El botón "Exportar historial" de cada página de la app guarda los últimos 10 minutos de sus métricas en CSV, o en JSON si el nombre termina en `.json`. Desde la terminal: `hwpulse export 'cpu.*' -o cpu.csv`. Solo hay historial de las métricas que algún cliente ha leído recientemente.
-
-**Procesos de la GPU.** En la página Gráficos, bajo las gráficas de cada GPU NVIDIA, se ven los procesos que la usan, con su uso, su VRAM y el icono de su aplicación. Se actualizan cada 2 s solo mientras miras la página, y aparecen también los de root sin pedir contraseña. Una GPU en reposo no se consulta, así que no la despierta. Para la CPU, la memoria o el disco de cada proceso está el Monitor del sistema de GNOME.
-
-**Ajustes de los periféricos Logitech.** En la página Periféricos, "Configurar…" abre los ajustes de cada mouse o teclado: sensibilidad (DPI), tasa de sondeo, perfiles internos, SmartShift, sentido del desplazamiento y teclas Fn, según lo que tenga cada uno. Desde la terminal: `hwpulse peripherals` y `hwpulse peripherals set <dispositivo> <ajuste> <valor>`. Si usas solaar a la vez, puede volver a aplicar sus propios ajustes al reconectarse el dispositivo.
-
-**Acceso a los periféricos Logitech.** Para hablarles en HID++, el paquete instala una regla udev (`60-hwpulse-logitech.rules`) que da al usuario de la sesión activa acceso a los nodos `hidraw` de los mouses y teclados Logitech, como hace solaar. Ese nodo también lleva lo que se escribe en el teclado, así que cualquier programa de la sesión podría leerlo, no solo HwPulse. Para quitar ese acceso, con lo que se pierden la batería por HID++ y los ajustes de los periféricos, ejecuta `sudo ln -s /dev/null /etc/udev/rules.d/60-hwpulse-logitech.rules` y reinicia. Si tienes solaar instalado, su regla (`60-solaar.rules`) da ese mismo acceso a todos los dispositivos Logitech, receptores incluidos, así que enmascarar solo la de HwPulse no cambia nada.
-
-**Preferencias.** En la app, menú ☰ → Preferencias (Ctrl+,): frecuencia de actualización, modo batería y alertas con sus umbrales.
-
-**Autoprueba del SSD.** En la página Almacenamiento, el botón "Iniciar" de la fila "Última autoprueba" lanza la autoprueba corta del NVMe (unos minutos, sin tocar los datos). GNOME pide la contraseña de administrador; HwPulse no la ve. Desde la terminal: `hwpulse selftest nvme0n1`.
-
-## Componentes
-
-| Componente | Paquete | Qué hace |
+| Program | Package | What it does |
 |---|---|---|
-| `hwpulsed` | `hwpulse-daemon` | Daemon de usuario: lee el hardware y lo sirve por D-Bus |
-| `hwpulse-privd` | `hwpulse-privd` | Servicio de sistema opcional para los datos que necesitan privilegios |
-| `hwpulse` | `hwpulse-cli` | Cliente de terminal |
-| `hwpulse-app` | `hwpulse-app` | App de escritorio (GTK4 + libadwaita) |
-| Extensión GNOME | `gnome-shell-extension-hwpulse` | Indicador en la barra superior |
+| `hwpulsed` | `hwpulse-daemon` | User daemon: reads the hardware and serves it over D-Bus |
+| `hwpulse-privd` | `hwpulse-privd` | Optional system service for what needs privileges |
+| `hwpulse` | `hwpulse-cli` | Terminal client |
+| `hwpulse-app` | `hwpulse-app` | Desktop app |
+| GNOME Shell extension | `gnome-shell-extension-hwpulse` | Values in the top bar and their menu |
 
-La interfaz está en inglés y en español; sigue el idioma de la sesión.
+The interface is in English and Spanish, and follows the language of your session.
 
-## Documentación
+<p align="center">
+  <img src="docs/media/overview-es.png" width="70%" alt="The Overview page in Spanish">
+</p>
 
-- [Plan de implementación](docs/PLAN.md)
-- [Arquitectura](docs/ARCHITECTURE.md)
-- [Decisiones de arquitectura](docs/adr/)
-- [Cómo contribuir](CONTRIBUTING.md)
+## Documentation
 
-## Licencia
+The project's internal documentation is in Spanish:
 
-[GPL-3.0-or-later](LICENSE). Cada archivo de código lleva su encabezado `SPDX-License-Identifier`.
+- [Architecture](docs/ARCHITECTURE.md)
+- [Architecture decisions](docs/adr/)
+- [Implementation plan](docs/PLAN.md)
+- [How to contribute](CONTRIBUTING.md)
+
+## License
+
+[GPL-3.0-or-later](LICENSE).

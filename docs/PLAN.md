@@ -402,7 +402,7 @@ Revisión de lo que faltaba para publicar, en cuatro partes:
 
 **Estado 12d (2026-11-29):** completada. La extensión carga, muestra la barra y el menú, abre sus preferencias y se desactiva y reactiva sin errores en GNOME Shell 46.0, 47.10, 48.8, 49.0 y 50.1, en contenedores. La app instalada se busca ahora con `Shell.AppSystem`.
 
-**Fase 12 completada.** Falta, antes de la primera versión: el README para quien llega de fuera, un video de demostración y los metadatos AppStream de la app (el icono propio llegó con la revisión final, [ADR 0031](adr/0031-final-review.md)).
+**Fase 12 completada.** El icono propio llegó con la revisión final ([ADR 0031](adr/0031-final-review.md)). El README para quien llega de fuera está en inglés (`README.md`) con su versión en español (`README.es.md`) y sus capturas en `docs/media/`; el video de demostración se monta con `tools/demo-video/`. Falta, antes de la primera versión: publicar la versión en GitHub (el README enlaza a sus paquetes) y subir el video al README desde el editor web de GitHub. Los metadatos AppStream de la app siguen pendientes.
 
 ### Mejoras sueltas
 

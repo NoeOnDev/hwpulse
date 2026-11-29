@@ -18,7 +18,7 @@ Monitor de hardware en Rust: daemon de usuario + servicio de sistema mínimo + a
 - Respetar las dependencias entre crates de `docs/ARCHITECTURE.md`: `hwpulse-core` sin I/O; clientes solo dependen de `core`, `proto` e `i18n`; `hwpulse-privd` no depende de `hwpulse-providers`.
 - Reglas de rendimiento de `docs/adr/0004-performance-rules.md`: nunca lanzar procesos para leer datos, no despertar dispositivos en reposo, leer solo lo suscrito, sin escrituras al SSD.
 - Sin `unwrap`/`expect`/`panic` fuera de pruebas; `unsafe` solo con comentario `// SAFETY:`.
-- Identificadores, comentarios y logs en inglés; documentación en español de México.
+- Identificadores, comentarios y logs en inglés; documentación en español de México. La excepción es el README: `README.md` va en inglés y `README.es.md` en español, y se cambian juntos.
 - Textos de la interfaz en inglés en el código, con `hwpulse_i18n::tr` y compañía (primer argumento siempre literal) o `_()` en la extensión; cada texto nuevo lleva su traducción al español de México en `crates/hwpulse-i18n/po/es.po` o `extension/po/es.po` (ADR 0029). Las pruebas fallan si falta o sobra alguna.
 - API objetivo: GTK 4.14, libadwaita 1.5 y GNOME Shell 46 (Ubuntu 24.04 / Zorin OS 18) como mínimo; la extensión declara solo las versiones de GNOME probadas (46 a 50, ADR 0030).
 - Para documentación de crates (`zbus`, `gtk4-rs`, `nvml-wrapper`, …) usar Context7 (`ctx7`).
