@@ -261,14 +261,14 @@ fn metric_specs(device: &Device) -> Vec<Spec> {
             (
                 Field::Energy,
                 "energy",
-                mark("Current energy"),
+                mark("Remaining energy"),
                 Unit::WattHours,
                 p,
             ),
             (
                 Field::EnergyFull,
                 "energy_full",
-                mark("Actual capacity"),
+                mark("Full-charge capacity"),
                 Unit::WattHours,
                 p,
             ),

@@ -70,6 +70,10 @@ Antes de la primera versión se recorrieron de punta a punta la app, la extensi�
 - Los encabezados de la tabla de procesos de la GPU son pequeños y atenuados, como los de la barra lateral.
 - En la extensión: las etiquetas cortas «Fan», «Temp» y «Bat» se traducen; la pestaña de preferencias usa un icono que todos los temas tienen; el menú usa la orientación del diseño en vez de una propiedad obsoleta en GNOME 50.
 
+**HwPulse tiene icono propio.** La app usaba el icono genérico de monitor del sistema del tema, que cambia de un escritorio a otro y no la distingue. El icono nuevo es un chip con la línea de pulso del icono simbólico de la extensión (`packaging/icons/`, a color y simbólico, con el identificador de la app como nombre). Lo usan el lanzador, la ventana, «Acerca de» y las notificaciones. Se instala con el paquete del daemon, que todos los demás necesitan: así una notificación lo muestra aunque la app no esté instalada.
+
+**Textos en inglés.** Se releyeron todos y se cambiaron los que sonaban traducidos: «Life used», «Available spare», «Full-charge capacity», «Remaining energy», «AC power», «on the device», «canceled», entre otros. Las traducciones al español no cambian.
+
 **El zip de la extensión no lleva el esquema compilado.** GNOME Shell lo compila al instalar, y extensions.gnome.org rechaza uno ya compilado. El paquete `.deb` no cambia: instala el XML en el sistema.
 
 ## Consecuencias
@@ -82,7 +86,7 @@ Antes de la primera versión se recorrieron de punta a punta la app, la extensi�
   - un periférico que solo informa niveles (el G304: «baja», «normal»…) se muestra con el porcentaje aproximado que UPower asigna a cada nivel (10 % para «baja»), igual que la barra de la configuración del escritorio; la cifra aparenta más precisión de la que hay;
   - la salud de la batería puede pasar de 100 % (105.2 % en el equipo de referencia) porque la capacidad real medida supera la de diseño; es el dato que da el firmware;
   - `hwpulse --help` sigue solo en inglés ([ADR 0029](0029-translations.md));
-  - la app sigue sin icono propio ni metadatos AppStream ([plan](../PLAN.md));
+  - la app sigue sin metadatos AppStream ([plan](../PLAN.md));
   - el texto del modo batería habla de «la laptop» también en un equipo de escritorio, donde ese ajuste no tiene efecto;
   - las preferencias de la extensión no impiden elegir tantas métricas de un componente que la barra se llene; la barra oculta grupos enteros, no valores sueltos ([ADR 0017](0017-panel-that-fits.md)).
 - No se pudo probar en pantalla, solo con pruebas y leyendo el código: la GPU dormida (el equipo de referencia la tiene siempre activa) y la extensión sin el daemon instalado (el equipo lo tiene).

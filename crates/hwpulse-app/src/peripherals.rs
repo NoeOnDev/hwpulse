@@ -39,7 +39,7 @@ pub(crate) fn group(
         // Why a mouse seen below (its last battery level) may be missing
         // here: it is only asked for its settings while it is awake.
         .description(tr(
-            "Changes are saved in the device itself. A device that is off or asleep is \
+            "Changes are saved on the device itself. A device that is off or asleep is \
              listed here once it wakes up.",
         ))
         .build();
@@ -202,7 +202,7 @@ impl Sender {
                 return;
             };
             match result {
-                Ok(()) => dialog.add_toast(adw::Toast::new(tr("Saved in the device"))),
+                Ok(()) => dialog.add_toast(adw::Toast::new(tr("Saved on the device"))),
                 Err(error) => {
                     let text = error.to_string();
                     glib::g_warning!("hwpulse", "setting not changed: {text}");

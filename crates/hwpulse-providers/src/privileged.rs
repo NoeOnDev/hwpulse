@@ -143,7 +143,11 @@ fn power_specs(domains: &[String]) -> Vec<Spec> {
         .filter_map(|domain| {
             let (segments, label, category): (&[&str], &str, Category) = match domain.as_str() {
                 "package" => (&["cpu", "power"], tr("Processor power"), Category::Cpu),
-                "cores" => (&["cpu", "power_cores"], tr("Core power"), Category::Cpu),
+                "cores" => (
+                    &["cpu", "power_cores"],
+                    tr("Processor cores power"),
+                    Category::Cpu,
+                ),
                 "uncore" => (&["gpu", "intel0", "power"], tr("iGPU power"), Category::Gpu),
                 "platform" => (
                     &["power", "system"],

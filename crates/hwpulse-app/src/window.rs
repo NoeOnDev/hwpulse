@@ -112,6 +112,8 @@ fn add_icon_paths(display: &gdk::Display) {
     if cfg!(debug_assertions) {
         let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         candidates.push(manifest.join("../../extension/hwpulse@noeondev.github.io/icons"));
+        // The app's own icon, which a package installs in the icon theme.
+        candidates.push(manifest.join("../../packaging/icons"));
     }
     for dir in candidates.into_iter().filter(|d| d.is_dir()) {
         theme.add_search_path(dir);
@@ -147,6 +149,8 @@ fn load_css() {
         return;
     };
     add_icon_paths(&display);
+    // The icon of the window where the desktop file is not looked at (X11).
+    gtk::Window::set_default_icon_name(crate::APP_ID);
     let provider = gtk::CssProvider::new();
     provider.load_from_string(CSS);
     gtk::style_context_add_provider_for_display(
@@ -206,11 +210,10 @@ fn main_menu() -> gtk::MenuButton {
 fn show_about(parent: &adw::ApplicationWindow) {
     adw::AboutDialog::builder()
         .application_name("HwPulse")
-        .application_icon("utilities-system-monitor")
+        .application_icon(crate::APP_ID)
         .version(env!("CARGO_PKG_VERSION"))
         .comments(tr(
-            "Temperatures, usage, power and batteries of your hardware in real time, \
-             without harming it.",
+            "Temperatures, usage, power and batteries of your hardware in real time, without wearing it down.",
         ))
         .license_type(gtk::License::Gpl30)
         .developer_name("NoeOnDev")
@@ -548,8 +551,7 @@ impl MainWindow {
             .icon_name("dialog-warning-symbolic")
             .title(tr("The HwPulse daemon is not responding"))
             .description(tr(
-                "Check that the hwpulse-daemon package is installed and that its service \
-                 runs (systemctl --user status hwpulsed), then try again.",
+                "Check that the hwpulse-daemon package is installed and that its service is running (systemctl --user status hwpulsed), then try again.",
             ))
             .child(&retry)
             .build();
@@ -761,7 +763,7 @@ async fn start_self_test(window: Rc<MainWindow>, disk: String, button: gtk::Butt
             // The name of the D-Bus error and the daemon's own error text,
             // which is not translated.
             window.toast(if text.contains("AccessDenied") {
-                tr("Self-test cancelled: the password was not given")
+                tr("Self-test canceled: the password was not given")
             } else if text.contains("already running") {
                 tr("A self-test is already running")
             } else {

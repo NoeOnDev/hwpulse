@@ -389,7 +389,7 @@ pub(crate) fn describe_smart_shift(reply: &[u8]) -> Option<String> {
             let _ = write!(text, ", {}", tr("SmartShift off"));
         }
         Some(threshold) => {
-            let _ = write!(text, ", {}", trf("free from speed {}", &[threshold]));
+            let _ = write!(text, ", {}", trf("free spin from speed {}", &[threshold]));
         }
     }
     if let Some(torque) = reply.get(2).filter(|t| **t > 0) {
@@ -533,7 +533,7 @@ mod tests {
         assert_eq!(parse_dpi(&[0, 0x03, 0xE8, 0x03, 0xE8]), Some(1000));
         assert_eq!(
             describe_smart_shift(&[2, 12, 75]).as_deref(),
-            Some("Ratchet, free from speed 12, force 75 %")
+            Some("Ratchet, free spin from speed 12, force 75 %")
         );
         assert_eq!(
             describe_wheel(&[0x03]).as_deref(),

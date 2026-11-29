@@ -121,6 +121,10 @@ put 755 "$bin/hwpulsed" usr/bin
 put_with_paths packaging/systemd/hwpulsed.service usr/lib/systemd/user
 put_with_paths "packaging/dbus/$app_id.Daemon.service" usr/share/dbus-1/services
 put 644 packaging/udev/60-hwpulse-logitech.rules usr/lib/udev/rules.d
+# The icon of HwPulse goes with the daemon, which every other package needs:
+# its notifications show it, and so do the app's launcher and window.
+put 644 "packaging/icons/hicolor/scalable/apps/$app_id.svg" usr/share/icons/hicolor/scalable/apps
+put 644 "packaging/icons/hicolor/symbolic/apps/$app_id-symbolic.svg" usr/share/icons/hicolor/symbolic/apps
 shlibs="$(shared_libraries "$bin/hwpulsed")"
 finish
 

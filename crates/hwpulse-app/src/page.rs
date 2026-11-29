@@ -403,7 +403,7 @@ impl Page {
             content.append(
                 &adw::StatusPage::builder()
                     .title(tr("No data"))
-                    .description(tr("This computer offers no metrics of this category."))
+                    .description(tr("This computer has no metrics in this category."))
                     .build(),
             );
         }

@@ -8,6 +8,10 @@ use zbus::{Connection, Variant};
 
 use crate::alerts::Notice;
 
+/// The icon of HwPulse, which the daemon's package installs in the icon
+/// theme: a notification shows it whether or not the app is installed.
+const NOTIFICATION_ICON: &str = "io.github.NoeOnDev.HwPulse";
+
 /// Sends notices, replacing the previous bubble of the same alert.
 #[derive(Debug)]
 pub(crate) struct Notifier {
@@ -44,7 +48,7 @@ impl Notifier {
                 &(
                     "HwPulse",
                     replaces,
-                    "utilities-system-monitor",
+                    NOTIFICATION_ICON,
                     notice.summary.as_str(),
                     notice.body.as_str(),
                     Vec::<&str>::new(),

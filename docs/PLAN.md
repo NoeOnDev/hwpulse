@@ -402,7 +402,7 @@ Revisión de lo que faltaba para publicar, en cuatro partes:
 
 **Estado 12d (2026-11-29):** completada. La extensión carga, muestra la barra y el menú, abre sus preferencias y se desactiva y reactiva sin errores en GNOME Shell 46.0, 47.10, 48.8, 49.0 y 50.1, en contenedores. La app instalada se busca ahora con `Shell.AppSystem`.
 
-**Fase 12 completada.** Falta, antes de la primera versión: el README para quien llega de fuera, un video de demostración, un icono propio para la app y sus metadatos AppStream.
+**Fase 12 completada.** Falta, antes de la primera versión: el README para quien llega de fuera, un video de demostración y los metadatos AppStream de la app (el icono propio llegó con la revisión final, [ADR 0031](adr/0031-final-review.md)).
 
 ### Mejoras sueltas
 
@@ -410,7 +410,7 @@ Revisión de lo que faltaba para publicar, en cuatro partes:
 
 ### Pendiente sin fase
 
-- **Publicación:** icono propio de la app (usa uno genérico del sistema) y metadatos AppStream, para que aparezca bien en GNOME Software y pueda ir a Flathub; enviar la extensión a extensions.gnome.org.
+- **Publicación:** metadatos AppStream de la app, para que aparezca bien en GNOME Software y pueda ir a Flathub; enviar la extensión a extensions.gnome.org.
 - **Traducciones:** la ayuda de `hwpulse --help` sigue solo en inglés ([ADR 0029](adr/0029-translations.md)); comprobar las traducciones de la extensión en GNOME 47 a 50 en un equipo real ([ADR 0030](adr/0030-shell-versions.md)).
 - **Con otro hardware:**
   - la zona `psys` con batería (Fase 4);

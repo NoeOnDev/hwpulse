@@ -70,13 +70,13 @@ const FIELDS: [(Field, &str, &str, Unit); 15] = [
     (
         Field::Attribute("percent_used", 1.0),
         "percent_used",
-        mark("Lifespan used"),
+        mark("Life used"),
         Unit::Percent,
     ),
     (
         Field::Attribute("avail_spare", 1.0),
         "available_spare",
-        mark("Available spare blocks"),
+        mark("Available spare"),
         Unit::Percent,
     ),
     (
@@ -684,7 +684,7 @@ mod tests {
             .find(|m| m.id.as_str() == "disk.nvme0n1.smart.percent_used")
             .unwrap()
             .label;
-        assert_eq!(label, "Lifespan used");
+        assert_eq!(label, "Life used");
     }
 
     #[test]
@@ -708,7 +708,7 @@ mod tests {
             .find(|m| m.id.as_str() == "disk.nvme1n1.smart.percent_used")
             .unwrap()
             .label;
-        assert_eq!(label, "Lifespan used (nvme1n1)");
+        assert_eq!(label, "Life used (nvme1n1)");
     }
 
     #[test]

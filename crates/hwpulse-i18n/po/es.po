@@ -139,11 +139,11 @@ msgid "Health status"
 msgstr "Estado de salud"
 
 #: crates/hwpulse-providers/src/smart.rs
-msgid "Lifespan used"
+msgid "Life used"
 msgstr "Vida útil gastada"
 
 #: crates/hwpulse-providers/src/smart.rs
-msgid "Available spare blocks"
+msgid "Available spare"
 msgstr "Bloques de reserva disponibles"
 
 #: crates/hwpulse-providers/src/smart.rs
@@ -551,11 +551,11 @@ msgid "Battery state"
 msgstr "Estado de la batería"
 
 #: crates/hwpulse-providers/src/upower.rs
-msgid "Current energy"
+msgid "Remaining energy"
 msgstr "Energía actual"
 
 #: crates/hwpulse-providers/src/upower.rs
-msgid "Actual capacity"
+msgid "Full-charge capacity"
 msgstr "Capacidad real"
 
 #: crates/hwpulse-providers/src/upower.rs
@@ -862,7 +862,7 @@ msgid "SmartShift off"
 msgstr "SmartShift desactivado"
 
 #: crates/hwpulse-providers/src/hidpp.rs
-msgid "free from speed {}"
+msgid "free spin from speed {}"
 msgstr "libre desde la velocidad {}"
 
 #: crates/hwpulse-providers/src/hidpp.rs
@@ -907,7 +907,7 @@ msgid "Processor power"
 msgstr "Consumo del procesador"
 
 #: crates/hwpulse-providers/src/privileged.rs
-msgid "Core power"
+msgid "Processor cores power"
 msgstr "Consumo de los núcleos"
 
 #: crates/hwpulse-providers/src/privileged.rs
@@ -1137,7 +1137,7 @@ msgid "cannot reach the session bus"
 msgstr "no se pudo conectar al bus de sesión"
 
 #: crates/hwpulse-cli/src/main.rs
-msgid "the HwPulse daemon is not running (start it with `hwpulsed`)"
+msgid "the HwPulse daemon is not running (start it with `systemctl --user start hwpulsed`)"
 msgstr "el daemon de HwPulse no está en ejecución (inícialo con `hwpulsed`)"
 
 #. {} is the path of the file.
@@ -1203,7 +1203,7 @@ msgid "battery"
 msgstr "batería"
 
 #: crates/hwpulse-cli/src/main.rs
-msgid "mains"
+msgid "AC power"
 msgstr "corriente"
 
 #. Name of a line; its value is "power saver" or "not power saver".
@@ -1217,7 +1217,7 @@ msgid "power saver"
 msgstr "ahorro de energía"
 
 #: crates/hwpulse-cli/src/main.rs
-msgid "not power saver"
+msgid "balanced or performance"
 msgstr "sin ahorro de energía"
 
 #. Name of a line; its value is "on" or "off" and, in parentheses, the effect.
@@ -1493,7 +1493,7 @@ msgid "No data"
 msgstr "Sin datos"
 
 #: crates/hwpulse-app/src/page.rs
-msgid "This computer offers no metrics of this category."
+msgid "This computer has no metrics in this category."
 msgstr "Este equipo no ofrece métricas de esta categoría."
 
 #: crates/hwpulse-app/src/page.rs
@@ -1580,7 +1580,7 @@ msgid "Configure peripherals"
 msgstr "Configurar periféricos"
 
 #: crates/hwpulse-app/src/peripherals.rs
-msgid "Changes are saved in the device itself. A device that is off or asleep is listed here once it wakes up."
+msgid "Changes are saved on the device itself. A device that is off or asleep is listed here once it wakes up."
 msgstr "Los cambios se guardan en el propio dispositivo. Un dispositivo apagado o en reposo aparece aquí en cuanto se enciende o se mueve."
 
 #: crates/hwpulse-app/src/peripherals.rs
@@ -1592,7 +1592,7 @@ msgid "Could not read the settings"
 msgstr "No se pudieron leer los ajustes"
 
 #: crates/hwpulse-app/src/peripherals.rs
-msgid "Saved in the device"
+msgid "Saved on the device"
 msgstr "Guardado en el dispositivo"
 
 #: crates/hwpulse-app/src/peripherals.rs
@@ -1726,7 +1726,7 @@ msgid "Main menu"
 msgstr "Menú principal"
 
 #: crates/hwpulse-app/src/window.rs
-msgid "Temperatures, usage, power and batteries of your hardware in real time, without harming it."
+msgid "Temperatures, usage, power and batteries of your hardware in real time, without wearing it down."
 msgstr "Temperaturas, uso, consumo y baterías de tu hardware en tiempo real, sin perjudicarlo."
 
 #: crates/hwpulse-app/src/window.rs
@@ -1746,7 +1746,7 @@ msgid "The HwPulse daemon is not responding"
 msgstr "El daemon de HwPulse no responde"
 
 #: crates/hwpulse-app/src/window.rs
-msgid "Check that the hwpulse-daemon package is installed and that its service runs (systemctl --user status hwpulsed), then try again."
+msgid "Check that the hwpulse-daemon package is installed and that its service is running (systemctl --user status hwpulsed), then try again."
 msgstr "Verifica que el paquete hwpulse-daemon esté instalado y que su servicio esté en marcha (systemctl --user status hwpulsed), y vuelve a intentarlo."
 
 #: crates/hwpulse-app/src/window.rs
@@ -1754,7 +1754,7 @@ msgid "Self-test started: it takes a few minutes"
 msgstr "Autoprueba iniciada: tarda unos minutos"
 
 #: crates/hwpulse-app/src/window.rs
-msgid "Self-test cancelled: the password was not given"
+msgid "Self-test canceled: the password was not given"
 msgstr "Autoprueba cancelada: no se dio la contraseña"
 
 #: crates/hwpulse-app/src/window.rs

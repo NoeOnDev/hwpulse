@@ -21,7 +21,7 @@ use hwpulse_i18n::tr;
 
 use crate::page::PageKind;
 
-const APP_ID: &str = "io.github.NoeOnDev.HwPulse";
+pub(crate) const APP_ID: &str = "io.github.NoeOnDev.HwPulse";
 
 fn main() -> glib::ExitCode {
     // Before any text is built: the language of the interface.

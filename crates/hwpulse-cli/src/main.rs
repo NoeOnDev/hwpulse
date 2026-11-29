@@ -216,7 +216,7 @@ async fn run(command: Command) -> anyhow::Result<()> {
         .context(tr("cannot reach the session bus"))?;
     let daemon = DaemonProxy::new(&connection).await?;
     let metrics = daemon.list_metrics().await.context(tr(
-        "the HwPulse daemon is not running (start it with `hwpulsed`)",
+        "the HwPulse daemon is not running (start it with `systemctl --user start hwpulsed`)",
     ))?;
     let mut out = BufWriter::new(io::stdout().lock());
 
@@ -340,12 +340,12 @@ async fn power(
     let source = if on_battery {
         tr("battery")
     } else {
-        tr("mains")
+        tr("AC power")
     };
     let profile = if power_saver {
         tr("power saver")
     } else {
-        tr("not power saver")
+        tr("balanced or performance")
     };
     let effect = if saver && (on_battery || power_saver) {
         tr("intervals doubled")

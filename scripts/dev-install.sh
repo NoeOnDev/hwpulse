@@ -21,6 +21,7 @@ apps_dir="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 desktop_file="$apps_dir/io.github.NoeOnDev.HwPulse.desktop"
 schemas_dir="${XDG_DATA_HOME:-$HOME/.local/share}/glib-2.0/schemas"
 # Icons of the old process list's tools (ADR 0016), left by older versions.
+icons_dir="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor"
 old_icons_dir="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/scalable/status"
 app_schema="io.github.NoeOnDev.HwPulse.gschema.xml"
 
@@ -30,7 +31,9 @@ if [[ "${1:-}" == "--uninstall" ]]; then
     systemctl --user stop hwpulsed.service 2>/dev/null || true
     rm -f "$bin_dir/hwpulsed" "$bin_dir/hwpulse" "$bin_dir/hwpulse-app" "$desktop_file" \
         "$unit_dir/hwpulsed.service" "$dbus_dir/io.github.NoeOnDev.HwPulse.Daemon.service" "$extension_dir" \
-        "$schemas_dir/$app_schema" "$old_icons_dir"/hwpulse-tool-*-symbolic.svg
+        "$schemas_dir/$app_schema" "$old_icons_dir"/hwpulse-tool-*-symbolic.svg \
+        "$icons_dir/scalable/apps/io.github.NoeOnDev.HwPulse.svg" \
+        "$icons_dir/symbolic/apps/io.github.NoeOnDev.HwPulse-symbolic.svg"
     [[ -d "$schemas_dir" ]] && glib-compile-schemas "$schemas_dir"
     systemctl --user daemon-reload
     echo "HwPulse development build removed."
@@ -43,6 +46,11 @@ mkdir -p "$bin_dir" "$unit_dir" "$dbus_dir" "$apps_dir"
 install -m 0755 "$repo_root/target/release/hwpulsed" "$repo_root/target/release/hwpulse" \
     "$repo_root/target/release/hwpulse-app" "$bin_dir/"
 sed "s|@BINDIR@|$bin_dir|g" "$repo_root/packaging/desktop/io.github.NoeOnDev.HwPulse.desktop" >"$desktop_file"
+# The icon of the app, in the user's icon theme.
+for size in scalable symbolic; do
+    mkdir -p "$icons_dir/$size/apps"
+    install -m 0644 "$repo_root/packaging/icons/hicolor/$size/apps"/*.svg "$icons_dir/$size/apps/"
+done
 sed "s|@BINDIR@|$bin_dir|g" "$repo_root/packaging/systemd/hwpulsed.service" >"$unit_dir/hwpulsed.service"
 sed "s|@BINDIR@|$bin_dir|g" "$repo_root/packaging/dbus/io.github.NoeOnDev.HwPulse.Daemon.service" \
     >"$dbus_dir/io.github.NoeOnDev.HwPulse.Daemon.service"
