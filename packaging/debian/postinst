@@ -36,6 +36,12 @@ if [ "$1" = "configure" ]; then
             deb-systemd-helper --user update-state hwpulsed.service >/dev/null 2>&1 || true
         fi
     fi
+    # The "system processes" option is gone (ADR 0024): its state file
+    # and directory, left by an older version, go too.
+    rm -f /var/lib/hwpulse/root-processes
+    if [ -d /var/lib/hwpulse ]; then
+        rmdir --ignore-fail-on-non-empty /var/lib/hwpulse
+    fi
     # Apply the Logitech hidraw access rule to devices already connected.
     if command -v udevadm >/dev/null 2>&1; then
         udevadm control --reload-rules >/dev/null 2>&1 || true

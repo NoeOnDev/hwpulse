@@ -16,7 +16,8 @@ if command -v deb-systemd-helper >/dev/null 2>&1; then
         deb-systemd-helper --user unmask hwpulsed.service >/dev/null 2>&1 || true
     fi
 fi
-# The "system processes" choice (ADR 0012).
+# Left by versions with the "system processes" option (ADR 0012, removed
+# in ADR 0024); postinst already removes it on upgrade.
 if [ "$1" = "purge" ]; then
     rm -rf /var/lib/hwpulse
 fi

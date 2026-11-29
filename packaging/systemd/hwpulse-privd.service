@@ -15,15 +15,11 @@ ExecStart=@LIBEXECDIR@/hwpulse-privd
 User=hwpulse
 Group=hwpulse
 
-# Only what it needs: read root-only files (RAPL energy, DMI table) and open
-# system-wide perf counters (i915 PMU).
-# CAP_SYS_PTRACE (disk I/O of every process) is dropped by the service at
-# start-up unless the administrator enabled it from the app (ADR 0012).
-AmbientCapabilities=CAP_DAC_READ_SEARCH CAP_PERFMON CAP_SYS_PTRACE
-CapabilityBoundingSet=CAP_DAC_READ_SEARCH CAP_PERFMON CAP_SYS_PTRACE
-# /var/lib/hwpulse: remembers that option (one small file).
-StateDirectory=hwpulse
-StateDirectoryMode=0700
+# Only what it needs to open its sources: read root-only files (RAPL energy,
+# DMI table) and open system-wide perf counters (i915 PMU). The service drops
+# both once they are open, before it serves anything (ADR 0024).
+AmbientCapabilities=CAP_DAC_READ_SEARCH CAP_PERFMON
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH CAP_PERFMON
 NoNewPrivileges=yes
 
 # Sandbox.
@@ -39,8 +35,8 @@ ProtectKernelLogs=yes
 ProtectControlGroups=yes
 ProtectClock=yes
 ProtectHostname=yes
-# Other users' processes are visible only with CAP_SYS_PTRACE kept.
-ProtectProc=ptraceable
+# It reads no process but its own.
+ProtectProc=invisible
 ProcSubset=pid
 RestrictAddressFamilies=AF_UNIX
 IPAddressDeny=any
@@ -53,8 +49,8 @@ MemoryDenyWriteExecute=yes
 SystemCallArchitectures=native
 SystemCallFilter=@system-service perf_event_open
 SystemCallFilter=~@privileged @resources
-# capset can only drop capabilities here (NoNewPrivileges): used to give up
-# CAP_SYS_PTRACE.
+# capset can only drop capabilities here (NoNewPrivileges): used to give
+# them up once the sources are open.
 SystemCallFilter=capset
 SystemCallErrorNumber=EPERM
 UMask=0077

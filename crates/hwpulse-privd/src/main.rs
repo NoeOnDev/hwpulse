@@ -3,15 +3,13 @@
 //! HwPulse privileged service.
 //!
 //! Runs as the dedicated `hwpulse` system user with only `CAP_DAC_READ_SEARCH`
-//! (RAPL energy, DMI table) and `CAP_PERFMON` (i915 PMU), and only ever
-//! exposes read-only, averaged data on the system bus. `CAP_SYS_PTRACE`
-//! (disk I/O of every process) is dropped at start-up unless the
-//! administrator enabled it (ADR 0012). It is started on demand by D-Bus
-//! activation and exits after a minute without calls.
+//! (RAPL energy, DMI table) and `CAP_PERFMON` (i915 PMU), which it drops as
+//! soon as those sources are open, and only ever exposes read-only, averaged
+//! data on the system bus. It is started on demand by D-Bus activation and
+//! exits after a minute without calls.
 
 mod dmi;
 mod pmu;
-mod processes;
 mod rapl;
 mod service;
 
@@ -22,6 +20,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail};
 use hwpulse_proto::{PRIVILEGED_BUS_NAME, PRIVILEGED_OBJECT_PATH};
+use rustix::thread::{CapabilitySet, CapabilitySets};
 use tokio::signal::unix::{SignalKind, signal};
 use tracing_subscriber::EnvFilter;
 
@@ -86,17 +85,30 @@ fn main() -> anyhow::Result<()> {
     if dump {
         return print_dump(sources);
     }
-    // Everything that needed a capability is open: keep only what serving
-    // needs, before the runtime or the bus connection exist.
-    let root_processes = processes::keep_needed_capabilities(processes::enabled_on_disk(
-        Path::new(processes::STATE_FILE),
-    ));
-    tracing::info!(root_processes, "system processes option");
+    // Everything that needed a capability is open: serving needs none.
+    drop_capabilities();
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .context("cannot start the Tokio runtime")?
-        .block_on(serve(sources, root_processes))
+        .block_on(serve(sources))
+}
+
+/// Gives up every capability once the sources are open: the counters and
+/// files stay open, and serving needs nothing else (ADR 0024). Called
+/// before any other thread exists, since each thread has its own
+/// capabilities; the ambient ones go with the permitted ones.
+fn drop_capabilities() {
+    let none = CapabilitySets {
+        effective: CapabilitySet::empty(),
+        permitted: CapabilitySet::empty(),
+        inheritable: CapabilitySet::empty(),
+    };
+    match rustix::thread::set_capabilities(None, none) {
+        Ok(()) => tracing::debug!("capabilities dropped"),
+        // They stay, but nothing uses them: the sources are already open.
+        Err(error) => tracing::warn!(%error, "cannot drop the capabilities"),
+    }
 }
 
 fn print_dump(mut sources: Sources) -> anyhow::Result<()> {
@@ -112,15 +124,11 @@ fn print_dump(mut sources: Sources) -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn serve(sources: Sources, root_processes: bool) -> anyhow::Result<()> {
+async fn serve(sources: Sources) -> anyhow::Result<()> {
     let last_call = Arc::new(Mutex::new(Instant::now()));
-    let restart = Arc::new(tokio::sync::Notify::new());
     let service = Service {
         sources: Arc::new(Mutex::new(sources)),
         last_call: Arc::clone(&last_call),
-        root_processes,
-        restart: Arc::clone(&restart),
-        io_cache: Mutex::new(None),
     };
     let _connection = zbus::connection::Builder::system()
         .serve_at(PRIVILEGED_OBJECT_PATH, service)
@@ -142,12 +150,6 @@ async fn serve(sources: Sources, root_processes: bool) -> anyhow::Result<()> {
             () = tokio::time::sleep(IDLE_EXIT.saturating_sub(idle_for)) => {}
             _ = terminate.recv() => break,
             _ = interrupt.recv() => break,
-            () = restart.notified() => {
-                // Let the reply go out; the next call starts a fresh process.
-                tokio::time::sleep(Duration::from_millis(500)).await;
-                tracing::info!("exiting to apply the system processes option");
-                break;
-            }
         }
     }
     Ok(())

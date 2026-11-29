@@ -58,7 +58,6 @@ assets = [
     ["../../packaging/dbus/dev.hwpulse.Privileged.service", "usr/share/dbus-1/system-services/", "644"],
     ["../../packaging/dbus/dev.hwpulse.Privileged.conf", "usr/share/dbus-1/system.d/", "644"],
     ["../../packaging/udev/60-hwpulse-logitech.rules", "usr/lib/udev/rules.d/", "644"],
-    ["../../packaging/polkit/dev.hwpulse.policy", "usr/share/polkit-1/actions/", "644"],
     ["target/release/deb/dev.hwpulse.HwPulse.desktop", "usr/share/applications/", "644"],
     ["../../extension/hwpulse@hwpulse.dev/*.js", "usr/share/gnome-shell/extensions/hwpulse@hwpulse.dev/", "644"],
     ["../../extension/hwpulse@hwpulse.dev/metadata.json", "usr/share/gnome-shell/extensions/hwpulse@hwpulse.dev/", "644"],
