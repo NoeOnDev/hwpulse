@@ -7,10 +7,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
-use hwpulse_proto::{MemoryArrayInfo, MemoryModuleInfo};
 use zbus::interface;
 
-use crate::dmi::Memory;
 use crate::pmu::GpuEngines;
 use crate::rapl::Rapl;
 
@@ -19,7 +17,6 @@ use crate::rapl::Rapl;
 pub(crate) struct Sources {
     pub(crate) rapl: Rapl,
     pub(crate) engines: GpuEngines,
-    pub(crate) memory: Memory,
 }
 
 pub(crate) struct Service {
@@ -42,7 +39,7 @@ impl Service {
 
 #[interface(name = "io.github.NoeOnDev.HwPulse.Privileged1")]
 impl Service {
-    fn get_capabilities(&self) -> (Vec<String>, Vec<String>, u32) {
+    fn get_capabilities(&self) -> (Vec<String>, Vec<String>) {
         let sources = self.touch();
         (
             sources
@@ -57,7 +54,6 @@ impl Service {
                 .into_iter()
                 .map(str::to_owned)
                 .collect(),
-            u32::try_from(sources.memory.modules.len()).unwrap_or(u32::MAX),
         )
     }
 
@@ -79,35 +75,5 @@ impl Service {
             .into_iter()
             .map(|(k, v)| (k.to_owned(), v))
             .collect()
-    }
-
-    fn get_memory(&self) -> (MemoryArrayInfo, Vec<MemoryModuleInfo>) {
-        let sources = self.touch();
-        let memory = &sources.memory;
-        let array = (
-            memory.array.max_capacity_bytes.unwrap_or(0),
-            memory.array.slots.unwrap_or(0),
-            memory.array.error_correction.unwrap_or_default().to_owned(),
-        );
-        let modules = memory
-            .modules
-            .iter()
-            .map(|m| {
-                (
-                    m.locator.clone(),
-                    m.bank.clone(),
-                    m.size_bytes,
-                    m.kind.unwrap_or_default().to_owned(),
-                    m.form_factor.unwrap_or_default().to_owned(),
-                    m.speed_mts.unwrap_or(0),
-                    m.configured_speed_mts.unwrap_or(0),
-                    m.manufacturer.clone(),
-                    m.part_number.clone(),
-                    m.rank.unwrap_or(0),
-                    m.configured_voltage_mv.unwrap_or(0),
-                )
-            })
-            .collect();
-        (array, modules)
     }
 }

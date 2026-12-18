@@ -12,22 +12,13 @@
 //! wanted, and devices that are asleep are not woken up.
 
 mod amdgpu;
-mod audio;
-mod bluetooth;
 mod cpu;
-mod devices;
 mod disk;
-mod display;
-mod firmware;
 mod gpu_processes;
-mod hidpp;
+mod hotplug;
 mod hwmon;
 mod igpu;
-mod logitech;
-mod logitech_settings;
 mod memory;
-mod mutter;
-mod network;
 mod nvidia;
 mod nvme;
 mod privileged;
@@ -35,9 +26,7 @@ mod process;
 mod rediscover;
 mod runtime_pm;
 mod smart;
-mod snapshot;
 mod sysfs;
-mod system;
 mod upower;
 
 use std::path::PathBuf;
@@ -48,27 +37,22 @@ use hwpulse_core::{Category, MetricDescriptor, MetricId, Tier, Unit, Value};
 
 pub use amdgpu::AmdGpuProvider;
 pub use cpu::CpuProvider;
-pub use devices::{DevicesProvider, Hotplug, watch_hotplug};
 pub use disk::DiskProvider;
-pub use display::DisplayProvider;
 pub use gpu_processes::{GpuProcess, GpuProcessScanner};
+pub use hotplug::{Hotplug, watch_hotplug};
 pub use hwmon::HwmonProvider;
 pub use igpu::IntelGpuProvider;
-pub use logitech::LogitechControl;
-pub use logitech_settings::{Setting, SettingError, SettingKind};
 pub use memory::MemoryProvider;
-pub use network::{NetworkLinkProvider, NetworkTrafficProvider};
 pub use nvidia::NvidiaProvider;
 pub use nvme::NvmeTempProvider;
 pub use privileged::PrivilegedProvider;
 pub use process::SelfProvider;
-pub use smart::{SelfTestError, SmartProvider, start_self_test};
+pub use smart::SmartProvider;
 pub use sysfs::SysRoot;
-pub use system::SystemProvider;
 pub use upower::UpowerProvider;
 
 /// Logs that a watched service is unavailable: at info the first time,
-/// then at debug, so a service that stays away (no fwupd, no PipeWire)
+/// then at debug, so a service that stays away (no UPower, no UDisks2)
 /// does not add a journal line, which reaches the SSD, every retry.
 pub fn log_unavailable(already: &mut bool, error: &dyn std::fmt::Display, what: &str) {
     if *already {
@@ -81,9 +65,8 @@ pub fn log_unavailable(already: &mut bool, error: &dyn std::fmt::Display, what: 
 
 /// Calls a method of a desktop service without starting it. Where a
 /// service is not running, HwPulse must not be the reason it runs:
-/// bluetoothd would power the Bluetooth adapter on, fwupd would probe every
-/// device, udisksd would start polling SMART (ADR 0019). A service that is
-/// not there answers `ServiceUnknown`, and the watcher retries later.
+/// udisksd would start polling SMART (ADR 0019). A service that is not
+/// there answers `ServiceUnknown`, and the watcher retries later.
 pub(crate) async fn call_no_start<B, R>(
     proxy: &zbus::Proxy<'_>,
     method: &str,
@@ -202,8 +185,7 @@ pub struct DiscoveryOptions {
     /// Use NVML for NVIDIA GPUs.
     pub nvidia: bool,
     /// Use the desktop's D-Bus services (needs a Tokio runtime): UPower
-    /// for batteries and peripherals, UDisks2, BlueZ, fwupd and PipeWire,
-    /// and the compositor for the mode each monitor is in.
+    /// for the battery and UDisks2 for the health of the drives.
     pub upower: bool,
     /// Use the optional privileged service (needs a Tokio runtime).
     pub privileged: bool,
@@ -233,32 +215,14 @@ impl SystemBus {
     }
 }
 
-/// What [`discover`] found: the providers, and handles for the few things
-/// the daemon can change on request.
-#[derive(Default)]
-pub struct Discovered {
-    pub providers: Vec<Box<dyn Provider>>,
-    /// Logitech settings (DPI, report rate…), when HID++ devices are watched.
-    pub logitech: Option<LogitechControl>,
-}
-
-impl std::fmt::Debug for Discovered {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Discovered")
-            .field("providers", &self.providers.len())
-            .field("logitech", &self.logitech.is_some())
-            .finish()
-    }
-}
-
 /// Creates every provider that finds something to report on this machine,
 /// and those that wait for a device to be plugged in (ADR 0026).
 ///
 /// Must be called inside a Tokio runtime when `options.upower` is set.
-pub fn discover(options: &DiscoveryOptions) -> Discovered {
+pub fn discover(options: &DiscoveryOptions) -> Vec<Box<dyn Provider>> {
     let root = &options.root;
-    // Re-scan displays, devices, network interfaces, disks, sensor chips
-    // and GPUs when udev reports a plug (real system only).
+    // Re-scan disks, sensor chips and GPUs when udev reports a plug (real
+    // system only).
     let hotplug = if root.is_host() {
         watch_hotplug(Arc::clone(&options.changes))
     } else {
@@ -266,23 +230,13 @@ pub fn discover(options: &DiscoveryOptions) -> Discovered {
     };
     let mut found = Found::default();
     local_providers(&mut found, options, hotplug.as_ref());
-    let mut logitech = None;
     if options.upower {
-        // UDisks2, BlueZ and fwupd live on the system bus like UPower.
+        // UDisks2 lives on the system bus like UPower.
         let (changes, bus) = (&options.changes, &options.system_bus);
         let upower = UpowerProvider::spawn(Arc::clone(changes), bus.clone());
         found.add(Ok(Some(Box::new(upower))), "upower");
         let smart = SmartProvider::spawn(Arc::clone(changes), bus.clone());
         found.add(Ok(Some(Box::new(smart))), "smart");
-        let bluetooth = bluetooth::spawn(Arc::clone(changes), bus.clone());
-        found.add(Ok(Some(Box::new(bluetooth))), "bluetooth");
-        let firmware = firmware::spawn(Arc::clone(changes), bus.clone());
-        found.add(Ok(Some(Box::new(firmware))), "firmware");
-        let audio = audio::spawn(Arc::clone(changes));
-        found.add(Ok(Some(Box::new(audio))), "audio");
-        let (provider, control) = logitech::spawn(Arc::clone(changes));
-        logitech = control;
-        found.add(Ok(Some(Box::new(provider))), "logitech");
     }
     if options.privileged {
         let provider =
@@ -305,14 +259,11 @@ pub fn discover(options: &DiscoveryOptions) -> Discovered {
         waiting = %found.waiting.join(" "),
         "providers found"
     );
-    Discovered {
-        providers: found.providers,
-        logitech,
-    }
+    found.providers
 }
 
 /// The providers that read sysfs and procfs: processor, memory, disks,
-/// sensors, GPUs, network, displays and devices.
+/// sensors and GPUs.
 fn local_providers(found: &mut Found, options: &DiscoveryOptions, hotplug: Option<&Hotplug>) {
     let root = &options.root;
     // The udev counters a kind of device is looked for again on.
@@ -342,20 +293,6 @@ fn local_providers(found: &mut Found, options: &DiscoveryOptions, hotplug: Optio
         AmdGpuProvider::discover,
         amdgpu,
     );
-    let net = hotplug.map(|h| Arc::clone(&h.net));
-    let traffic = NetworkTrafficProvider::discover(root, net.clone());
-    found.add(boxed(traffic), "net");
-    found.add(boxed(NetworkLinkProvider::discover(root, net)), "net-link");
-    found.add(boxed(SystemProvider::discover(root)), "system");
-    let drm = hotplug.map_or_else(Default::default, |h| Arc::clone(&h.drm));
-    let display = if options.upower {
-        DisplayProvider::discover_with_compositor(root, drm, Arc::clone(&options.changes))
-    } else {
-        DisplayProvider::discover(root, drm)
-    };
-    found.add(boxed(display), "display");
-    let usb = hotplug.map(|h| Arc::clone(&h.usb));
-    found.add(boxed(DevicesProvider::discover(root, usb)), "devices");
     if options.nvidia {
         // An NVIDIA card behind Thunderbolt shows up as a PCI device.
         let nvidia = on(|h| vec![&h.drm, &h.pci]);

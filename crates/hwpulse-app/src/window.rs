@@ -23,7 +23,6 @@ use crate::chart::WINDOW_SECONDS;
 use crate::client::{Client, Metric};
 use crate::gpu_processes;
 use crate::page::{Page, PageKind};
-use crate::peripherals;
 use crate::prefs::{self, AppSettings};
 
 /// How far back "Export history" goes (the daemon keeps 600 samples).
@@ -627,22 +626,6 @@ async fn show(window: Rc<MainWindow>, kind: PageKind, title: &'static str) {
     if kind == PageKind::Category(Category::Cpu) {
         glib::spawn_future_local(set_cpu_temp_alert(Rc::clone(&window), Rc::clone(&page)));
     }
-    if kind == PageKind::Category(Category::Peripherals) {
-        glib::spawn_future_local(add_peripheral_settings(
-            Rc::clone(&window),
-            Rc::clone(&page),
-            generation,
-        ));
-    }
-    for (disk, button) in page.self_test_buttons() {
-        let weak = Rc::downgrade(&window);
-        let disk = disk.clone();
-        button.connect_clicked(move |button| {
-            if let Some(window) = weak.upgrade() {
-                glib::spawn_future_local(start_self_test(window, disk.clone(), button.clone()));
-            }
-        });
-    }
     window.state.borrow_mut().page = Some(Rc::clone(&page));
     if !window.state.borrow().paused {
         activate(&window, &page, &client, generation).await;
@@ -705,26 +688,6 @@ async fn set_cpu_temp_alert(window: Rc<MainWindow>, page: Rc<Page>) {
     }
 }
 
-/// Adds "Configure peripherals" to the Peripherals page.
-async fn add_peripheral_settings(window: Rc<MainWindow>, page: Rc<Page>, generation: u64) {
-    let Some(client) = window.state.borrow().client.clone() else {
-        return;
-    };
-    let settings = match client.peripheral_settings().await {
-        Ok(settings) => settings,
-        Err(error) => {
-            glib::g_warning!("hwpulse", "cannot read peripheral settings: {error}");
-            return;
-        }
-    };
-    if window.state.borrow().generation != generation {
-        return; // the user moved to another page meanwhile
-    }
-    if let Some(group) = peripherals::group(&client, &settings) {
-        page.prepend(&group);
-    }
-}
-
 /// Moves the visible page's subscription to the new refresh interval.
 async fn resubscribe(window: Rc<MainWindow>) {
     let (client, subscription, page, generation, paused) = {
@@ -744,32 +707,6 @@ async fn resubscribe(window: Rc<MainWindow>) {
     }
     if !paused && let Some(page) = page {
         activate(&window, &page, &client, generation).await;
-    }
-}
-
-/// Asks the daemon for a short SMART self-test (polkit shows the password
-/// dialog meanwhile).
-async fn start_self_test(window: Rc<MainWindow>, disk: String, button: gtk::Button) {
-    let Some(client) = window.state.borrow().client.clone() else {
-        return;
-    };
-    button.set_sensitive(false);
-    match client.start_self_test(&disk).await {
-        Ok(()) => window.toast(tr("Self-test started: it takes a few minutes")),
-        Err(error) => {
-            button.set_sensitive(true);
-            let text = error.to_string();
-            glib::g_warning!("hwpulse", "self-test not started: {text}");
-            // The name of the D-Bus error and the daemon's own error text,
-            // which is not translated.
-            window.toast(if text.contains("AccessDenied") {
-                tr("Self-test canceled: the password was not given")
-            } else if text.contains("already running") {
-                tr("A self-test is already running")
-            } else {
-                tr("Could not start the self-test")
-            });
-        }
     }
 }
 

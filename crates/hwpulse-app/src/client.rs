@@ -6,9 +6,7 @@ use std::collections::HashMap;
 
 use futures_util::{Stream, StreamExt};
 use hwpulse_core::{Category, Tier, Unit, Value};
-use hwpulse_proto::{
-    AlertRuleInfo, DaemonProxy, GpuProcessInfo, PeripheralSettingInfo, value_from_variant,
-};
+use hwpulse_proto::{AlertRuleInfo, DaemonProxy, GpuProcessInfo, value_from_variant};
 
 /// A metric as listed by the daemon, with parsed unit and category.
 #[derive(Debug, Clone)]
@@ -109,25 +107,6 @@ impl Client {
     /// The processes using each GPU.
     pub(crate) async fn gpu_processes(&self) -> zbus::Result<Vec<GpuProcessInfo>> {
         self.proxy.get_gpu_processes().await
-    }
-
-    pub(crate) async fn peripheral_settings(&self) -> zbus::Result<Vec<PeripheralSettingInfo>> {
-        self.proxy.list_peripheral_settings().await
-    }
-
-    /// Writes a setting to the device; returns once it is confirmed.
-    pub(crate) async fn set_peripheral_setting(
-        &self,
-        device: &str,
-        key: &str,
-        value: &str,
-    ) -> zbus::Result<()> {
-        self.proxy.set_peripheral_setting(device, key, value).await
-    }
-
-    /// Starts a short SMART self-test; returns after the password dialog.
-    pub(crate) async fn start_self_test(&self, disk: &str) -> zbus::Result<()> {
-        self.proxy.start_self_test(disk).await
     }
 
     /// Fires whenever an alert rule or the set of active alerts changes.

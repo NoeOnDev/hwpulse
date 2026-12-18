@@ -392,7 +392,7 @@ class HwPulseIndicator extends PanelMenu.Button {
             });
         }
         return new St.Icon({
-            gicon: this._icon(tagIcon(metric, this._metrics)),
+            gicon: this._icon(tagIcon(metric)),
             style_class: 'hwpulse-tag-icon',
             y_align: Clutter.ActorAlign.CENTER,
         });
@@ -472,7 +472,7 @@ class HwPulseIndicator extends PanelMenu.Button {
 
     _buildMenuFooter() {
         // The summary scrolls when it does not fit (a small screen, many
-        // peripherals or disks); the menu itself is capped at the screen.
+        // disks); the menu itself is capped at the screen.
         this._summarySection = new PopupMenu.PopupMenuSection();
         const scroll = this._scroll = new St.ScrollView({
             style_class: 'hwpulse-summary',

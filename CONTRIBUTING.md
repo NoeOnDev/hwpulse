@@ -3,7 +3,7 @@
 ## Requisitos
 
 ```bash
-sudo apt install rustup libgtk-4-dev libadwaita-1-dev libudev-dev libpipewire-0.3-dev libclang-dev gettext dpkg-dev
+sudo apt install rustup libgtk-4-dev libadwaita-1-dev libudev-dev gettext dpkg-dev
 ```
 
 `gettext` compila las traducciones de la extensión y `dpkg-dev` arma los paquetes; para compilar y probar el código en Rust no hacen falta.

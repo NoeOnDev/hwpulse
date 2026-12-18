@@ -408,16 +408,23 @@ Revisión de lo que faltaba para publicar, en cuatro partes:
 
 **Discos, sensores y GPU conectados en caliente (2026-11-29):** completada ([ADR 0026](adr/0026-hotplugged-devices.md)). udev avisa también de `block`, `hwmon` y `pci`, y los proveedores de discos, temperaturas NVMe, sensores y GPU vuelven a buscar. Existen aunque al arrancar no encuentren nada, y lo que se queda conserva lo que sabían de ello (los contadores de un disco, la última lectura de un SSD, que así no se despierta).
 
+### Fase 13 — De vuelta al núcleo
+
+**Completada (2026-12-17), versión 0.2.0** ([ADR 0033](adr/0033-back-to-the-core.md)). HwPulse se queda con lo que dice cómo va el equipo: procesador, memoria, gráficos, almacenamiento, sensores y batería, con sus alertas.
+
+- **Se quitaron** los periféricos (baterías y ajustes Logitech), Bluetooth, pantallas, dispositivos USB y PCI, audio, red, sistema y firmware, los módulos de memoria y el botón de la autoprueba SMART: 134 de los 238 valores del equipo de referencia y unas 5,200 líneas de proveedores.
+- **Con ellos se fueron** la regla udev que daba acceso a los nodos `hidraw`, la dependencia de PipeWire, `libclang` para compilar, el comando `hwpulse peripherals` y `hwpulse selftest`, seis páginas de la app y la fila de periféricos del menú.
+- **No cambia** lo que cuesta al ejecutarse, que ya era casi nada: lo que nadie miraba no se leía.
+
 ### Pendiente sin fase
 
-- **Publicación:** enviar la extensión a extensions.gnome.org.
+- **Publicación:** la extensión 0.1.1 se envió a extensions.gnome.org el 2026-11-29 y sigue en revisión; la 0.2.0 habrá que enviarla también. Volver a grabar el video de demostración, que mostraba páginas que ya no existen ([ADR 0033](adr/0033-back-to-the-core.md)).
 - **Traducciones:** la ayuda de `hwpulse --help` sigue solo en inglés ([ADR 0029](adr/0029-translations.md)); comprobar las traducciones de la extensión en GNOME 47 a 50 en un equipo real ([ADR 0030](adr/0030-shell-versions.md)).
 - **Con otro hardware:**
   - la zona `psys` con batería (Fase 4);
   - un equipo AMD real: CPU, GPU y el consumo del CPU por RAPL de AMD en el servicio con privilegios ([ADR 0009](adr/0009-second-vendor-amd.md)).
 - **App:** colorear la línea de las gráficas al cruzar el umbral de su alerta ([ADR 0015](adr/0015-chart-design.md)).
 - **Alertas:** los apagados inesperados se recuerdan por el nombre del disco (`nvme0n1`), así que dos SSD NVMe que cambian de orden al arrancar podrían dar un aviso falso ([ADR 0021](adr/0021-correct-behaviour.md)).
-- **Dispositivos:** la lista PCI de la página Dispositivos solo se rehace con los avisos USB ([ADR 0026](adr/0026-hotplugged-devices.md)).
 
 ## Pruebas
 

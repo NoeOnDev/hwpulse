@@ -36,11 +36,15 @@ Cada proceso se instala con su propio paquete ([ADR 0028](adr/0028-packages.md))
 1. **`hwpulse-core` no hace I/O.** Sin sysfs, D-Bus, GTK ni async. Solo tipos, unidades, validación y estructuras de datos (ring buffers). Así se prueba sin hardware.
 2. **`hwpulse-proto` es el único lugar donde se define el formato D-Bus**: nombres, rutas, interfaces y proxies. La extensión de GNOME replica esos nombres en JavaScript.
 3. **Los clientes (`cli`, `app`) dependen solo de `core`, `proto` e `i18n`**, nunca de `providers` ni de los daemons. Hablan con el daemon únicamente por D-Bus.
-4. **`hwpulse-providers` no conoce la interfaz del daemon ni el planificador.** Un proveedor solo sabe leer su fuente y devolver métricas. La única excepción es una acción: pedir a UDisks2 la autoprueba SMART ([ADR 0008](adr/0008-preferences-and-self-test.md)). Para él, el servicio con privilegios es una fuente más, como UPower: lo consulta con el proxy de `hwpulse-proto`.
+4. **`hwpulse-providers` no conoce la interfaz del daemon ni el planificador.** Un proveedor solo sabe leer su fuente y devolver métricas; ninguno actúa sobre el hardware ([ADR 0033](adr/0033-back-to-the-core.md)). Para él, el servicio con privilegios es una fuente más, como UPower: lo consulta con el proxy de `hwpulse-proto`.
 5. **El planificador vive en `hwpulsed`**: decide qué proveedor se lee y cuándo, según las suscripciones activas. Las alertas también viven ahí: son una suscripción interna más, sin señales ([ADR 0006](adr/0006-alerts.md)).
 6. **`hwpulse-privd` no depende de `hwpulse-providers`**: su superficie de código debe ser mínima y auditable, porque es el único proceso con privilegios.
 7. **Sin dependencias circulares ni atajos**: si dos crates necesitan compartir algo, va a `core` (si es dominio) o a `proto` (si es contrato).
 8. **Los textos de la interfaz pasan por `hwpulse-i18n`** ([ADR 0029](adr/0029-translations.md)): inglés en el código, traducciones en `po/`. El crate no depende de nada y solo lee variables de entorno. `hwpulse-core` no lleva textos traducibles y `hwpulse-privd` no muestra nada, así que ninguno de los dos lo usa.
+
+## Alcance
+
+HwPulse lee lo que dice cómo va el equipo: procesador, memoria, gráficos, almacenamiento, sensores y batería. No lleva inventarios (pantallas, dispositivos, red, audio, firmware) ni ajusta periféricos, y no actúa sobre el hardware ([ADR 0033](adr/0033-back-to-the-core.md)).
 
 ## Modelo de proveedores
 
@@ -54,7 +58,7 @@ Cada fuente de datos implementa el trait `Provider` de `hwpulse-providers`:
 | `refresh()` | Recoge dispositivos conectados en caliente; devuelve `true` si cambió la lista de métricas |
 | `release()` | Libera recursos caros cuando nadie lo mira (NVML) |
 
-Las fuentes basadas en eventos (BlueZ, fwupd, PipeWire) usan `snapshot.rs`: una tarea (o un hilo, para PipeWire, que tiene su propio bucle) publica la lista completa de métricas con sus valores cada vez que algo cambia, y el proveedor solo sirve la última. El daemon reconstruye su índice solo cuando cambia la lista, no cuando cambian los valores. La resolución en uso de cada monitor llega igual, por eventos, desde el compositor (`mutter.rs`, [ADR 0018](adr/0018-display-mode-from-compositor.md)): el proveedor de pantallas vuelve a leer sus conectores cuando Mutter avisa de un cambio.
+Las fuentes que ya avisan de sus cambios (UPower para la batería, UDisks2 para la salud de las unidades) no se sondean: una tarea mantiene una copia al día con sus señales, y `read` solo copia de ella. El daemon reconstruye su índice solo cuando cambia la lista de métricas, no cuando cambian los valores.
 
 Todas las rutas se resuelven contra un `SysRoot`: `/` en producción, `fixtures/<equipo>/` en las pruebas o con `hwpulsed --sysroot`.
 

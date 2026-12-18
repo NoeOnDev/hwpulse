@@ -73,22 +73,6 @@ enum Command {
         #[arg(long)]
         saver: Option<Toggle>,
     },
-    /// Start a short SMART self-test on an NVMe drive (e.g. `nvme0n1`).
-    ///
-    /// Asks for the administrator password; progress shows in
-    /// `hwpulse get 'disk.*.smart.selftest'`.
-    Selftest {
-        /// Drive name, as in `disk.<name>.smart.*`.
-        disk: String,
-    },
-    /// Show the settings of the Logitech devices, or change one.
-    ///
-    /// For example:
-    /// `hwpulse peripherals set g304_lightspeed_wireless_gaming_mouse dpi 1600`.
-    Peripherals {
-        #[command(subcommand)]
-        action: Option<PeripheralAction>,
-    },
     /// Show the alert rules and the alerts currently active.
     Alerts {
         #[command(subcommand)]
@@ -106,19 +90,6 @@ enum ExportFormat {
 enum Toggle {
     On,
     Off,
-}
-
-#[derive(Debug, Subcommand)]
-enum PeripheralAction {
-    /// Change one setting; the device confirms it before this returns.
-    Set {
-        /// Device id, as shown by `hwpulse peripherals`.
-        device: String,
-        /// Setting key (`dpi`, `report_rate`, `smartshift_mode`…).
-        key: String,
-        /// New value, as listed (a number, one of the choices, true/false).
-        value: String,
-    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -142,7 +113,7 @@ enum AlertAction {
 }
 
 /// Metrics shown by `watch` without patterns: what a panel would show.
-const OVERVIEW: [&str; 14] = [
+const OVERVIEW: [&str; 13] = [
     "cpu.usage",
     "cpu.freq",
     "cpu.package.temp",
@@ -155,7 +126,6 @@ const OVERVIEW: [&str; 14] = [
     "hwmon.*.fan*",
     "battery.*.percent",
     "battery.*.rate",
-    "peripheral.*.battery",
     "hwpulse.self.*",
 ];
 
@@ -257,17 +227,6 @@ async fn run(command: Command) -> anyhow::Result<()> {
             }
         }
         Command::Power { saver } => power(&mut out, &daemon, saver).await?,
-        Command::Selftest { disk } => {
-            daemon.start_self_test(&disk).await?;
-            let started = trf("Self-test started on {}; it takes a few minutes.", &[&disk]);
-            writeln!(out, "{started}")?;
-        }
-        Command::Peripherals { action } => {
-            if let Some(PeripheralAction::Set { device, key, value }) = action {
-                daemon.set_peripheral_setting(&device, &key, &value).await?;
-            }
-            print_peripherals(&mut out, &daemon).await?;
-        }
         Command::Alerts { action: None } => print_alerts(&mut out, &daemon).await?,
         Command::Alerts {
             action:
@@ -407,38 +366,6 @@ async fn export(
         })
         .collect();
     Ok(format.render(&series))
-}
-
-async fn print_peripherals(out: &mut impl Write, daemon: &DaemonProxy<'_>) -> anyhow::Result<()> {
-    let settings = daemon.list_peripheral_settings().await?;
-    if settings.is_empty() {
-        writeln!(
-            out,
-            "{}",
-            tr("No Logitech device with changeable settings.")
-        )?;
-    }
-    let mut last_device = String::new();
-    for (device, name, key, _label, kind, value, min, max, step, choices, locked, _note) in settings
-    {
-        if device != last_device {
-            writeln!(out, "\n{name}  {}", dim(&device))?;
-            last_device = device;
-        }
-        let accepted = match kind.as_str() {
-            "number" => trf("{}..{} step {}", &[&min, &max, &step]),
-            "choice" => choices.join(" | "),
-            // The values to type, not words: as the daemon takes them.
-            _ => "true | false".to_owned(),
-        };
-        let lock = if locked.is_empty() {
-            String::new()
-        } else {
-            format!("  ({})", trf("locked: {}", &[&locked]))
-        };
-        writeln!(out, "  {key:<22} {value:<10} [{accepted}]{lock}")?;
-    }
-    Ok(())
 }
 
 async fn print_alerts(out: &mut impl Write, daemon: &DaemonProxy<'_>) -> anyhow::Result<()> {

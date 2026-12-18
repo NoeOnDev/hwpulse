@@ -10,8 +10,8 @@
 //! Each rule fires once when its condition starts (after holding for a
 //! while, so a short spike is not reported), and is re-armed only when the
 //! value is clearly back to normal (hysteresis) and a cool-down passed.
-//! "Once" survives a daemon restart and a peripheral reconnecting: the
-//! alerts that fired are saved with the counters (ADR 0021).
+//! "Once" survives a daemon restart and a drive that is plugged again:
+//! the alerts that fired are saved with the counters (ADR 0021).
 //!
 //! Times are those of the scheduler's monotonic clock, so a clock change
 //! (NTP, a manual one) neither silences nor fires an alert.
@@ -38,8 +38,6 @@ const MAX_GAP_MS: u64 = 30_000;
 enum Condition {
     /// The number reaches the threshold or goes above it.
     Above,
-    /// The number reaches the threshold or goes below it.
-    Below,
     /// The text differs from the healthy value (its English text: the
     /// provider reports it translated, and so it is compared).
     TextNot(&'static str),
@@ -159,21 +157,6 @@ pub(crate) const RULES: &[Rule] = &[
         passive: false,
         summary: mark("The SSD is nearing the end of its life"),
         advice: mark("Keep backups and plan its replacement."),
-        urgent: false,
-    },
-    Rule {
-        id: "peripheral_battery",
-        label: mark("Low peripheral battery"),
-        patterns: &["peripheral.*.battery"],
-        condition: Condition::Below,
-        unit: Unit::Percent,
-        default_threshold: Some(15.0),
-        range: (1.0, 50.0),
-        hysteresis: 5.0,
-        sustain_ms: 0,
-        passive: false,
-        summary: mark("Low battery on a peripheral"),
-        advice: "",
         urgent: false,
     },
     Rule {
@@ -392,8 +375,8 @@ impl Alerts {
                     .iter()
                     .position(|w| w.rule == index && w.id == descriptor.id)
                     .map(|i| old.swap_remove(i));
-                // Fired before the restart, or before the peripheral went
-                // away, and not recovered since: it stays fired, unrepeated.
+                // Fired before the restart, or before the drive went away,
+                // and not recovered since: it stays fired, unrepeated.
                 let key = fired_key(rule, &descriptor.id);
                 let fired = self.baseline.fired.contains(&key);
                 let watched = kept.unwrap_or_else(|| Watched {
@@ -454,7 +437,6 @@ impl Alerts {
         }
         let (bad, recovered) = match (rule.condition, value, threshold) {
             (Condition::Above, Value::Number(n), Some(t)) => (*n >= t, *n < t - rule.hysteresis),
-            (Condition::Below, Value::Number(n), Some(t)) => (*n <= t, *n > t + rule.hysteresis),
             (Condition::TextNot(healthy), Value::Text(text), _) => {
                 let healthy = tr(healthy);
                 (&**text != healthy, &**text == healthy)
@@ -586,17 +568,11 @@ fn body(
         Value::Number(n) => rule.unit.format(*n),
         Value::Text(text) => text.to_string(),
     };
-    // "Battery: MX Master 4" already has a colon.
-    let separator = if label.contains(':') { " —" } else { ":" };
-    let mut text = format!("{label}{separator} {shown}");
+    let mut text = format!("{label}: {shown}");
     match (rule.condition, threshold, growth) {
         (Condition::Above, Some(t), _) => {
             let limit = threshold_text(rule.unit, t);
             let _ = write!(text, " ({})", trf("alert at {} or above", &[&limit]));
-        }
-        (Condition::Below, Some(t), _) => {
-            let limit = threshold_text(rule.unit, t);
-            let _ = write!(text, " ({})", trf("alert at {} or below", &[&limit]));
         }
         (Condition::Increase, _, Some(growth)) => {
             let growth = format!("{growth:.0}");
@@ -642,7 +618,11 @@ mod tests {
                 "Unsafe shutdowns",
                 Unit::Count,
             ),
-            descriptor("peripheral.mouse.battery", "Battery: Mouse", Unit::Percent),
+            descriptor(
+                "disk.nvme0n1.smart.percent_used",
+                "Life used",
+                Unit::Percent,
+            ),
         ]
     }
 
@@ -681,7 +661,7 @@ mod tests {
                 "cpu.package.temp",
                 "disk.nvme0n1.temp",
                 "disk.nvme0n1.smart.health",
-                "peripheral.mouse.battery",
+                "disk.nvme0n1.smart.percent_used",
                 "disk.nvme0n1.smart.unsafe_shutdowns",
             ]
         );
@@ -724,21 +704,22 @@ mod tests {
     #[test]
     fn a_fired_alert_is_not_repeated_after_a_restart_or_a_reconnection() {
         let (mut feed, _) = Feed::new(Settings::default(), Baseline::default());
-        let id = "peripheral.mouse.battery";
-        assert_eq!(feed.push(id, 0, Value::Number(12.0)).len(), 1);
+        let id = "disk.nvme0n1.smart.percent_used";
+        assert_eq!(feed.push(id, 0, Value::Number(91.0)).len(), 1);
         let saved = feed.alerts.take_baseline_change().cloned().unwrap();
         assert!(
             saved
                 .fired
-                .contains("peripheral_battery:peripheral.mouse.battery")
+                .contains("ssd_wear:disk.nvme0n1.smart.percent_used")
         );
 
-        // The daemon restarts (or the mouse reconnects): still low, quiet.
+        // The daemon restarts (or the drive is plugged again): still worn,
+        // quiet.
         let (mut feed, _) = Feed::new(Settings::default(), saved);
         assert_eq!(feed.alerts.active().len(), 1, "still an active alert");
-        assert_eq!(feed.push(id, 0, Value::Number(11.0)).len(), 0);
-        // Charged: forgotten, and saved so.
-        assert_eq!(feed.push(id, 10, Value::Number(80.0)).len(), 0);
+        assert_eq!(feed.push(id, 0, Value::Number(92.0)).len(), 0);
+        // Another drive under that name: forgotten, and saved so.
+        assert_eq!(feed.push(id, 10, Value::Number(3.0)).len(), 0);
         let saved = feed.alerts.take_baseline_change().cloned().unwrap();
         assert!(saved.fired.is_empty());
     }
@@ -746,20 +727,27 @@ mod tests {
     #[test]
     fn rearms_after_hysteresis_and_cooldown() {
         let (mut feed, _) = Feed::new(Settings::default(), Baseline::default());
-        let id = "peripheral.mouse.battery";
-        assert_eq!(feed.push(id, 0, Value::Number(14.0)).len(), 1);
-        // Charging a little is not enough to re-arm (15 + 5).
-        assert_eq!(feed.push(id, 10, Value::Number(18.0)).len(), 0);
-        assert_eq!(feed.push(id, 20, Value::Number(14.0)).len(), 0);
+        let id = "disk.nvme0n1.temp";
+        // Hot for a minute: notified.
+        assert_eq!(feed.push(id, 0, Value::Number(72.0)).len(), 0);
+        assert_eq!(feed.push(id, 30, Value::Number(72.0)).len(), 0);
+        assert_eq!(feed.push(id, 60, Value::Number(72.0)).len(), 1);
+        // Cooling a little is not enough to re-arm (70 - 5).
+        assert_eq!(feed.push(id, 70, Value::Number(67.0)).len(), 0);
+        assert_eq!(feed.push(id, 80, Value::Number(72.0)).len(), 0);
         assert_eq!(feed.alerts.active().len(), 1);
-        // Charged, then low again within the cool-down: quiet.
-        assert_eq!(feed.push(id, 30, Value::Number(60.0)).len(), 0);
+        // Cool, then hot again within the cool-down: quiet.
+        assert_eq!(feed.push(id, 90, Value::Number(50.0)).len(), 0);
         assert_eq!(feed.alerts.active().len(), 0);
-        assert_eq!(feed.push(id, 60, Value::Number(10.0)).len(), 0);
+        assert_eq!(feed.push(id, 120, Value::Number(72.0)).len(), 0);
+        assert_eq!(feed.push(id, 150, Value::Number(72.0)).len(), 0);
+        assert_eq!(feed.push(id, 180, Value::Number(72.0)).len(), 0);
         assert_eq!(feed.alerts.active().len(), 1);
-        // Low again after the cool-down: notified.
-        assert_eq!(feed.push(id, 700, Value::Number(80.0)).len(), 0);
-        assert_eq!(feed.push(id, 1300, Value::Number(12.0)).len(), 1);
+        // Hot again after the cool-down: notified.
+        assert_eq!(feed.push(id, 700, Value::Number(50.0)).len(), 0);
+        assert_eq!(feed.push(id, 1300, Value::Number(72.0)).len(), 0);
+        assert_eq!(feed.push(id, 1330, Value::Number(72.0)).len(), 0);
+        assert_eq!(feed.push(id, 1360, Value::Number(72.0)).len(), 1);
     }
 
     #[test]

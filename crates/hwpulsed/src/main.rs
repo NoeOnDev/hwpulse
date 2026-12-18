@@ -115,9 +115,8 @@ async fn run(args: Args) -> anyhow::Result<()> {
         system_bus: SystemBus::default(),
     };
     let system_bus = options.system_bus.clone();
-    let discovered = hwpulse_providers::discover(&options);
-    let logitech = discovered.logitech;
-    let state = Arc::new(Mutex::new(State::new(discovered.providers)));
+    let providers = hwpulse_providers::discover(&options);
+    let state = Arc::new(Mutex::new(State::new(providers)));
     let wake = Arc::new(Notify::new());
     wait_for_discovery(&state, &changes).await;
 
@@ -133,7 +132,6 @@ async fn run(args: Args) -> anyhow::Result<()> {
         rules_changed: Arc::clone(&rules_changed),
         power: Arc::clone(&power),
         power_changed: Arc::clone(&power_changed),
-        logitech,
         gpu_processes: Arc::new(GpuProcesses::new(&options.root, options.nvidia)),
     };
     let connection = serve(service).await?;
@@ -376,7 +374,7 @@ fn spawn_bus_watchers(
 /// Fails if another daemon owns the bus name already. Checked before
 /// touching any device: a second daemon must stop here, not after reading
 /// every device, or a restart loop (systemd retries a failed start) would
-/// query the hardware, Logitech devices included, every few seconds (ADR
+/// query the hardware every few seconds (ADR
 /// 0019). The name is still claimed atomically later; this only spares the
 /// discovery.
 async fn ensure_not_running() -> anyhow::Result<()> {

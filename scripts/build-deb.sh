@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Build the HwPulse packages into target/debian/ (docs/adr/0028-packages.md):
 #
-#   hwpulse-daemon                 user daemon, its units and the udev rule
+#   hwpulse-daemon                 user daemon and its units
 #   hwpulse-privd                  optional privileged service
 #   hwpulse-cli                    the `hwpulse` command
 #   hwpulse-app                    desktop app
@@ -120,7 +120,6 @@ begin hwpulse-daemon
 put 755 "$bin/hwpulsed" usr/bin
 put_with_paths packaging/systemd/hwpulsed.service usr/lib/systemd/user
 put_with_paths "packaging/dbus/$app_id.Daemon.service" usr/share/dbus-1/services
-put 644 packaging/udev/60-hwpulse-logitech.rules usr/lib/udev/rules.d
 # The icon of HwPulse goes with the daemon, which every other package needs:
 # its notifications show it, and so do the app's launcher and window.
 put 644 "packaging/icons/hicolor/scalable/apps/$app_id.svg" usr/share/icons/hicolor/scalable/apps

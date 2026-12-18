@@ -67,17 +67,16 @@ done
 # Thermal zones
 capture /sys/class/thermal/thermal_zone*/{type,temp}
 
-# GPUs: Intel frequencies/RC6, connectors, runtime PM of every display device
+# GPUs: Intel frequencies/RC6, runtime PM of every display device
 capture /sys/class/drm/card[0-9]/gt_{act,cur,min,max,boost,RP0,RP1,RPn}_freq_mhz
 capture /sys/class/drm/card[0-9]/power/rc6_residency_ms
 capture /sys/class/drm/card[0-9]/device/{vendor,device}
-capture /sys/class/drm/card[0-9]-*/{status,enabled,modes}
 for dev in /sys/bus/pci/devices/*; do
     [[ "$(cat "$dev/class" 2>/dev/null)" == 0x03* ]] || continue
     capture "$dev"/{vendor,device,class} "$dev"/power/{runtime_status,control}
 done
 
-# Power supplies (battery, AC adapter, USB-C, HID++ peripherals)
+# Power supplies (battery, AC adapter, USB-C)
 capture /sys/class/power_supply/*/{type,status,online,present,capacity,capacity_level,energy_now,energy_full,energy_full_design,charge_now,charge_full,charge_full_design,cycle_count,voltage_now,voltage_min_design,current_now,power_now,technology,manufacturer,model_name,serial_number}
 
 # Storage
@@ -88,21 +87,8 @@ capture /sys/block/nvme*/stat /sys/block/nvme*/queue/rotational
 capture /sys/class/powercap/intel-rapl:*/{name,max_energy_range_uj,energy_uj}
 capture /sys/class/powercap/intel-rapl:*/constraint_*_{name,power_limit_uw}
 
-# Network interfaces (state and speed only; MAC addresses are redacted)
-capture /proc/net/wireless /sys/class/net/*/{operstate,speed,address}
-
-# Operating system and boot
-capture /etc/os-release /etc/prime-discrete /proc/sys/kernel/osrelease
-capture /sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c
-capture /sys/class/backlight/*/{brightness,max_brightness}
-
-# USB and PCI devices (serial numbers are redacted; EDID is not captured
-# because it contains the monitor's serial number)
-capture /sys/bus/usb/devices/*/{idVendor,idProduct,manufacturer,product,speed,version,bDeviceClass,serial}
+# PCI devices: which of them are graphics cards
 capture /sys/bus/pci/devices/*/{vendor,device,class}
-
-# Public DMI identification (serials and UUID are redacted)
-capture /sys/class/dmi/id/{sys_vendor,product_name,product_version,board_vendor,board_name,bios_vendor,bios_version,bios_date,chassis_type,product_serial,product_uuid}
 
 cat >"$out/MANIFEST" <<EOF
 machine: $name

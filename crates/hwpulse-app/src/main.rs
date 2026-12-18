@@ -8,7 +8,6 @@ mod format;
 mod gpu_processes;
 mod overview;
 mod page;
-mod peripherals;
 mod prefs;
 mod window;
 

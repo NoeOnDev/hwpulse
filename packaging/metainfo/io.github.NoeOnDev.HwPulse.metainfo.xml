@@ -33,20 +33,18 @@
       <li xml:lang="es">Almacenamiento: actividad, temperatura y la salud que informan las unidades NVMe</li>
       <li>Power: charge, health and cycles of the battery</li>
       <li xml:lang="es">Energía: carga, salud y ciclos de la batería</li>
-      <li>Peripherals: batteries of wireless devices and the settings of Logitech mice and keyboards</li>
-      <li xml:lang="es">Periféricos: baterías de los dispositivos inalámbricos y ajustes de los mouses y teclados Logitech</li>
-      <li>Memory, sensors, fans, network, audio, displays and connected devices</li>
-      <li xml:lang="es">Memoria, sensores, ventiladores, red, audio, pantallas y dispositivos conectados</li>
+      <li>Memory, sensors of the board and fans</li>
+      <li xml:lang="es">Memoria, sensores de la placa y ventiladores</li>
     </ul>
     <p>
-      It warns with a notification when something stays too hot, when an SSD reports a problem
-      or when a peripheral runs low on battery. Reading stays out of the way of the hardware:
-      a GPU or a wireless device that is asleep is not woken up to be asked.
+      It warns with a notification when something stays too hot or when an SSD reports a
+      problem. Reading stays out of the way of the hardware: a GPU that is asleep is not woken
+      up to be asked.
     </p>
     <p xml:lang="es">
-      Avisa con una notificación cuando algo sigue demasiado caliente, cuando un SSD informa de
-      un problema o cuando un periférico se queda con poca batería. Leer no estorba al hardware:
-      a una GPU o a un dispositivo inalámbrico en reposo no se le despierta para preguntarle.
+      Avisa con una notificación cuando algo sigue demasiado caliente o cuando un SSD informa
+      de un problema. Leer no estorba al hardware: a una GPU en reposo no se le despierta para
+      preguntarle.
     </p>
   </description>
 
@@ -79,28 +77,41 @@
     <control>keyboard</control>
   </supports>
 
-  <!-- The images of the first release: an address that does not change. -->
+  <!-- The images of a release: an address that does not change. -->
   <screenshots>
     <screenshot type="default">
       <caption>One card per component; a click opens its page</caption>
       <caption xml:lang="es">Una tarjeta por componente; un clic abre su página</caption>
-      <image type="source" width="1280" height="860">https://raw.githubusercontent.com/NoeOnDev/hwpulse/v0.1.0/docs/media/overview.png</image>
+      <image type="source" width="1280" height="860">https://raw.githubusercontent.com/NoeOnDev/hwpulse/v0.2.0/docs/media/overview.png</image>
     </screenshot>
     <screenshot>
       <caption>Usage and frequency of every thread, temperature of every core</caption>
       <caption xml:lang="es">Uso y frecuencia de cada hilo, temperatura de cada núcleo</caption>
-      <image type="source" width="1280" height="860">https://raw.githubusercontent.com/NoeOnDev/hwpulse/v0.1.0/docs/media/processor.png</image>
+      <image type="source" width="1280" height="860">https://raw.githubusercontent.com/NoeOnDev/hwpulse/v0.2.0/docs/media/processor.png</image>
     </screenshot>
     <screenshot>
       <caption>Activity, temperature and the health the SSD reports</caption>
       <caption xml:lang="es">Actividad, temperatura y la salud que informa el SSD</caption>
-      <image type="source" width="1280" height="860">https://raw.githubusercontent.com/NoeOnDev/hwpulse/v0.1.0/docs/media/storage.png</image>
+      <image type="source" width="1280" height="860">https://raw.githubusercontent.com/NoeOnDev/hwpulse/v0.2.0/docs/media/storage.png</image>
     </screenshot>
   </screenshots>
 
   <content_rating type="oars-1.1"/>
 
   <releases>
+    <release version="0.2.0" date="2026-12-17">
+      <url type="details">https://github.com/NoeOnDev/hwpulse/releases/tag/v0.2.0</url>
+      <description>
+        <p>HwPulse goes back to what tells how the computer is doing.</p>
+        <p xml:lang="es">HwPulse vuelve a lo que dice cómo va el equipo.</p>
+        <ul>
+          <li>Removed: peripherals and their settings, Bluetooth, displays, devices, audio, network, system and firmware</li>
+          <li xml:lang="es">Se quitaron los periféricos y sus ajustes, Bluetooth, pantallas, dispositivos, audio, red, sistema y firmware</li>
+          <li>The daemon no longer asks for access to the input devices of Logitech</li>
+          <li xml:lang="es">El daemon ya no pide acceso a los dispositivos de entrada de Logitech</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.1" date="2026-11-29">
       <url type="details">https://github.com/NoeOnDev/hwpulse/releases/tag/v0.1.1</url>
       <description>

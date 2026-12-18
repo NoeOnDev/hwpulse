@@ -29,8 +29,11 @@ if [ "$1" = "configure" ]; then
             systemctl --user --machine="$uid@" try-restart hwpulsed.service >/dev/null 2>&1 || true
         done
     fi
-    # Apply the Logitech hidraw access rule to devices already connected.
-    if command -v udevadm >/dev/null 2>&1; then
+    # Versions before 0.2.0 installed a udev rule that gave the session
+    # access to the hidraw nodes of Logitech devices. The rule is gone with
+    # this package; this takes the access away from devices already
+    # connected, instead of leaving it until they are plugged again.
+    if [ -n "$2" ] && dpkg --compare-versions "$2" lt 0.2.0 && command -v udevadm >/dev/null 2>&1; then
         udevadm control --reload-rules >/dev/null 2>&1 || true
         udevadm trigger --subsystem-match=hidraw --action=change >/dev/null 2>&1 || true
     fi

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! What the overview page shows: one card per component (the processor,
-//! the memory, each GPU, each disk, the battery, the fans, the peripherals),
-//! each with a main value charted and a few secondary ones. Clicking a card
+//! the memory, each GPU, each disk, the battery, the fans), each with a
+//! main value charted and a few secondary ones. Clicking a card
 //! opens the component's page. Mirrors the menu of the GNOME Shell
 //! extension (`summaryRows` in `format.js`).
 
@@ -17,7 +17,7 @@ use crate::page::{PageKind, disk_icon};
 pub(crate) struct Extra<'a> {
     pub(crate) metric: &'a Metric,
     /// Word before the value when the unit alone does not say what it is
-    /// ("Swap 99 %", "VRAM 1.3 GiB", the name of a peripheral).
+    /// ("Swap 99 %", "VRAM 1.3 GiB").
     pub(crate) prefix: Option<String>,
 }
 
@@ -26,8 +26,7 @@ pub(crate) struct Component<'a> {
     pub(crate) title: String,
     pub(crate) icon: &'static str,
     pub(crate) page: PageKind,
-    /// The main value; `None` for a card of values only (peripherals).
-    pub(crate) main: Option<&'a Metric>,
+    pub(crate) main: &'a Metric,
     /// The main value is a level against a limit that barely moves (a
     /// battery's charge): shown as a meter, not charted.
     pub(crate) meter: bool,
@@ -50,7 +49,7 @@ pub(crate) fn components<'a>(metrics: &'a [Metric]) -> Vec<Component<'a>> {
             title: tr("Processor").into(),
             icon: PageKind::Category(Category::Cpu).icon(),
             page: PageKind::Category(Category::Cpu),
-            main: Some(usage),
+            main: usage,
             extras: ["cpu.package.temp", "cpu.power", "cpu.freq"]
                 .into_iter()
                 .filter_map(find)
@@ -70,7 +69,7 @@ pub(crate) fn components<'a>(metrics: &'a [Metric]) -> Vec<Component<'a>> {
             title: tr("Memory").into(),
             icon: PageKind::Category(Category::Memory).icon(),
             page: PageKind::Category(Category::Memory),
-            main: Some(usage),
+            main: usage,
             extras,
             meter: false,
             state: None,
@@ -91,7 +90,7 @@ pub(crate) fn components<'a>(metrics: &'a [Metric]) -> Vec<Component<'a>> {
             title: tr("Battery").into(),
             icon: PageKind::Category(Category::Power).icon(),
             page: PageKind::Category(Category::Power),
-            main: Some(percent),
+            main: percent,
             meter: true,
             extras: ["state", "rate"]
                 .into_iter()
@@ -110,24 +109,8 @@ pub(crate) fn components<'a>(metrics: &'a [Metric]) -> Vec<Component<'a>> {
             title: tr("Fans").into(),
             icon: "hwpulse-fan-symbolic",
             page: PageKind::Category(Category::Sensors),
-            main: Some(first),
+            main: first,
             extras: rest.iter().map(|m| extra(m, None)).collect(),
-            meter: false,
-            state: None,
-        });
-    }
-    let batteries: Vec<Extra<'_>> = metrics
-        .iter()
-        .filter(|m| pattern_matches("peripheral.*.battery", &m.id))
-        .map(|m| extra(m, Some(&short_device_name(device_of(&m.label)))))
-        .collect();
-    if !batteries.is_empty() {
-        cards.push(Component {
-            title: tr("Peripherals").into(),
-            icon: PageKind::Category(Category::Peripherals).icon(),
-            page: PageKind::Category(Category::Peripherals),
-            main: None,
-            extras: batteries,
             meter: false,
             state: None,
         });
@@ -157,7 +140,7 @@ fn gpus(metrics: &[Metric]) -> Vec<Component<'_>> {
                 title: device_title("gpu", device, &list),
                 icon: PageKind::Category(Category::Gpu).icon(),
                 page: PageKind::Category(Category::Gpu),
-                main: Some(main),
+                main,
                 extras,
                 meter: false,
                 state: field("state"),
@@ -190,7 +173,7 @@ fn disks(metrics: &[Metric]) -> Vec<Component<'_>> {
                 title: device_title("disk", device, &list),
                 icon: disk_icon(device),
                 page: PageKind::Category(Category::Storage),
-                main: Some(main),
+                main,
                 extras,
                 meter: false,
                 state: None,
@@ -252,39 +235,6 @@ pub(crate) fn device_title(group: &str, device: &str, all: &[String]) -> String 
     }
 }
 
-/// The device a label of the daemon names after a colon ("Battery: MX
-/// Keys" → "MX Keys"), whatever the language of the label.
-pub(crate) fn device_of(label: &str) -> &str {
-    label.split_once(": ").map_or(label, |(_, device)| device)
-}
-
-/// Words that say nothing about which device it is.
-const FILLER_WORDS: [&str; 9] = [
-    "logitech",
-    "wireless",
-    "gaming",
-    "mouse",
-    "keyboard",
-    "lightspeed",
-    "bluetooth",
-    "receiver",
-    "combo",
-];
-
-/// "G304 Lightspeed Wireless Gaming Mouse" → "G304"; names that would be
-/// left empty stay as they are.
-pub(crate) fn short_device_name(name: &str) -> String {
-    let kept: Vec<&str> = name
-        .split_whitespace()
-        .filter(|w| !FILLER_WORDS.contains(&w.to_lowercase().as_str()))
-        .collect();
-    if kept.is_empty() {
-        name.to_owned()
-    } else {
-        kept.join(" ")
-    }
-}
-
 /// Whether a secondary value carries no information: a battery that is
 /// not discharging has no rate.
 pub(crate) fn hides_when_zero(metric: &Metric) -> bool {
@@ -327,11 +277,6 @@ mod tests {
             ("hwmon.hp.fan2", Unit::Rpm, ""),
             ("battery.bat0.percent", Unit::Percent, ""),
             ("battery.bat0.rate", Unit::Watts, ""),
-            (
-                "peripheral.g304.battery",
-                Unit::Percent,
-                "Battery: G304 Lightspeed Wireless Gaming Mouse",
-            ),
         ]
         .into_iter()
         .map(|(id, unit, label)| metric(id, unit, label))
@@ -352,32 +297,24 @@ mod tests {
                 "NVIDIA GPU",
                 "SSD",
                 "Battery",
-                "Fans",
-                "Peripherals"
+                "Fans"
             ]
         );
         let nvidia = &cards[3];
-        assert_eq!(
-            nvidia.main.map(|m| m.id.as_str()),
-            Some("gpu.nvidia0.usage")
-        );
+        assert_eq!(nvidia.main.id, "gpu.nvidia0.usage");
         assert_eq!(
             nvidia.state.map(|m| m.id.as_str()),
             Some("gpu.nvidia0.state")
         );
         assert_eq!(nvidia.extras[1].prefix.as_deref(), Some("VRAM"));
         let ssd = &cards[4];
-        assert_eq!(ssd.main.map(|m| m.id.as_str()), Some("disk.nvme0n1.busy"));
+        assert_eq!(ssd.main.id, "disk.nvme0n1.busy");
         let ssd_extras: Vec<&str> = ssd.extras.iter().map(|e| e.metric.id.as_str()).collect();
         assert_eq!(ssd_extras, ["disk.nvme0n1.temp", "disk.nvme0n1.read"]);
         assert_eq!(cards[1].extras[1].prefix.as_deref(), Some("Swap"));
         assert_eq!(cards[6].extras.len(), 1); // the second fan
         assert!(cards[5].meter, "the battery is a meter");
         assert!(!cards[0].meter && !cards[6].meter);
-        let peripherals = &cards[7];
-        assert!(peripherals.main.is_none());
-        assert_eq!(peripherals.extras[0].prefix.as_deref(), Some("G304"));
-        assert_eq!(peripherals.page, PageKind::Category(Category::Peripherals));
     }
 
     #[test]
@@ -400,19 +337,5 @@ mod tests {
             device_title("disk", "sda", &["nvme0n1".to_owned(), "sda".to_owned()]),
             "Disk sda"
         );
-    }
-
-    #[test]
-    fn short_names() {
-        assert_eq!(
-            short_device_name("G304 Lightspeed Wireless Gaming Mouse"),
-            "G304"
-        );
-        assert_eq!(short_device_name("MX Keys Mini"), "MX Keys Mini");
-        assert_eq!(short_device_name("Wireless Mouse"), "Wireless Mouse");
-        // The daemon's label, in either language.
-        assert_eq!(device_of("Battery: MX Keys Mini"), "MX Keys Mini");
-        assert_eq!(device_of("Batería: MX Keys Mini"), "MX Keys Mini");
-        assert_eq!(device_of("MX Keys Mini"), "MX Keys Mini");
     }
 }

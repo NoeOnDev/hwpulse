@@ -3,12 +3,11 @@
 //! HwPulse privileged service.
 //!
 //! Runs as the dedicated `hwpulse` system user with only `CAP_DAC_READ_SEARCH`
-//! (RAPL energy, DMI table) and `CAP_PERFMON` (i915 PMU), which it drops as
+//! (RAPL energy) and `CAP_PERFMON` (i915 PMU), which it drops as
 //! soon as those sources are open, and only ever exposes read-only, averaged
 //! data on the system bus. It is started on demand by D-Bus activation and
 //! exits after a minute without calls.
 
-mod dmi;
 mod pmu;
 mod rapl;
 mod service;
@@ -41,7 +40,6 @@ fn open_sources() -> Sources {
     let mut sources = Sources {
         rapl: rapl::Rapl::discover(Path::new("/sys/class/powercap")),
         engines: pmu::GpuEngines::open(Path::new("/sys/bus/event_source/devices/i915")),
-        memory: dmi::read_memory(Path::new("/sys/firmware/dmi/tables/DMI")),
     };
     // First samples, so the first calls a second later already have values.
     let now = Instant::now();
@@ -50,7 +48,6 @@ fn open_sources() -> Sources {
     tracing::info!(
         power = ?sources.rapl.domains(),
         gpu_engines = ?sources.engines.engines(),
-        memory_modules = sources.memory.modules.len(),
         "sources opened"
     );
     sources
@@ -117,10 +114,6 @@ fn print_dump(mut sources: Sources) -> anyhow::Result<()> {
     let mut out = std::io::stdout().lock();
     writeln!(out, "power (W): {:?}", sources.rapl.power(now))?;
     writeln!(out, "gpu engines (%): {:?}", sources.engines.busy(now))?;
-    writeln!(out, "memory array: {:?}", sources.memory.array)?;
-    for module in &sources.memory.modules {
-        writeln!(out, "memory module: {module:?}")?;
-    }
     Ok(())
 }
 

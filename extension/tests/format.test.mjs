@@ -7,9 +7,9 @@ import {existsSync} from 'node:fs';
 import {test} from 'node:test';
 
 import {
-    ICON_DIR, alertClass, candidateLabel, chosenFields, colourThresholds, columnClass, fill, fitsPanel, foldText,
+    ICON_DIR, alertClass, chosenFields, colourThresholds, columnClass, fill, fitsPanel, foldText,
     formatValue, gpuStateOf, groupForPanel, groupsThatFit, layoutValue, matches, menuCandidates, menuLayout,
-    overflowText, panelGroupKey, resolve, setTranslator, shortDeviceName, shortTag, summaryRows, summaryText, tagIcon,
+    overflowText, panelGroupKey, resolve, setTranslator, shortTag, summaryRows, summaryText, tagIcon,
     toggleField,
 } from '../hwpulse@noeondev.github.io/format.js';
 
@@ -25,9 +25,8 @@ test('formats values like the Rust core', () => {
     // Rounded before splitting into hours and minutes.
     assert.equal(formatValue(metric('battery.bat0.time_to_empty', 'seconds'), 7180), '2 h 0 min');
     // Two days or more: days and hours, like the app and the CLI.
-    assert.equal(formatValue(metric('system.uptime', 'seconds'), 94 * 3600 + 49 * 60), '3 d 22 h');
+    assert.equal(formatValue(metric('disk.nvme0n1.smart.power_on', 'seconds'), 94 * 3600 + 49 * 60), '3 d 22 h');
     assert.equal(formatValue(metric('battery.bat0.time_to_empty', 'seconds'), 59.6), '1 min');
-    assert.equal(formatValue(metric('memory.module.1.speed', 'megatransfers_per_second'), 3200), '3200 MT/s');
     assert.equal(formatValue(metric('cpu.freq', 'megahertz'), 3494), '3.49 GHz');
     assert.equal(formatValue(metric('gpu.intel0.freq', 'megahertz'), 350), '350 MHz');
 });
@@ -45,7 +44,7 @@ test('states and missing values', () => {
     assert.equal(formatValue(metric('power.adp1.online', 'none'), 1), 'Connected');
     assert.equal(formatValue(metric('power.adp1.online', 'none'), 0), 'Disconnected');
     // A text that is not a state id comes translated from the daemon.
-    assert.equal(formatValue(metric('net.wlo1.state', 'none'), 'Conectado'), 'Conectado');
+    assert.equal(formatValue(metric('disk.nvme0n1.smart.health', 'none'), 'Saludable'), 'Saludable');
     assert.equal(formatValue(metric('disk.sda.state', 'none'), 'constructor'), 'constructor');
     assert.equal(formatValue(metric('cpu.usage', 'percent'), undefined), '—');
 });
@@ -76,18 +75,15 @@ test('short tags', () => {
     assert.equal(shortTag(metric('gpu.intel0.busy', 'percent')), 'iGPU');
     assert.equal(shortTag(metric('gpu.nvidia0.temp', 'celsius')), 'GPU');
     assert.equal(shortTag(metric('memory.swap.usage', 'percent')), 'Swap');
-    assert.equal(shortTag(metric('peripheral.mx_master_4.battery', 'percent', 'Battery: MX Master 4')), 'MX Master 4');
-    assert.equal(shortTag(metric('peripheral.g304.battery', 'percent', 'Battery: G304 Lightspeed Wireless Gaming Mouse')), 'G304');
     assert.equal(shortTag(metric('disk.nvme0n1.temp', 'celsius')), 'SSD');
     assert.equal(shortTag(metric('disk.sda.temp', 'celsius')), 'Disk');
-    assert.equal(shortTag(metric('net.eno1.rx', 'bytes_per_second')), 'Net');
+    assert.equal(shortTag(metric('battery.bat0.percent', 'percent')), 'Bat');
 });
 
 test('colours follow the alert rules', () => {
     const rules = [
         {id: 'cpu_temp', enabled: true, threshold: 95},
         {id: 'gpu_temp', enabled: false, threshold: 87},
-        {id: 'peripheral_battery', enabled: true, threshold: 20},
     ];
     const thresholds = colourThresholds(rules);
     const temp = metric('cpu.package.temp', 'celsius');
@@ -98,9 +94,9 @@ test('colours follow the alert rules', () => {
     assert.equal(alertClass(metric('gpu.nvidia0.temp', 'celsius'), 99, thresholds), null);
     // Rules missing from the list keep their defaults (SSD at 70 °C).
     assert.equal(alertClass(metric('disk.nvme0n1.temp', 'celsius'), 70, thresholds), 'hwpulse-critical');
-    assert.equal(alertClass(metric('peripheral.mx_keys_mini.battery', 'percent'), 20, thresholds), 'hwpulse-warning');
-    assert.equal(alertClass(metric('peripheral.mx_keys_mini.battery', 'percent'), 21, thresholds), null);
+    // The battery of the laptop has no rule: amber when it is low.
     assert.equal(alertClass(metric('battery.bat0.percent', 'percent'), 12, thresholds), 'hwpulse-warning');
+    assert.equal(alertClass(metric('battery.bat0.percent', 'percent'), 16, thresholds), null);
     assert.equal(alertClass(metric('cpu.usage', 'percent'), 99, thresholds), null);
     // Only what the alert watches: a hot core or junction alone is no alert.
     assert.equal(alertClass(metric('cpu.core.0.temp', 'celsius'), 99, thresholds), null);
@@ -113,10 +109,9 @@ test('panel groups split GPUs by device', () => {
     assert.equal(panelGroupKey(metric('gpu.nvidia0.usage', 'percent')), panelGroupKey(metric('gpu.nvidia0.temp', 'celsius')));
     assert.notEqual(panelGroupKey(metric('gpu.amd0.temp', 'celsius')), panelGroupKey(metric('gpu.nvidia0.temp', 'celsius')));
     assert.equal(panelGroupKey(metric('cpu.usage', 'percent')), 'CPU');
-    // Two disks or two network interfaces never share a tag either.
+    // Two disks never share a tag either.
     assert.equal(panelGroupKey(metric('disk.nvme0n1.temp', 'celsius')), panelGroupKey(metric('disk.nvme0n1.read', 'bytes_per_second')));
     assert.notEqual(panelGroupKey(metric('disk.nvme0n1.temp', 'celsius')), panelGroupKey(metric('disk.nvme1n1.temp', 'celsius')));
-    assert.notEqual(panelGroupKey(metric('net.eno1.rx', 'bytes_per_second')), panelGroupKey(metric('net.wlo1.rx', 'bytes_per_second')));
     const metrics = [metric('gpu.nvidia0.state', 'none'), metric('gpu.nvidia0.temp', 'celsius')];
     assert.equal(gpuStateOf(metrics[1], metrics).id, 'gpu.nvidia0.state');
     assert.equal(gpuStateOf(metric('cpu.usage', 'percent'), metrics), null);
@@ -130,11 +125,9 @@ test('summary has one row per component', () => {
         metric('gpu.nvidia0.state', 'none'), metric('gpu.nvidia0.temp', 'celsius'), metric('gpu.nvidia0.usage', 'percent'),
         metric('disk.nvme0n1.read', 'bytes_per_second'), metric('disk.nvme0n1.smart.health', 'none'),
         metric('hwmon.acpitz.temp1', 'celsius'), metric('hwmon.hp.fan1', 'rpm'), metric('hwmon.hp.fan2', 'rpm'),
-        metric('peripheral.mx_master_4.battery', 'percent', 'Battery: MX Master 4'),
-        metric('peripheral.mx_master_4.dpi', 'none'),
     ];
     const rows = summaryRows(metrics);
-    assert.deepEqual(rows.map(r => r.title), ['Processor', 'Memory', 'Intel iGPU', 'NVIDIA GPU', 'SSD', 'Fans', 'MX Master 4']);
+    assert.deepEqual(rows.map(r => r.title), ['Processor', 'Memory', 'Intel iGPU', 'NVIDIA GPU', 'SSD', 'Fans']);
     assert.equal(rows[0].bar.id, 'cpu.usage');
     assert.equal(rows[4].bar, null); // SSD: temperature first, no bar
     assert.equal(rows[5].icon.name, 'hwpulse-fan-symbolic');
@@ -183,12 +176,6 @@ test('summary values', () => {
     assert.equal(summaryText(metric('cpu.package.temp', 'celsius'), 71.2), '71°');
 });
 
-test('short device names drop filler words', () => {
-    assert.equal(shortDeviceName('G304 Lightspeed Wireless Gaming Mouse'), 'G304');
-    assert.equal(shortDeviceName('MX Keys Mini'), 'MX Keys Mini');
-    assert.equal(shortDeviceName('Wireless Mouse'), 'Wireless Mouse');
-});
-
 test('icons by component', () => {
     assert.deepEqual(tagIcon(metric('cpu.package.temp', 'celsius')), {name: 'hwpulse-cpu-symbolic', custom: true});
     assert.deepEqual(tagIcon(metric('memory.swap.usage', 'percent')), {name: 'hwpulse-memory-symbolic', custom: true});
@@ -197,33 +184,9 @@ test('icons by component', () => {
     // An M.2 stick for NVMe drives, the theme's drive for the others.
     assert.deepEqual(tagIcon(metric('disk.nvme0n1.temp', 'celsius')), {name: 'hwpulse-ssd-symbolic', custom: true});
     assert.deepEqual(tagIcon(metric('disk.sda.temp', 'celsius')), {name: 'drive-harddisk-symbolic', custom: false});
-    assert.equal(tagIcon(metric('net.wlo1.rx', 'bytes_per_second')).name, 'network-wireless-symbolic');
-    assert.equal(tagIcon(metric('net.eno1.rx', 'bytes_per_second')).name, 'network-wired-symbolic');
-    assert.equal(tagIcon(metric('peripheral.mx_keys_mini.battery', 'percent', 'Battery: MX Keys Mini')).name, 'input-keyboard-symbolic');
-    assert.equal(tagIcon(metric('peripheral.mx_master_4.battery', 'percent', 'Battery: MX Master 4')).name, 'input-mouse-symbolic');
-    assert.equal(tagIcon(metric('peripheral.arctis_7.battery', 'percent', 'Battery: Arctis 7 Headset')).name, 'audio-headphones-symbolic');
-});
-
-test('Bluetooth says what a peripheral is', () => {
-    const metrics = [
-        metric('peripheral.crusher_anc_2.battery', 'percent', 'Battery: Crusher ANC 2'),
-        metric('bluetooth.device.crusher_anc_2.state', 'none', 'Crusher ANC 2 (headphones)'),
-        metric('peripheral.mx_keys_mini.battery', 'percent', 'Battery: MX Keys Mini'),
-        metric('bluetooth.device.mx_keys_mini.state', 'none', 'MX Keys Mini (keyboard)'),
-        metric('peripheral.pad.battery', 'percent', 'Battery: Pad'),
-        metric('bluetooth.device.pad.state', 'none', 'Pad (controller)'),
-        metric('peripheral.thing.battery', 'percent', 'Battery: Thing'),
-        metric('bluetooth.device.thing.state', 'none', 'Thing'),
-    ];
-    const icon = id => tagIcon(metrics.find(m => m.id === id), metrics).name;
-    assert.equal(icon('peripheral.crusher_anc_2.battery'), 'audio-headphones-symbolic');
-    assert.equal(icon('peripheral.mx_keys_mini.battery'), 'input-keyboard-symbolic');
-    assert.equal(icon('peripheral.pad.battery'), 'input-gaming-symbolic');
-    // A kind Bluetooth does not give: by name, a mouse by default.
-    assert.equal(icon('peripheral.thing.battery'), 'input-mouse-symbolic');
-    // The menu row gets it too.
-    const row = summaryRows(metrics).find(r => r.title === 'Crusher ANC 2');
-    assert.equal(row.icon.name, 'audio-headphones-symbolic');
+    assert.deepEqual(tagIcon(metric('battery.bat0.percent', 'percent')), {name: 'battery-full-symbolic', custom: false});
+    // A group this version does not know gets the icon of HwPulse.
+    assert.deepEqual(tagIcon(metric('net.eno1.rx', 'bytes_per_second')), {name: 'hwpulse-pulse-symbolic', custom: true});
 });
 
 test('own icons are files in the icon theme layout', () => {
@@ -239,7 +202,7 @@ test('own icons are files in the icon theme layout', () => {
 });
 
 test('menu values of one kind share a column', () => {
-    assert.equal(columnClass(metric('cpu.usage', 'percent')), columnClass(metric('peripheral.g304.battery', 'percent')));
+    assert.equal(columnClass(metric('cpu.usage', 'percent')), columnClass(metric('battery.bat0.percent', 'percent')));
     assert.equal(columnClass(metric('cpu.freq', 'megahertz')), columnClass(metric('gpu.nvidia0.vram_used', 'bytes')));
     assert.notEqual(columnClass(metric('cpu.package.temp', 'celsius')), columnClass(metric('cpu.power', 'watts')));
     assert.equal(columnClass(metric('battery.bat0.state', 'none')), null);
@@ -247,13 +210,11 @@ test('menu values of one kind share a column', () => {
 
 test('the picker offers numbers and short states only', () => {
     assert.ok(fitsPanel(metric('cpu.package.temp', 'celsius')));
-    assert.ok(fitsPanel(metric('net.wlo1.signal', 'dbm')));
+    assert.ok(fitsPanel(metric('hwmon.hp.fan1', 'rpm')));
     assert.ok(fitsPanel(metric('cpu.load.1', 'none')));
     assert.ok(fitsPanel(metric('battery.bat0.state', 'none')));
     assert.ok(fitsPanel(metric('power.adp1.online', 'none')));
     assert.ok(!fitsPanel(metric('disk.nvme0n1.model', 'none')));
-    assert.ok(!fitsPanel(metric('firmware.tpm', 'none')));
-    assert.ok(!fitsPanel(metric('peripheral.mx_master_4.dpi', 'none')));
     assert.ok(!fitsPanel(metric('disk.nvme0n1.smart.unsafe_shutdowns', 'count')));
 });
 
@@ -289,23 +250,22 @@ const machine = () => [
     metric('disk.nvme0n1.busy', 'percent', 'SSD activity'), metric('disk.nvme0n1.model', 'none', 'Model'),
     metric('hwmon.hp.fan1', 'rpm', 'Fan 1'), metric('hwmon.hp.fan2', 'rpm', 'Fan 2'),
     metric('hwmon.acpitz.temp1', 'celsius', 'Board'),
-    metric('peripheral.mx_master_4.battery', 'percent', 'Battery: MX Master 4'),
-    metric('peripheral.mx_master_4.connection', 'none', 'MX Master 4: connection'),
-    metric('peripheral.mx_keys_mini.battery', 'percent', 'Battery: MX Keys Mini'),
+    metric('battery.bat0.percent', 'percent', 'Battery charge'),
+    metric('battery.bat0.state', 'none', 'Battery state'),
 ];
 
 test('the menu layout has a row per component, and one per GPU and disk', () => {
     const layout = menuLayout(machine());
     assert.deepEqual(layout.map(r => r.key), [
-        'cpu', 'memory', 'swap', 'gpu.intel0', 'gpu.nvidia0', 'disk.nvme0n1', 'fans', 'peripheral',
+        'cpu', 'memory', 'swap', 'gpu.intel0', 'gpu.nvidia0', 'disk.nvme0n1', 'battery', 'fans',
     ]);
     assert.deepEqual(layout.map(r => r.title), [
-        'Processor', 'Memory', 'Swap', 'Intel iGPU', 'NVIDIA GPU', 'SSD', 'Fans', 'Peripherals',
+        'Processor', 'Memory', 'Swap', 'Intel iGPU', 'NVIDIA GPU', 'SSD', 'Battery', 'Fans',
     ]);
     assert.ok(layout.every(r => r.shown));
     // Without settings, the menu is the default one.
     assert.deepEqual(summaryRows(machine()).map(r => r.title), [
-        'Processor', 'Memory', 'Swap', 'Intel iGPU', 'NVIDIA GPU', 'SSD', 'Fans', 'MX Master 4', 'MX Keys Mini',
+        'Processor', 'Memory', 'Swap', 'Intel iGPU', 'NVIDIA GPU', 'SSD', 'Battery', 'Fans',
     ]);
 });
 
@@ -315,7 +275,7 @@ test('the setting hides, reorders and picks the values of rows', () => {
         ['cpu', true, ['cpu.package.temp', 'cpu.load.1']],
         ['gpu.intel0', false, ['busy']],
         ['swap', false, ['memory.swap.usage']],
-        ['peripheral', false, ['battery']],
+        ['battery', false, ['percent']],
     ];
     const rows = summaryRows(machine(), saved);
     // Named rows first, in their order; the others after, in the default one.
@@ -344,11 +304,7 @@ test('each row offers its numbers and short states, defaults first', () => {
     assert.deepEqual(offered('gpu.nvidia0'), ['usage', 'temp', 'clock_graphics']);
     assert.deepEqual(offered('disk.nvme0n1'), ['busy']);
     assert.deepEqual(offered('fans'), ['hwmon.hp.fan1', 'hwmon.hp.fan2']);
-    assert.deepEqual(offered('peripheral'), ['battery']);
-    const peripheral = layout.find(r => r.key === 'peripheral');
-    assert.equal(candidateLabel(peripheral, metric('x', 'percent', 'Battery: MX Master 4')), 'Battery');
-    assert.equal(candidateLabel(peripheral, metric('x', 'none', 'MX Master 4: connection')), 'Connection');
-    assert.equal(candidateLabel(layout[0], metrics[0]), 'Total usage');
+    assert.deepEqual(offered('battery'), ['percent', 'state']);
 });
 
 test('choosing values expands patterns and keeps their order', () => {
@@ -418,7 +374,6 @@ test('the translator translates titles, tags, states and plurals', () => {
         assert.deepEqual(summaryRows(metrics).map(r => r.title), titles);
         assert.equal(menuLayout(metrics)[0].title, 'Procesador');
         assert.equal(shortTag(metric('disk.sda.temp', 'celsius')), 'Disco');
-        assert.equal(shortTag(metric('net.eno1.rx', 'bytes_per_second')), 'Red');
         assert.equal(formatValue(metric('gpu.nvidia0.state', 'none'), 'suspended'), 'En reposo');
         assert.equal(formatValue(metric('power.adp1.online', 'none'), 1), 'Conectado');
         assert.equal(overflowText(1), 'Un valor no cabe en la barra');
@@ -430,31 +385,4 @@ test('the translator translates titles, tags, states and plurals', () => {
     // Without a translator, the English text of the code again.
     assert.equal(menuLayout(metrics)[0].title, 'Processor');
     assert.equal(overflowText(4), '4 values do not fit in the top bar');
-});
-
-test('the daemon\'s labels are read in the language of the translator, or in English', () => {
-    const spanish = [
-        metric('peripheral.crusher_anc_2.battery', 'percent', 'Batería: Crusher ANC 2'),
-        metric('bluetooth.device.crusher_anc_2.state', 'none', 'Crusher ANC 2 (audífonos)'),
-        metric('peripheral.mx_keys_mini.connection', 'none', 'MX Keys Mini: conexión'),
-    ];
-    const english = [
-        metric('peripheral.crusher_anc_2.battery', 'percent', 'Battery: Crusher ANC 2'),
-        metric('bluetooth.device.crusher_anc_2.state', 'none', 'Crusher ANC 2 (headphones)'),
-        metric('peripheral.mx_keys_mini.connection', 'none', 'MX Keys Mini: connection'),
-    ];
-    inSpanish(() => {
-        // The daemon may run without a translation: its English labels too.
-        for (const metrics of [spanish, english]) {
-            assert.equal(shortTag(metrics[0]), 'Crusher ANC 2');
-            assert.equal(tagIcon(metrics[0], metrics).name, 'audio-headphones-symbolic');
-            assert.deepEqual(summaryRows(metrics).map(r => r.title), ['Crusher ANC 2']);
-            const row = menuLayout(metrics).find(r => r.key === 'peripheral');
-            assert.equal(candidateLabel(row, metrics[0]), 'Batería');
-        }
-        const row = menuLayout(spanish).find(r => r.key === 'peripheral');
-        assert.equal(candidateLabel(row, spanish[2]), 'Conexión');
-    });
-    // In English, a label in another language is not understood: it stays whole.
-    assert.equal(shortTag(spanish[0]), 'Batería: Crusher ANC 2');
 });

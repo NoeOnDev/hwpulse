@@ -327,7 +327,7 @@ impl State {
         if ids.len() > MAX_METRICS_PER_REQUEST {
             return Err(RequestError::TooManyMetrics);
         }
-        // Unknown but valid ids are accepted: a peripheral may come back.
+        // Unknown but valid ids are accepted: a drive may come back.
         let metrics: Vec<MetricId> = ids.iter().filter_map(|id| MetricId::new(id).ok()).collect();
         if metrics.is_empty() {
             return Err(RequestError::NoMetrics);
@@ -560,7 +560,7 @@ impl State {
                 by_id: &self.by_id,
                 slots: &self.slots,
             };
-            // Nothing to say (a disconnected peripheral): no signal.
+            // Nothing to say (a drive that was unplugged): no signal.
             if values.iter().next().is_some() {
                 emit(Emission {
                     owner: &subscription.owner,

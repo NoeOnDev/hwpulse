@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Metrics from the optional privileged service (`hwpulse-privd`): CPU and
-//! platform power, per-engine iGPU usage and memory module details.
+//! platform power and per-engine iGPU usage.
 //!
 //! The service lives on the system bus and is started on demand. A
 //! background task asks it for power and engine usage once per second, but
@@ -14,8 +14,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use hwpulse_core::{Category, MetricDescriptor, Tier, Unit, Value};
-use hwpulse_i18n::{tr, trf};
-use hwpulse_proto::{MemoryArrayInfo, MemoryModuleInfo, PrivilegedProxy};
+use hwpulse_i18n::tr;
+use hwpulse_proto::PrivilegedProxy;
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
@@ -35,7 +35,6 @@ struct Shared {
     generation: u64,
     power_domains: Vec<String>,
     engines: Vec<String>,
-    memory: Option<(MemoryArrayInfo, Vec<MemoryModuleInfo>)>,
     power: HashMap<String, f64>,
     busy: HashMap<String, f64>,
     want_power: bool,
@@ -48,7 +47,6 @@ struct Shared {
 enum Slot {
     Power(String),
     Engine(String),
-    Static(Value),
 }
 
 /// Metrics served by `hwpulse-privd`.
@@ -86,23 +84,13 @@ impl PrivilegedProvider {
     fn rebuild(&mut self, shared: &Shared) {
         let specs = power_specs(&shared.power_domains)
             .into_iter()
-            .chain(engine_specs(&shared.engines))
-            .chain(
-                shared
-                    .memory
-                    .iter()
-                    .flat_map(|(array, modules)| memory_specs(array, modules)),
-            );
+            .chain(engine_specs(&shared.engines));
         self.metrics.clear();
         self.slots.clear();
         for spec in specs {
-            let tier = if matches!(spec.slot, Slot::Static(_)) {
-                Tier::Slow
-            } else {
-                Tier::Bar
-            };
             let segments: Vec<&str> = spec.segments.iter().map(String::as_str).collect();
-            if let Some(m) = descriptor(&segments, spec.label, spec.unit, spec.category, tier) {
+            if let Some(m) = descriptor(&segments, spec.label, spec.unit, spec.category, Tier::Bar)
+            {
                 self.metrics.push(m);
                 self.slots.push(spec.slot);
             }
@@ -191,107 +179,6 @@ fn engine_specs(engines: &[String]) -> Vec<Spec> {
         .collect()
 }
 
-fn memory_specs(array: &MemoryArrayInfo, modules: &[MemoryModuleInfo]) -> Vec<Spec> {
-    let number = |n: f64| Slot::Static(Value::Number(n));
-    let text = |t: &str| Slot::Static(Value::Text(t.into()));
-    let m = Category::Memory;
-    let (max_capacity, slots, ecc) = array;
-    let mut specs = Vec::new();
-    if *max_capacity > 0 {
-        specs.push(Spec::new(
-            &["memory", "max_capacity"],
-            tr("Maximum supported capacity"),
-            Unit::Bytes,
-            m,
-            number(*max_capacity as f64),
-        ));
-    }
-    if *slots > 0 {
-        specs.push(Spec::new(
-            &["memory", "slots"],
-            tr("Memory slots"),
-            Unit::Count,
-            m,
-            number(f64::from(*slots)),
-        ));
-        specs.push(Spec::new(
-            &["memory", "slots_used"],
-            tr("Slots in use"),
-            Unit::Count,
-            m,
-            number(modules.len() as f64),
-        ));
-    }
-    if !ecc.is_empty() {
-        specs.push(Spec::new(
-            &["memory", "ecc"],
-            tr("Error correction (ECC)"),
-            Unit::None,
-            m,
-            text(ecc),
-        ));
-    }
-    for (index, module) in modules.iter().enumerate() {
-        let (locator, _bank, size, kind, form, speed, configured, maker, part, rank, mv) = module;
-        let n = (index + 1).to_string();
-        let mut field = |segment: &str, what: &str, unit: Unit, slot: Slot| {
-            specs.push(Spec::new(
-                &["memory", "module", &n, segment],
-                trf("Module {}: {}", &[&n, &what]),
-                unit,
-                m,
-                slot,
-            ));
-        };
-        field("size", tr("size"), Unit::Bytes, number(*size as f64));
-        let kind = [kind.as_str(), form.as_str()]
-            .into_iter()
-            .filter(|s| !s.is_empty())
-            .collect::<Vec<_>>()
-            .join(" ");
-        if !kind.is_empty() {
-            field("type", tr("type"), Unit::None, text(&kind));
-        }
-        if *speed > 0 {
-            field(
-                "speed",
-                tr("maximum speed"),
-                Unit::MegatransfersPerSecond,
-                number(f64::from(*speed)),
-            );
-        }
-        if *configured > 0 {
-            field(
-                "configured_speed",
-                tr("configured speed"),
-                Unit::MegatransfersPerSecond,
-                number(f64::from(*configured)),
-            );
-        }
-        for (segment, what, value) in [
-            ("manufacturer", tr("manufacturer"), maker),
-            ("part", tr("model"), part),
-            ("slot", tr("slot"), locator),
-        ] {
-            if !value.is_empty() {
-                field(segment, what, Unit::None, text(value));
-            }
-        }
-        if *rank > 0 {
-            field("rank", tr("ranks"), Unit::Count, number(f64::from(*rank)));
-        }
-        if *mv > 0 {
-            field(
-                "voltage",
-                tr("voltage"),
-                Unit::Volts,
-                number(f64::from(*mv) / 1000.0),
-            );
-        }
-    }
-    specs
-}
-
 impl Drop for PrivilegedProvider {
     fn drop(&mut self) {
         self.task.abort();
@@ -351,7 +238,6 @@ impl crate::Provider for PrivilegedProvider {
                         .then(|| shared.busy.get(engine).map(|b| Value::Number(*b)))
                         .flatten()
                 }
-                Slot::Static(value) => Some(value.clone()),
             };
             if let Some(value) = value {
                 out.push(index, value);
@@ -424,12 +310,10 @@ async fn describe(
 ) -> zbus::Result<PrivilegedProxy<'static>> {
     let connection = bus.connection().await?;
     let proxy = PrivilegedProxy::new(&connection).await?;
-    let (power_domains, engines, _modules) = proxy.get_capabilities().await?;
-    let memory = proxy.get_memory().await.ok();
+    let (power_domains, engines) = proxy.get_capabilities().await?;
     let mut s = lock(shared);
     s.power_domains = power_domains;
     s.engines = engines;
-    s.memory = memory;
     s.initialized = true;
     s.generation += 1;
     Ok(proxy)
@@ -460,31 +344,11 @@ mod tests {
         provider
     }
 
-    fn module() -> MemoryModuleInfo {
-        (
-            "Bottom - Slot 1 (left)".into(),
-            "BANK 0".into(),
-            16 * 1024 * 1024 * 1024,
-            "DDR4".into(),
-            "SODIMM".into(),
-            3200,
-            3200,
-            "Kingston".into(),
-            "KF3200C20S4/16G".into(),
-            1,
-            1200,
-        )
-    }
-
     #[test]
-    fn describes_power_engines_and_modules() {
+    fn describes_power_and_engines() {
         let provider = provider_with(Shared {
             power_domains: vec!["package".into(), "uncore".into(), "platform".into()],
             engines: vec!["render".into(), "video".into()],
-            memory: Some((
-                (32 * 1024 * 1024 * 1024, 2, "None".into()),
-                vec![module(), module()],
-            )),
             ..Shared::default()
         });
         let ids: Vec<&str> = provider.metrics.iter().map(|m| m.id.as_str()).collect();
@@ -494,11 +358,6 @@ mod tests {
             "power.system",
             "gpu.intel0.render",
             "gpu.intel0.video",
-            "memory.slots",
-            "memory.slots_used",
-            "memory.module.1.size",
-            "memory.module.2.part",
-            "memory.module.1.type",
         ] {
             assert!(ids.contains(&expected), "{expected} missing from {ids:?}");
         }
@@ -508,7 +367,6 @@ mod tests {
     fn reads_cached_values_and_requests_polling() {
         let mut provider = provider_with(Shared {
             power_domains: vec!["package".into()],
-            memory: Some(((0, 0, String::new()), vec![module()])),
             ..Shared::default()
         });
         {
@@ -521,11 +379,6 @@ mod tests {
             crate::test_support::value_of(&values, "cpu.power"),
             Some(19.6)
         );
-        let kind = values
-            .iter()
-            .find(|(id, _)| id == "memory.module.1.type")
-            .unwrap();
-        assert_eq!(kind.1, Value::Text("DDR4 SODIMM".into()));
         let shared = lock(&provider.shared);
         assert!(shared.want_power);
     }

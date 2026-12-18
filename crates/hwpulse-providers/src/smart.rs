@@ -5,10 +5,6 @@
 //! UDisks2 already reads the SMART log (every ten minutes) and announces
 //! changes; this provider never talks to the drive itself. A background task
 //! keeps a cache in sync with UDisks2's signals and reads copy from it.
-//!
-//! [`start_self_test`] is the only action: it asks UDisks2 for a short
-//! self-test, which polkit authorizes with the administrator password
-//! (ADR 0008). Its progress arrives as ordinary property changes.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -462,71 +458,6 @@ async fn scan(
         drives.insert(key, drive);
     }
     Ok(drives)
-}
-
-/// Why a self-test could not start.
-#[derive(Debug, thiserror::Error)]
-pub enum SelfTestError {
-    #[error("no NVMe drive named {0}")]
-    UnknownDrive(String),
-    #[error("the administrator password was not given")]
-    NotAuthorized,
-    #[error("a self-test is already running")]
-    AlreadyRunning,
-    #[error(transparent)]
-    Bus(#[from] zbus::Error),
-}
-
-/// Starts a short self-test on the NVMe drive `disk` (`nvme0n1`). UDisks2
-/// asks polkit, which shows the administrator password dialog; the call
-/// returns once the test has started (it then runs for a few minutes).
-/// A rare action: it uses a connection of its own, closed when done.
-pub async fn start_self_test(disk: &str) -> Result<(), SelfTestError> {
-    let connection = zbus::Connection::system().await?;
-    let manager = ObjectManagerProxy::builder(&connection)
-        .destination(SERVICE)
-        .path("/org/freedesktop/UDisks2")
-        .build()
-        .await?;
-    let objects = manager
-        .get_managed_objects()
-        .await
-        .map_err(zbus::Error::from)?;
-    let path = nvme_blocks(&objects)
-        .into_iter()
-        .find_map(|(path, name)| (name == disk).then_some(path))
-        .ok_or_else(|| SelfTestError::UnknownDrive(disk.to_owned()))?;
-    let controller = zbus::Proxy::new(&connection, SERVICE, path, NVME).await?;
-    let options: HashMap<&str, zbus::Variant<'_>> = HashMap::new();
-    let result = controller
-        .call_with_flags::<_, _, ()>(
-            "SmartSelftestStart",
-            zbus::proxy::MethodFlags::ALLOW_INTERACTIVE_AUTH,
-            &("short", options),
-        )
-        .await;
-    match result {
-        Ok(_) => {
-            tracing::info!(disk, "SMART self-test started");
-            Ok(())
-        }
-        Err(zbus::Error::MethodError(name, message, _)) => {
-            tracing::info!(disk, error = %name, ?message, "SMART self-test not started");
-            if name.contains("NotAuthorized") {
-                Err(SelfTestError::NotAuthorized)
-            } else if message
-                .as_deref()
-                .is_some_and(|m| m.contains("in progress") || m.contains("already"))
-            {
-                Err(SelfTestError::AlreadyRunning)
-            } else {
-                Err(SelfTestError::Bus(zbus::Error::Failure(
-                    message.unwrap_or_else(|| name.to_string()),
-                )))
-            }
-        }
-        Err(error) => Err(error.into()),
-    }
 }
 
 /// Reads the NVMe controller properties and SMART attributes.

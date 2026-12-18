@@ -12,9 +12,7 @@
   <a href="README.md">English</a> · <b>Español</b>
 </p>
 
-https://github.com/user-attachments/assets/72714347-2181-4a1f-a997-907b96955256
-
-HwPulse lee tu hardware en tiempo real sin estorbarle: nunca lanza un proceso para leer un valor, nunca despierta una GPU o un dispositivo inalámbrico que está en reposo, lee solo lo que se está mostrando o lo que vigila una alerta, y guarda su historial en memoria en vez de escribirlo en el SSD.
+HwPulse lee tu hardware en tiempo real sin estorbarle: nunca lanza un proceso para leer un valor, nunca despierta una GPU que está en reposo, lee solo lo que se está mostrando o lo que vigila una alerta, y guarda su historial en memoria en vez de escribirlo en el SSD.
 
 Viene en partes, y solo instalas las que quieras:
 
@@ -32,8 +30,8 @@ Las capturas están en inglés; la interfaz también está en español.
 |---|---|
 | ![Página Resumen](docs/media/overview.png) | ![Página Procesador](docs/media/processor.png) |
 | **Resumen.** Una tarjeta por componente; un clic abre su página. | **Procesador.** Uso y frecuencia de cada hilo, temperatura de cada núcleo. |
-| ![Página Almacenamiento](docs/media/storage.png) | ![Página Periféricos](docs/media/peripherals.png) |
-| **Almacenamiento.** Actividad, temperatura y la salud que informa el SSD. | **Periféricos.** Baterías de mouses, teclados y audífonos, y los ajustes de los dispositivos Logitech. |
+| ![Página Almacenamiento](docs/media/storage.png) | ![Página Gráficos](docs/media/graphics.png) |
+| **Almacenamiento.** Actividad, temperatura y la salud que informa el SSD. | **Gráficos.** Uso, temperatura, consumo y memoria de cada GPU. |
 
 <p align="center">
   <img src="docs/media/menu.png" width="45%" alt="El menú de la barra superior">
@@ -48,13 +46,13 @@ Las capturas están en inglés; la interfaz también está en español.
 ## Qué lee
 
 - **Procesador** (Intel y AMD): uso y frecuencia en total y por hilo, temperatura del paquete y de cada núcleo, consumo, carga media.
-- **Memoria:** RAM y swap, y cada módulo con su tipo, velocidad y ranura.
+- **Memoria:** RAM y swap.
 - **Gráficos:** GPU Intel, NVIDIA y AMD: uso, temperatura, consumo, VRAM y frecuencias. En NVIDIA, los procesos que usan la GPU.
 - **Almacenamiento:** lectura y escritura, temperatura y la salud SMART de las unidades NVMe: vida útil gastada, reserva, datos escritos, tiempo encendido, apagados inesperados.
 - **Sensores:** temperaturas de la placa y ventiladores.
 - **Energía:** carga, estado, salud y ciclos de la batería; lo que consume la batería; cargadores.
-- **Periféricos:** baterías de mouses, teclados y audífonos inalámbricos; dispositivos Bluetooth; ajustes de mouses y teclados Logitech.
-- **Red, audio, pantallas, dispositivos USB y PCI, sistema y firmware.**
+
+Eso es todo lo que lee, a propósito: lo que dice cómo va el equipo. No lleva inventario de pantallas, dispositivos, red ni audio, y no cambia nada en el hardware.
 
 Se desarrolló y se probó en una HP Victus 16 (Intel Core i5-11400H, Intel UHD y NVIDIA RTX 3050 Ti, SSD NVMe). El soporte de procesadores y GPU AMD está escrito a partir de la documentación del kernel y comprobado con datos sintéticos; todavía no se ha probado en hardware AMD real. Se agradecen los reportes de otros equipos.
 
@@ -101,7 +99,7 @@ Cada parte es un paquete, y trae consigo `hwpulse-daemon`, que es el que lee.
 | Solo la app | `sudo apt install hwpulse-app` |
 | Solo la terminal | `sudo apt install hwpulse-cli` |
 
-`hwpulse-privd` es opcional. Es un servicio de sistema pequeño que agrega lo que necesita privilegios para leerse: los vatios del procesador, el uso de la GPU Intel por motor y los detalles de los módulos de memoria. Nada más se ejecuta como root. `apt` lo instala junto con el daemon; para dejarlo fuera, nómbralo con un signo menos:
+`hwpulse-privd` es opcional. Es un servicio de sistema pequeño que agrega lo que necesita privilegios para leerse: los vatios del procesador y el uso de la GPU Intel por motor. Nada más se ejecuta como root. `apt` lo instala junto con el daemon; para dejarlo fuera, nómbralo con un signo menos:
 
 ```bash
 sudo apt install hwpulse-cli hwpulse-privd-
@@ -148,8 +146,7 @@ En las preferencias de la extensión eliges los valores de la barra, con buscado
 **HwPulse** está en el menú de aplicaciones. Su Resumen tiene una tarjeta por componente, y cada página tiene sus gráficas (los últimos dos minutos, con el valor bajo el cursor), sus detalles y, donde aplica, sus acciones:
 
 - **Gráficos:** los procesos que usan cada GPU NVIDIA, con su uso y su VRAM. A una GPU en reposo no se le pregunta, así que mirar no la despierta.
-- **Almacenamiento:** un botón inicia la autoprueba corta de una unidad NVMe. GNOME pide la contraseña de administrador; HwPulse nunca la ve.
-- **Periféricos:** «Configurar…» abre los ajustes de cada mouse o teclado Logitech: sensibilidad, tasa de sondeo, perfiles internos, SmartShift, sentido del desplazamiento, teclas Fn. Se guardan en el dispositivo.
+- **Almacenamiento:** la salud que informa el SSD: vida útil gastada, reserva, datos escritos, tiempo encendido, apagados inesperados.
 - **Exportar historial:** cada página con gráficas guarda los últimos diez minutos de sus valores en CSV o JSON.
 
 Las preferencias (☰ → Preferencias) tienen la frecuencia de actualización, el modo batería y las alertas.
@@ -172,7 +169,6 @@ Temperatura de la GPU                           58 °C   gpu.nvidia0.temp
 | `hwpulse watch` | Los muestra en vivo |
 | `hwpulse export 'cpu.*' -o cpu.csv` | Guarda su historial reciente |
 | `hwpulse alerts` | Muestra las reglas de alerta y las alertas activas |
-| `hwpulse peripherals` | Muestra los ajustes de los dispositivos Logitech |
 | `hwpulse stats` | Muestra cuánto cuesta leer cada fuente |
 
 `hwpulse --help` lista el resto (la ayuda está en inglés).
@@ -183,7 +179,6 @@ El daemon envía una notificación del escritorio, con la app abierta o no, cuan
 
 - el procesador, la GPU o el SSD siguen demasiado calientes durante un minuto;
 - el SSD informa de un problema o se acerca al final de su vida útil;
-- un periférico se queda con poca batería;
 - el equipo se apagó de forma inesperada.
 
 Los umbrales están en las preferencias de la app, o en la terminal: `hwpulse alerts set cpu_temp --threshold 90`.
@@ -191,18 +186,6 @@ Los umbrales están en las preferencias de la app, o en la terminal: `hwpulse al
 ### Con batería
 
 Con la laptop desconectada de la corriente, o con el perfil «Ahorro de energía» de GNOME, HwPulse lee y envía los datos la mitad de veces. `hwpulse power --saver off` lo desactiva.
-
-## Acceso a los dispositivos Logitech
-
-Para hablar con los mouses y teclados Logitech, el paquete del daemon instala una regla udev (`60-hwpulse-logitech.rules`) que da al usuario de la sesión activa acceso a sus nodos `hidraw`, como hace Solaar. Ese nodo también lleva lo que se escribe en el teclado, así que cualquier programa de tu sesión podría leerlo, no solo HwPulse.
-
-Para quitar ese acceso, a costa de las baterías que se leen por HID++ y de los ajustes de los periféricos:
-
-```bash
-sudo ln -s /dev/null /etc/udev/rules.d/60-hwpulse-logitech.rules
-```
-
-Después reinicia. Si tienes Solaar instalado, su propia regla da ese mismo acceso a todos los dispositivos Logitech, así que enmascarar solo esta no cambia nada.
 
 ## Las partes
 

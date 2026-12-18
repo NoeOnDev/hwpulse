@@ -85,58 +85,12 @@ msgstr "Conectado"
 msgid "Disconnected"
 msgstr "Desconectado"
 
-#. Translators: kinds of Bluetooth device. They must be the same words as in
-#. the daemon's catalogue, which names the devices with them.
-#: hwpulse@noeondev.github.io/format.js:187
-msgid "mouse"
-msgstr "mouse"
-
-#: hwpulse@noeondev.github.io/format.js:188
-msgid "keyboard"
-msgstr "teclado"
-
-#: hwpulse@noeondev.github.io/format.js:189
-msgid "controller"
-msgstr "control"
-
-#: hwpulse@noeondev.github.io/format.js:190
-msgid "tablet"
-msgstr "tableta"
-
-#: hwpulse@noeondev.github.io/format.js:191
-msgid "headphones"
-msgstr "audífonos"
-
-#: hwpulse@noeondev.github.io/format.js:192
-msgid "speaker"
-msgstr "bocina"
-
-#: hwpulse@noeondev.github.io/format.js:193
-msgid "phone"
-msgstr "teléfono"
-
-#: hwpulse@noeondev.github.io/format.js:194
-msgid "computer"
-msgstr "computadora"
-
-#. Translators: {} is the name of a device. It must be the same text as in the
-#. daemon's catalogue.
-#: hwpulse@noeondev.github.io/format.js:203
-msgid "Battery: {}"
-msgstr "Batería: {}"
-
 #. Translators: short tag before the values of a disk in the top bar, like "CPU"
 #. or "SSD"; also the name of a disk in the menu.
 #: hwpulse@noeondev.github.io/format.js:289
 #: hwpulse@noeondev.github.io/format.js:529
 msgid "Disk"
 msgstr "Disco"
-
-#. Translators: short tag before the values of a network interface in the top
-#. bar, like "CPU" or "RAM".
-#: hwpulse@noeondev.github.io/format.js:293
-msgid "Net"
-msgstr "Red"
 
 #: hwpulse@noeondev.github.io/format.js:470
 msgid "NVIDIA GPU"
@@ -173,11 +127,6 @@ msgstr "Batería"
 #: hwpulse@noeondev.github.io/format.js:512
 msgid "Fans"
 msgstr "Ventiladores"
-
-#: hwpulse@noeondev.github.io/format.js:516
-#: hwpulse@noeondev.github.io/prefs.js:35
-msgid "Peripherals"
-msgstr "Periféricos"
 
 #: hwpulse@noeondev.github.io/format.js:831
 msgid "One value does not fit in the top bar"
@@ -224,26 +173,6 @@ msgstr "Sensores"
 #: hwpulse@noeondev.github.io/prefs.js:35
 msgid "Power"
 msgstr "Energía"
-
-#: hwpulse@noeondev.github.io/prefs.js:36
-msgid "Network"
-msgstr "Red"
-
-#: hwpulse@noeondev.github.io/prefs.js:36
-msgid "Audio"
-msgstr "Audio"
-
-#: hwpulse@noeondev.github.io/prefs.js:36
-msgid "Displays"
-msgstr "Pantallas"
-
-#: hwpulse@noeondev.github.io/prefs.js:36
-msgid "Devices"
-msgstr "Dispositivos"
-
-#: hwpulse@noeondev.github.io/prefs.js:37
-msgid "System"
-msgstr "Sistema"
 
 #: hwpulse@noeondev.github.io/prefs.js:56
 #: hwpulse@noeondev.github.io/prefs.js:593
@@ -377,13 +306,12 @@ msgstr "Colores de aviso"
 
 #: hwpulse@noeondev.github.io/prefs.js:625
 msgid ""
-"Temperatures turn amber 10 °C before their alert and red on reaching it; "
-"peripheral batteries turn amber on dropping below theirs. The thresholds are "
-"changed in the HwPulse app: menu ☰ → Preferences → Alerts."
+"Temperatures turn amber 10 °C before their alert and red on reaching it. The "
+"thresholds are changed in the HwPulse app: menu ☰ → Preferences → Alerts."
 msgstr ""
 "Las temperaturas se ponen en ámbar 10 °C antes de su alerta y en rojo al "
-"alcanzarla; las baterías de los periféricos, en ámbar al bajar de la suya. "
-"Los umbrales se cambian en la app HwPulse: menú ☰ → Preferencias → Alertas."
+"alcanzarla. Los umbrales se cambian en la app HwPulse: menú ☰ → Preferencias → "
+"Alertas."
 
 #. Short tag before the speed of a fan in the top bar, like "CPU" or "RAM".
 #: extension/hwpulse@noeondev.github.io/format.js

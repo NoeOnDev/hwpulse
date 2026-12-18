@@ -232,8 +232,8 @@ fn tick_chars(unit: Unit) -> i32 {
     match unit {
         Unit::Percent | Unit::Watts | Unit::Volts | Unit::Amperes => 5,
         Unit::Celsius => 6,
-        Unit::Megahertz | Unit::Dbm => 7,
-        Unit::Rpm | Unit::Bytes | Unit::MegabitsPerSecond | Unit::WattHours => 9,
+        Unit::Megahertz => 7,
+        Unit::Rpm | Unit::Bytes | Unit::WattHours => 9,
         _ => 8,
     }
 }
@@ -247,11 +247,11 @@ fn ago_label(seconds: u32) -> String {
     }
 }
 
-/// What a chart draws: one or two series of a unit and where the pointer is.
+/// What a chart draws: the series of a metric and where the pointer is.
 #[derive(Debug)]
 struct Plot {
     unit: Unit,
-    series: Vec<Series>,
+    series: Series,
     /// Pointer position over the chart (pixels from the left), if any.
     hover_x: Option<f64>,
 }
@@ -259,43 +259,32 @@ struct Plot {
 impl Plot {
     /// Right edge of the chart: the newest sample or the latest tick.
     fn newest(&self) -> Option<u64> {
-        self.series
-            .iter()
-            .filter_map(|s| s.points.back().map(|(t, _)| (*t).max(s.now_ms)))
-            .max()
+        let series = &self.series;
+        series.points.back().map(|(t, _)| (*t).max(series.now_ms))
     }
 
-    /// Vertical range shared by every series (two series share a unit).
+    /// Vertical range of the chart.
     fn range(&self) -> (f64, f64) {
-        let extent = self
-            .series
-            .iter()
-            .filter_map(Series::extent)
-            .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)));
-        scale(self.unit, extent)
+        scale(self.unit, self.series.extent())
     }
 
-    /// The value of each series at `time_ms` (the sample closest in time;
-    /// for held series, the one in force then).
-    fn values_at(&self, time_ms: u64) -> Vec<Option<f64>> {
-        self.series
-            .iter()
-            .map(|s| {
-                if s.hold {
-                    s.points
-                        .iter()
-                        .take_while(|(t, _)| *t <= time_ms)
-                        .last()
-                        .map(|(_, v)| *v)
-                } else {
-                    s.points
-                        .iter()
-                        .min_by_key(|(t, _)| t.abs_diff(time_ms))
-                        .filter(|(t, _)| t.abs_diff(time_ms) <= MAX_GAP_MS)
-                        .map(|(_, v)| *v)
-                }
-            })
-            .collect()
+    /// The value at `time_ms`: the sample closest in time or, for a held
+    /// series, the one in force then.
+    fn value_at(&self, time_ms: u64) -> Option<f64> {
+        let points = &self.series.points;
+        if self.series.hold {
+            points
+                .iter()
+                .take_while(|(t, _)| *t <= time_ms)
+                .last()
+                .map(|(_, v)| *v)
+        } else {
+            points
+                .iter()
+                .min_by_key(|(t, _)| t.abs_diff(time_ms))
+                .filter(|(t, _)| t.abs_diff(time_ms) <= MAX_GAP_MS)
+                .map(|(_, v)| *v)
+        }
     }
 
     /// How long before the newest sample the pointer is, for a data area
@@ -306,31 +295,19 @@ impl Plot {
             .then(|| whole_ms((right - x.min(right)) / right * f64::from(WINDOW_SECONDS) * 1000.0))
     }
 
-    /// "61 °C · 34 s ago" (or "↓ 2.0 KiB/s  ↑ 1.0 KiB/s · …") under the
-    /// pointer; `None` while the pointer is elsewhere.
-    fn readout(&self, right: f64, names: &[&'static str]) -> Option<String> {
+    /// "61 °C · 34 s ago" under the pointer; `None` while the pointer is
+    /// elsewhere.
+    fn readout(&self, right: f64) -> Option<String> {
         let ago_ms = self.pointer_ago_ms(right)?;
-        let values = self.values_at(self.newest()?.saturating_sub(ago_ms));
+        let value = self.value_at(self.newest()?.saturating_sub(ago_ms));
         let seconds = ago_ms / 1000;
         let when = if seconds == 0 {
             tr("now").to_owned()
         } else {
             trf("{} s ago", &[&seconds])
         };
-        if values.iter().all(Option::is_none) {
-            return Some(format!("{} · {when}", tr(GAP_TEXT)));
-        }
-        let parts: Vec<String> = values
-            .iter()
-            .enumerate()
-            .map(|(i, value)| {
-                let text = value.map_or_else(|| "—".to_owned(), |v| self.unit.format(v));
-                names
-                    .get(i)
-                    .map_or(text.clone(), |name| format!("{name} {text}"))
-            })
-            .collect();
-        Some(format!("{} · {when}", parts.join("  ")))
+        let what = value.map_or_else(|| tr(GAP_TEXT).to_owned(), |v| self.unit.format(v));
+        Some(format!("{what} · {when}"))
     }
 }
 
@@ -341,8 +318,6 @@ pub(crate) struct Chart {
     root: gtk::Grid,
     area: gtk::DrawingArea,
     plot: Rc<RefCell<Plot>>,
-    /// Names of the two series ("↓", "↑"); empty for a single one.
-    names: Rc<[&'static str]>,
     /// Top, middle and bottom of the scale.
     ticks: [gtk::Label; 3],
     readout: gtk::Label,
@@ -350,19 +325,9 @@ pub(crate) struct Chart {
 
 impl Chart {
     pub(crate) fn new(unit: Unit, tier: Tier) -> Self {
-        Self::build(unit, tier, &[])
-    }
-
-    /// A chart of two series of the same unit, named in the pointer label
-    /// (download and upload: `["↓", "↑"]`). The second one is dashed.
-    pub(crate) fn pair(unit: Unit, tier: Tier, names: [&'static str; 2]) -> Self {
-        Self::build(unit, tier, &names)
-    }
-
-    fn build(unit: Unit, tier: Tier, names: &[&'static str]) -> Self {
         let plot = Rc::new(RefCell::new(Plot {
             unit,
-            series: (0..names.len().max(1)).map(|_| Series::new(tier)).collect(),
+            series: Series::new(tier),
             hover_x: None,
         }));
         let caption = |text: &str| {
@@ -439,7 +404,6 @@ impl Chart {
             root,
             area,
             plot,
-            names: names.into(),
             ticks,
             readout,
         };
@@ -459,15 +423,8 @@ impl Chart {
     }
 
     pub(crate) fn set_history(&self, samples: &[(u64, f64)]) {
-        self.set_series_history(0, samples);
-    }
-
-    pub(crate) fn set_second_history(&self, samples: &[(u64, f64)]) {
-        self.set_series_history(1, samples);
-    }
-
-    fn set_series_history(&self, index: usize, samples: &[(u64, f64)]) {
-        if let Some(series) = self.plot.borrow_mut().series.get_mut(index) {
+        {
+            let series = &mut self.plot.borrow_mut().series;
             for &(t, v) in samples {
                 series.push(t, v);
             }
@@ -476,29 +433,20 @@ impl Chart {
     }
 
     pub(crate) fn push(&self, timestamp_ms: u64, value: f64) {
-        self.push_series(0, timestamp_ms, value);
-    }
-
-    pub(crate) fn push_second(&self, timestamp_ms: u64, value: f64) {
-        self.push_series(1, timestamp_ms, value);
-    }
-
-    fn push_series(&self, index: usize, timestamp_ms: u64, value: f64) {
-        if let Some(series) = self.plot.borrow_mut().series.get_mut(index) {
-            series.push(timestamp_ms, value);
-        }
+        self.plot.borrow_mut().series.push(timestamp_ms, value);
         self.changed();
     }
 
     /// A sample without this metric arrived: held values extend to it.
     pub(crate) fn advance(&self, timestamp_ms: u64) {
-        let mut moved = false;
-        for series in &mut self.plot.borrow_mut().series {
-            if series.hold && !series.points.is_empty() {
+        let moved = {
+            let series = &mut self.plot.borrow_mut().series;
+            let held = series.hold && !series.points.is_empty();
+            if held {
                 series.advance(timestamp_ms);
-                moved = true;
             }
-        }
+            held
+        };
         if moved {
             self.area.queue_draw();
         }
@@ -506,7 +454,7 @@ impl Chart {
 
     fn changed(&self) {
         self.update_ticks();
-        show_readout(&self.plot.borrow(), &self.area, &self.readout, &self.names);
+        show_readout(&self.plot.borrow(), &self.area, &self.readout);
         self.area.queue_draw();
     }
 
@@ -528,13 +476,12 @@ impl Chart {
         let plot = Rc::clone(&self.plot);
         let area = self.area.downgrade();
         let readout = self.readout.downgrade();
-        let names = Rc::clone(&self.names);
         let moved = Rc::new(move |x: Option<f64>| {
             let (Some(area), Some(readout)) = (area.upgrade(), readout.upgrade()) else {
                 return;
             };
             plot.borrow_mut().hover_x = x;
-            show_readout(&plot.borrow(), &area, &readout, &names);
+            show_readout(&plot.borrow(), &area, &readout);
             area.queue_draw();
         });
         let motion = gtk::EventControllerMotion::new();
@@ -545,13 +492,8 @@ impl Chart {
     }
 }
 
-fn show_readout(
-    plot: &Plot,
-    area: &gtk::DrawingArea,
-    readout: &gtk::Label,
-    names: &[&'static str],
-) {
-    match plot.readout(f64::from(area.width()) - PAD_END, names) {
+fn show_readout(plot: &Plot, area: &gtk::DrawingArea, readout: &gtk::Label) {
+    match plot.readout(f64::from(area.width()) - PAD_END) {
         Some(text) => {
             if readout.label() != text {
                 readout.set_label(&text);
@@ -650,26 +592,18 @@ fn draw(plot: &Plot, paint: &Paint<'_>, cr: &cairo::Context, width: f64, height:
     let _ = cr.save();
     cr.rectangle(0.0, 0.0, width, height);
     cr.clip();
-    for (index, series) in plot.series.iter().enumerate() {
-        let runs = series.runs();
-        if index == 0 {
-            draw_gaps(&runs, &frame, paint, cr);
-        }
-        for run in &runs {
-            draw_run(run, index > 0, &frame, paint, cr);
-        }
+    let runs = plot.series.runs();
+    draw_gaps(&runs, &frame, paint, cr);
+    for run in &runs {
+        draw_run(run, &frame, paint, cr);
     }
-    // The current value of the first series, when it is current.
-    if let Some(&(time, value)) = plot
-        .series
-        .first()
-        .and_then(|s| s.runs().pop()?.pop())
-        .as_ref()
+    // The current value, when it is current.
+    if let Some(&(time, value)) = runs.last().and_then(|run| run.last())
         && newest.saturating_sub(time) <= MAX_GAP_MS
     {
         draw_dot(frame.x(time), frame.y(value), paint, cr);
     }
-    // The pointer: a hairline and a dot on each series.
+    // The pointer: a hairline and a dot on the line.
     if let (Some(x), Some(ago_ms)) = (plot.hover_x, plot.pointer_ago_ms(right)) {
         let x = x.min(right).round() + 0.5;
         paint.set_ink(cr, 0.35);
@@ -677,27 +611,16 @@ fn draw(plot: &Plot, paint: &Paint<'_>, cr: &cairo::Context, width: f64, height:
         cr.move_to(x, top);
         cr.line_to(x, bottom);
         let _ = cr.stroke();
-        for value in plot
-            .values_at(newest.saturating_sub(ago_ms))
-            .into_iter()
-            .flatten()
-        {
+        if let Some(value) = plot.value_at(newest.saturating_sub(ago_ms)) {
             draw_dot(x, frame.y(value), paint, cr);
         }
     }
     let _ = cr.restore();
 }
 
-/// One unbroken stretch of a series: a 2 px line and, for the first
-/// series only (so two stay legible), a faint area under it. The second
-/// series is dashed: never told apart by colour alone.
-fn draw_run(
-    run: &[(u64, f64)],
-    second: bool,
-    frame: &Frame,
-    paint: &Paint<'_>,
-    cr: &cairo::Context,
-) {
+/// One unbroken stretch of the series: a 2 px line and a faint area
+/// under it.
+fn draw_run(run: &[(u64, f64)], frame: &Frame, paint: &Paint<'_>, cr: &cairo::Context) {
     let (Some(&(first, _)), Some(&(last, _))) = (run.first(), run.last()) else {
         return;
     };
@@ -713,26 +636,18 @@ fn draw_run(
             }
         }
     };
-    if !second {
-        trace(cr);
-        cr.line_to(frame.x(last), frame.bottom);
-        cr.line_to(frame.x(first), frame.bottom);
-        cr.close_path();
-        paint.set_mark(cr, 0.12);
-        let _ = cr.fill();
-    }
     trace(cr);
-    paint.set_mark(cr, if second { 0.7 } else { 1.0 });
+    cr.line_to(frame.x(last), frame.bottom);
+    cr.line_to(frame.x(first), frame.bottom);
+    cr.close_path();
+    paint.set_mark(cr, 0.12);
+    let _ = cr.fill();
+    trace(cr);
+    paint.set_mark(cr, 1.0);
     cr.set_line_width(2.0);
     cr.set_line_join(cairo::LineJoin::Round);
-    if second {
-        cr.set_line_cap(cairo::LineCap::Butt);
-        cr.set_dash(&[4.0, 3.0], 0.0);
-    } else {
-        cr.set_line_cap(cairo::LineCap::Round);
-    }
+    cr.set_line_cap(cairo::LineCap::Round);
     let _ = cr.stroke();
-    cr.set_dash(&[], 0.0);
 }
 
 /// The stretches between two runs, where nobody read the metric: a faint
@@ -972,53 +887,44 @@ mod tests {
         let mut fast = Series::new(Tier::Fast);
         fast.push(1_000, 10.0);
         fast.push(2_000, 20.0);
-        let mut held = Series::new(Tier::Event);
-        held.push(500, 80.0);
-        held.push(1_800, 90.0);
         let mut plot = Plot {
             unit: Unit::Percent,
-            series: vec![fast, held],
+            series: fast,
             hover_x: None,
         };
-        assert_eq!(plot.values_at(1_900), [Some(20.0), Some(90.0)]);
-        assert_eq!(plot.values_at(1_400), [Some(10.0), Some(80.0)]);
-        // Far from any fast sample: nothing.
-        assert_eq!(plot.values_at(60_000)[0], None);
+        assert_eq!(plot.value_at(1_900), Some(20.0));
+        assert_eq!(plot.value_at(1_400), Some(10.0));
+        // Far from any sample: nothing.
+        assert_eq!(plot.value_at(60_000), None);
 
         // The pointer at the right edge of a 240 px data area is "now"
         // (the newest sample, at 2 s); halfway, a minute before.
-        assert_eq!(plot.readout(240.0, &["a", "b"]), None);
+        assert_eq!(plot.readout(240.0), None);
         plot.hover_x = Some(240.0);
-        assert_eq!(
-            plot.readout(240.0, &["a", "b"]).as_deref(),
-            Some("a 20.0 %  b 90.0 % · now")
-        );
-        plot.series.truncate(1);
-        plot.series[0].advance(62_000);
+        assert_eq!(plot.readout(240.0).as_deref(), Some("20.0 % · now"));
+        plot.series.advance(62_000);
         plot.hover_x = Some(120.0);
-        assert_eq!(
-            plot.readout(240.0, &[]).as_deref(),
-            Some("20.0 % · 60 s ago")
-        );
+        assert_eq!(plot.readout(240.0).as_deref(), Some("20.0 % · 60 s ago"));
         plot.hover_x = Some(180.0);
         assert_eq!(
-            plot.readout(240.0, &[]).as_deref(),
+            plot.readout(240.0).as_deref(),
             Some("no reading · 30 s ago")
         );
     }
 
     #[test]
-    fn two_series_share_a_range() {
-        let mut down = Series::new(Tier::Fast);
-        down.push(1, 100.0);
-        let mut up = Series::new(Tier::Fast);
-        up.push(1, 1_000.0);
+    fn a_held_value_is_the_one_in_force() {
+        let mut held = Series::new(Tier::Event);
+        held.push(500, 80.0);
+        held.push(1_800, 90.0);
         let plot = Plot {
-            unit: Unit::BytesPerSecond,
-            series: vec![down, up],
+            unit: Unit::Percent,
+            series: held,
             hover_x: None,
         };
-        assert_eq!(plot.range(), (0.0, 1024.0));
+        assert_eq!(plot.value_at(1_900), Some(90.0));
+        assert_eq!(plot.value_at(1_400), Some(80.0));
+        assert_eq!(plot.value_at(100), None);
     }
 
     #[test]

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! System battery, power adapters and peripheral batteries from UPower.
+//! System battery and power adapters from UPower.
 //!
 //! UPower already polls the hardware and announces changes over D-Bus, so
-//! this provider never touches the battery or the peripherals: a background
+//! this provider never touches the battery: a background
 //! task keeps a cache up to date from UPower's signals, and reads only copy
 //! from that cache.
 
@@ -40,7 +40,7 @@ trait UPower {
     fn device_removed(&self, device: OwnedObjectPath) -> zbus::Result<()>;
 }
 
-/// Battery and peripheral metrics from UPower.
+/// Battery and charger metrics from UPower.
 #[derive(Debug)]
 pub struct UpowerProvider {
     shared: Arc<Mutex<Shared>>,
@@ -71,9 +71,6 @@ struct Device {
     native_path: String,
     model: String,
     percentage: f64,
-    /// How the charge is known (`BatteryLevel`): [`LEVEL_UNKNOWN`] when it
-    /// is not, and `Percentage` is then a filler.
-    battery_level: u32,
     state: u32,
     energy: f64,
     energy_full: f64,
@@ -105,10 +102,6 @@ enum Field {
 /// UPower device types.
 const KIND_LINE_POWER: u32 = 1;
 const KIND_BATTERY: u32 = 2;
-/// UPower `BatteryLevel`: the charge is not known at all.
-const LEVEL_UNKNOWN: u32 = 0;
-/// UPower `BatteryLevel`: the device gives a percentage, not a coarse level.
-const LEVEL_NONE: u32 = 1;
 
 impl UpowerProvider {
     /// Starts the background task. Metrics appear once UPower answered;
@@ -134,18 +127,12 @@ impl UpowerProvider {
             if specs.is_empty() {
                 continue;
             }
-            let (prefix, base_name) = if device.kind == KIND_LINE_POWER {
-                ("power", device.native_path.clone())
-            } else if device.power_supply {
-                ("battery", device.native_path.clone())
+            let prefix = if device.kind == KIND_LINE_POWER {
+                "power"
             } else {
-                let name = if device.model.is_empty() {
-                    &device.native_path
-                } else {
-                    &device.model
-                };
-                ("peripheral", name.clone())
+                "battery"
             };
+            let base_name = device.native_path.clone();
             let mut name = sanitize_segment(&base_name);
             let base = format!("{prefix}.{name}");
             let duplicates = used_ids.iter().filter(|id| **id == base).count();
@@ -326,15 +313,7 @@ fn metric_specs(device: &Device) -> Vec<Spec> {
         }
         return specs;
     }
-    if !device.power_supply && device.present {
-        return vec![(
-            Field::Percentage,
-            "battery",
-            mark("Battery: {}"),
-            Unit::Percent,
-            Category::Peripherals,
-        )];
-    }
+    // Anything else is the battery of a peripheral: not HwPulse's business.
     Vec::new()
 }
 
@@ -342,10 +321,6 @@ fn field_value(device: &Device, field: Field, text: &mut TextValue) -> Option<Va
     let number = |v: f64| Some(Value::Number(v));
     let positive_seconds = |s: i64| (s > 0).then_some(Value::Number(s as f64));
     match field {
-        // A device that does not say its charge (a mouse on AA cells that
-        // only reports "unknown"): UPower fills in 50 % and marks it to be
-        // ignored. Not a reading, so not a value.
-        Field::Percentage if device.battery_level == LEVEL_UNKNOWN => None,
         Field::Percentage => number(device.percentage),
         Field::State => Some(text.get(state_name(device.state))),
         Field::Energy => number(device.energy),
@@ -399,8 +374,6 @@ impl Device {
             native_path: text("NativePath"),
             model: text("Model"),
             percentage: get(props, "Percentage").unwrap_or(0.0),
-            // Missing in old UPower versions: the percentage is the charge.
-            battery_level: get(props, "BatteryLevel").unwrap_or(LEVEL_NONE),
             state: get(props, "State").unwrap_or(0),
             energy: get(props, "Energy").unwrap_or(0.0),
             energy_full: get(props, "EnergyFull").unwrap_or(0.0),
@@ -427,7 +400,7 @@ async fn run(shared: Arc<Mutex<Shared>>, changes: Arc<Notify>, bus: SystemBus) {
     let mut logged = false;
     loop {
         if let Err(error) = watch(&shared, &changes, &bus).await {
-            let what = "UPower unavailable; batteries and peripherals disabled for now";
+            let what = "UPower unavailable; the battery is disabled for now";
             crate::log_unavailable(&mut logged, &error, what);
         }
         {
@@ -507,7 +480,11 @@ async fn start_device(
             return;
         }
     };
-    update_device(&proxy, shared, changes, &key).await;
+    // The batteries of mice and keyboards are on UPower too: they are not
+    // followed, so their changes do not wake the daemon.
+    if !update_device(&proxy, shared, changes, &key).await {
+        return;
+    }
     let shared = Arc::clone(shared);
     let changes = Arc::clone(changes);
     let task_key = key.clone();
@@ -516,7 +493,7 @@ async fn start_device(
             return;
         };
         while stream.next().await.is_some() {
-            update_device(&proxy, &shared, &changes, &task_key).await;
+            let _ = update_device(&proxy, &shared, &changes, &task_key).await;
         }
     });
     if let Some(old) = watchers.insert(key, task) {
@@ -524,21 +501,26 @@ async fn start_device(
     }
 }
 
+/// Reads a device into the cache. Returns whether it is one HwPulse
+/// reports (the system battery or a charger).
 async fn update_device(
     proxy: &PropertiesProxy<'_>,
     shared: &Arc<Mutex<Shared>>,
     changes: &Arc<Notify>,
     key: &str,
-) {
+) -> bool {
     let interface = InterfaceName::from_static_str_unchecked(DEVICE_INTERFACE);
     let props = match proxy.get_all(interface).await {
         Ok(props) => props,
         Err(error) => {
             tracing::debug!(%error, key, "cannot read UPower device");
-            return;
+            return true;
         }
     };
     let device = Device::from_properties(&props);
+    if metric_specs(&device).is_empty() {
+        return false;
+    }
     let mut state = lock(shared);
     let reshaped = state
         .devices
@@ -549,6 +531,7 @@ async fn update_device(
         state.generation += 1;
         changes.notify_one();
     }
+    true
 }
 
 #[cfg(test)]
@@ -563,7 +546,6 @@ mod tests {
             native_path: "BAT0".into(),
             model: "Primary".into(),
             percentage: 100.0,
-            battery_level: LEVEL_NONE,
             state: 4,
             capacity: 105.2,
             cycles: 26,
@@ -579,7 +561,6 @@ mod tests {
             native_path: "hidpp_battery_2".into(),
             model: "MX Master 4".into(),
             percentage: 45.0,
-            battery_level: LEVEL_NONE,
             ..Device::default()
         }
     }
@@ -608,7 +589,7 @@ mod tests {
     }
 
     #[test]
-    fn battery_and_peripheral_metrics() {
+    fn the_battery_is_reported_and_a_peripheral_is_not() {
         let provider = provider_with(vec![
             ("/org/freedesktop/UPower/devices/battery_BAT0", battery()),
             ("/org/freedesktop/UPower/devices/mouse_hidpp", mouse()),
@@ -616,14 +597,11 @@ mod tests {
         let ids: Vec<String> = provider.metrics.iter().map(|m| m.id.to_string()).collect();
         assert!(ids.contains(&"battery.bat0.percent".to_owned()));
         assert!(ids.contains(&"battery.bat0.cycles".to_owned()));
-        assert!(ids.contains(&"peripheral.mx_master_4.battery".to_owned()));
-        let label = &provider
-            .metrics
-            .iter()
-            .find(|m| m.id.as_str() == "peripheral.mx_master_4.battery")
-            .unwrap()
-            .label;
-        assert_eq!(label, "Battery: MX Master 4");
+        assert!(
+            ids.iter().all(|id| id.starts_with("battery.bat0.")),
+            "{ids:?}"
+        );
+        assert_eq!(metric_specs(&mouse()).len(), 0);
     }
 
     #[test]
@@ -644,27 +622,6 @@ mod tests {
     }
 
     #[test]
-    fn a_charge_upower_does_not_know_is_not_a_value() {
-        // The G304 only says "unknown": UPower's 50 % is a filler.
-        let unknown = Device {
-            model: "G304".into(),
-            percentage: 50.0,
-            battery_level: LEVEL_UNKNOWN,
-            ..mouse()
-        };
-        let mut provider = provider_with(vec![
-            ("/org/freedesktop/UPower/devices/mouse_a", mouse()),
-            ("/org/freedesktop/UPower/devices/mouse_b", unknown),
-        ]);
-        let values = crate::test_support::read_all(&mut provider);
-        assert_eq!(
-            crate::test_support::value_of(&values, "peripheral.mx_master_4.battery"),
-            Some(45.0)
-        );
-        assert!(crate::test_support::value_of(&values, "peripheral.g304.battery").is_none());
-    }
-
-    #[test]
     fn health_is_not_clamped_to_100() {
         let mut device = battery();
         device.energy_full = 73.72;
@@ -676,15 +633,10 @@ mod tests {
     }
 
     #[test]
-    fn duplicate_models_get_distinct_ids() {
-        let provider = provider_with(vec![("/a", mouse()), ("/b", mouse())]);
+    fn two_batteries_with_one_name_get_distinct_ids() {
+        let provider = provider_with(vec![("/a", battery()), ("/b", battery())]);
         let ids: Vec<String> = provider.metrics.iter().map(|m| m.id.to_string()).collect();
-        assert_eq!(
-            ids,
-            [
-                "peripheral.mx_master_4.battery",
-                "peripheral.mx_master_4_2.battery"
-            ]
-        );
+        assert!(ids.contains(&"battery.bat0.percent".to_owned()));
+        assert!(ids.contains(&"battery.bat0_2.percent".to_owned()));
     }
 }

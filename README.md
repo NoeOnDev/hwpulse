@@ -12,9 +12,7 @@
   <b>English</b> · <a href="README.es.md">Español</a>
 </p>
 
-https://github.com/user-attachments/assets/72714347-2181-4a1f-a997-907b96955256
-
-HwPulse reads your hardware in real time without getting in its way: it never starts a process to read a value, never wakes a GPU or a wireless device that is asleep, reads only what is being shown or watched by an alert, and keeps its history in memory instead of writing it to the SSD.
+HwPulse reads your hardware in real time without getting in its way: it never starts a process to read a value, never wakes a GPU that is asleep, reads only what is being shown or watched by an alert, and keeps its history in memory instead of writing it to the SSD.
 
 It comes in parts, and you install only the ones you want:
 
@@ -30,8 +28,8 @@ All three talk to a small user daemon that does the reading.
 |---|---|
 | ![Overview page](docs/media/overview.png) | ![Processor page](docs/media/processor.png) |
 | **Overview.** One card per component; a click opens its page. | **Processor.** Usage and frequency of every thread, temperature of every core. |
-| ![Storage page](docs/media/storage.png) | ![Peripherals page](docs/media/peripherals.png) |
-| **Storage.** Activity, temperature and the health the SSD reports. | **Peripherals.** Batteries of mice, keyboards and headphones, and the settings of Logitech devices. |
+| ![Storage page](docs/media/storage.png) | ![Graphics page](docs/media/graphics.png) |
+| **Storage.** Activity, temperature and the health the SSD reports. | **Graphics.** Usage, temperature, power and memory of each GPU. |
 
 <p align="center">
   <img src="docs/media/menu.png" width="45%" alt="The menu of the top bar">
@@ -46,13 +44,13 @@ All three talk to a small user daemon that does the reading.
 ## What it reads
 
 - **Processor** (Intel and AMD): usage and frequency in total and per thread, temperature of the package and of each core, power draw, load average.
-- **Memory:** RAM and swap, and each module with its type, speed and slot.
+- **Memory:** RAM and swap.
 - **Graphics:** Intel, NVIDIA and AMD GPUs: usage, temperature, power, VRAM and frequencies. On NVIDIA, the processes using the GPU.
 - **Storage:** read and write rates, temperature, and the SMART health of NVMe drives: life used, spare, data written, power-on time, unsafe shutdowns.
 - **Sensors:** board temperatures and fans.
 - **Power:** battery charge, state, health and cycles; what the battery is drawing; chargers.
-- **Peripherals:** batteries of wireless mice, keyboards and headphones; Bluetooth devices; settings of Logitech mice and keyboards.
-- **Network, audio, displays, USB and PCI devices, system and firmware.**
+
+That is all it reads, on purpose: what tells how the computer is doing. It keeps no inventory of displays, devices, network or audio, and it changes nothing on the hardware.
 
 It was developed and tested on an HP Victus 16 (Intel Core i5-11400H, Intel UHD and NVIDIA RTX 3050 Ti, NVMe SSD). The AMD processor and GPU support is written from the kernel's documentation and checked against synthetic data; it has not been tried on real AMD hardware yet. Reports from other machines are welcome.
 
@@ -99,7 +97,7 @@ Every part is its own package, and brings along `hwpulse-daemon`, which does the
 | Only the app | `sudo apt install hwpulse-app` |
 | Only the terminal | `sudo apt install hwpulse-cli` |
 
-`hwpulse-privd` is optional. It is a small system service that adds what needs privileges to read: the watts of the processor, the usage of the Intel GPU by engine and the details of the memory modules. Nothing else runs as root. `apt` installs it along with the daemon; to leave it out, name it with a minus sign:
+`hwpulse-privd` is optional. It is a small system service that adds what needs privileges to read: the watts of the processor and the usage of the Intel GPU by engine. Nothing else runs as root. `apt` installs it along with the daemon; to leave it out, name it with a minus sign:
 
 ```bash
 sudo apt install hwpulse-cli hwpulse-privd-
@@ -146,8 +144,7 @@ In the preferences of the extension you choose the values of the bar, with a sea
 **HwPulse** is in the applications menu. Its Overview has a card per component, and each page has its charts (the last two minutes, with the value under the pointer), its details and, where it applies, its actions:
 
 - **Graphics:** the processes using each NVIDIA GPU, with their usage and VRAM. A GPU that is asleep is not asked, so looking does not wake it.
-- **Storage:** a button starts the short self-test of an NVMe drive. GNOME asks for the administrator password; HwPulse never sees it.
-- **Peripherals:** "Configure…" opens the settings of each Logitech mouse or keyboard: sensitivity, polling rate, onboard profiles, SmartShift, scroll direction, Fn keys. They are saved on the device.
+- **Storage:** the health the SSD reports: life used, spare, data written, power-on time, unsafe shutdowns.
 - **Export history:** every page with charts saves the last ten minutes of its values as CSV or JSON.
 
 The preferences (☰ → Preferences) hold the update interval, the battery saver and the alerts.
@@ -170,7 +167,6 @@ GPU temperature                                 57 °C   gpu.nvidia0.temp
 | `hwpulse watch` | Shows them live |
 | `hwpulse export 'cpu.*' -o cpu.csv` | Saves their recent history |
 | `hwpulse alerts` | Shows the alert rules and the active alerts |
-| `hwpulse peripherals` | Shows the settings of the Logitech devices |
 | `hwpulse stats` | Shows what each source costs to read |
 
 `hwpulse --help` lists the rest.
@@ -181,7 +177,6 @@ The daemon sends a desktop notification, with or without the app open, when:
 
 - the processor, the GPU or the SSD stays too hot for a minute;
 - the SSD reports a problem or nears the end of its life;
-- a peripheral runs low on battery;
 - the computer was shut down unexpectedly.
 
 The thresholds are in the preferences of the app, or in the terminal: `hwpulse alerts set cpu_temp --threshold 90`.
@@ -189,18 +184,6 @@ The thresholds are in the preferences of the app, or in the terminal: `hwpulse a
 ### On battery
 
 With the laptop unplugged, or with GNOME's "Power Saver" profile, HwPulse reads and sends the data half as often. `hwpulse power --saver off` turns that off.
-
-## Access to Logitech devices
-
-To talk to Logitech mice and keyboards, the daemon's package installs a udev rule (`60-hwpulse-logitech.rules`) that gives the user of the active session access to their `hidraw` nodes, as Solaar does. That node also carries what is typed on the keyboard, so any program of your session could read it, not only HwPulse.
-
-To take that access away, at the cost of the batteries read over HID++ and the settings of the peripherals:
-
-```bash
-sudo ln -s /dev/null /etc/udev/rules.d/60-hwpulse-logitech.rules
-```
-
-Then restart. If you have Solaar installed, its own rule gives the same access to every Logitech device, so masking only this one changes nothing.
 
 ## The parts
 

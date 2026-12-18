@@ -47,21 +47,6 @@ export function fill(template, value) {
     return template.replace('{}', () => `${value}`);
 }
 
-/**
- * What filled the `{}` of `template` to give `text`, or null if `text` is
- * not that template filled.
- */
-function unfill(template, text) {
-    const at = template.indexOf('{}');
-    if (at < 0)
-        return null;
-    const before = template.slice(0, at);
-    const after = template.slice(at + 2);
-    if (text.length < before.length + after.length || !text.startsWith(before) || !text.endsWith(after))
-        return null;
-    return text.slice(before.length, text.length - after.length);
-}
-
 /** Text of the states the daemon sends as ids. */
 const STATES = new Map([
     ['charging', N_('Charging')],
@@ -133,8 +118,6 @@ export function formatValue(metric, value, compact = false) {
         return `${Math.round(value)} MHz`;
     case 'watts':
         return compact ? `${Math.round(value)} W` : `${value.toFixed(1)} W`;
-    case 'megatransfers_per_second':
-        return `${Math.round(value)} MT/s`;
     case 'watt_hours':
         return `${value.toFixed(2)} Wh`;
     case 'volts':
@@ -145,10 +128,6 @@ export function formatValue(metric, value, compact = false) {
         return formatBytes(value, '', 1);
     case 'bytes_per_second':
         return formatBytes(value, '/s', 1);
-    case 'megabits_per_second':
-        return value >= 1000 ? `${(value / 1000).toFixed(1)} Gb/s` : `${Math.round(value)} Mb/s`;
-    case 'dbm':
-        return `${Math.round(value)} dBm`;
     case 'rpm':
         return `${Math.round(value)} RPM`;
     case 'seconds':
@@ -156,23 +135,6 @@ export function formatValue(metric, value, compact = false) {
     default:
         return Number.isInteger(value) ? `${value}` : value.toFixed(2);
     }
-}
-
-/** Words that say nothing about which device it is. */
-const FILLER_WORDS = new Set([
-    'logitech', 'wireless', 'gaming', 'mouse', 'keyboard', 'lightspeed', 'bluetooth', 'receiver', 'combo',
-]);
-
-/**
- * A device name without marketing words: "G304 Lightspeed Wireless Gaming
- * Mouse" → "G304". Names that would be left empty stay as they are.
- *
- * @param {string} name
- * @returns {string}
- */
-export function shortDeviceName(name) {
-    const kept = name.split(/\s+/).filter(word => !FILLER_WORDS.has(word.toLowerCase()));
-    return kept.length > 0 ? kept.join(' ') : name;
 }
 
 /**
@@ -184,70 +146,13 @@ export function shortDeviceName(name) {
 export const ICON_DIR = 'icons/hicolor/scalable/status';
 
 /**
- * Icon of each kind of Bluetooth device, by the noun the daemon puts after
- * its name: "Crusher ANC 2 (headphones)". The daemon sends the noun in the
- * user's language, so these are the same messages as the daemon's.
- */
-const KIND_ICONS = [
-    // Translators: kinds of Bluetooth device. They must be the same words
-    // as in the daemon's catalogue, which names the devices with them.
-    [N_('mouse'), 'input-mouse-symbolic'],
-    [N_('keyboard'), 'input-keyboard-symbolic'],
-    [N_('controller'), 'input-gaming-symbolic'],
-    [N_('tablet'), 'input-tablet-symbolic'],
-    [N_('headphones'), 'audio-headphones-symbolic'],
-    [N_('speaker'), 'audio-speakers-symbolic'],
-    [N_('phone'), 'phone-symbolic'],
-    [N_('computer'), 'computer-symbolic'],
-];
-
-/**
- * The label of a peripheral's battery, as the daemon words it: the same
- * message as the daemon's, to find the device's name in it.
- */
-// Translators: {} is the name of a device. It must be the same text as in
-// the daemon's catalogue.
-const BATTERY_LABEL = N_('Battery: {}');
-
-/**
- * The device a battery label names ("Battery: MX Master 4" → "MX Master
- * 4"), or null if `label` is not one. The label is tried in this process's
- * language and in English: the daemon may run without a translation.
- */
-function batteryDevice(label) {
-    return unfill(_(BATTERY_LABEL), label) ?? unfill(BATTERY_LABEL, label);
-}
-
-/**
- * Icon of a peripheral with a battery. Bluetooth says what the device is
- * (`bluetooth.device.<device>.state`); one behind a USB receiver is told by
- * its name, and is a mouse unless the name says otherwise.
- */
-function peripheralIcon(metric, metrics) {
-    const device = metric.id.split('.')[1];
-    const bluetooth = metrics.find(m => m.id === `bluetooth.device.${device}.state`);
-    const kind = bluetooth?.label.match(/\(([^()]+)\)$/)?.[1];
-    // The noun in this process's language, or in English.
-    const known = kind && KIND_ICONS.find(([noun]) => kind === _(noun) || kind === noun);
-    if (known)
-        return known[1];
-    // Words of product names, in whatever language the maker chose.
-    if (/\bkeys?\b|keyboard|teclado/i.test(metric.label))
-        return 'input-keyboard-symbolic';
-    if (/head(set|phones?)|earbuds|\bbuds\b|aud[ií]fono|auricular/i.test(metric.label))
-        return 'audio-headphones-symbolic';
-    return 'input-mouse-symbolic';
-}
-
-/**
  * Icon of the component a metric belongs to. `custom` icons ship with the
  * extension (ICON_DIR/<name>.svg); the others come from the icon theme.
  *
- * @param {object} metric `{id, label}`
- * @param {object[]} [metrics] from ListMetrics, to tell what a peripheral is
+ * @param {object} metric `{id}`
  * @returns {{name: string, custom: boolean}}
  */
-export function tagIcon(metric, metrics = []) {
+export function tagIcon(metric) {
     const [group, device, field] = metric.id.split('.');
     const custom = name => ({name, custom: true});
     const themed = name => ({name, custom: false});
@@ -266,10 +171,6 @@ export function tagIcon(metric, metrics = []) {
     case 'battery':
     case 'power':
         return themed('battery-full-symbolic');
-    case 'net':
-        return themed(device?.startsWith('wl') ? 'network-wireless-symbolic' : 'network-wired-symbolic');
-    case 'peripheral':
-        return themed(peripheralIcon(metric, metrics));
     default:
         return custom('hwpulse-pulse-symbolic');
     }
@@ -294,10 +195,6 @@ export function shortTag(metric) {
         // Translators: short tag before the values of a disk in the top
         // bar, like "CPU" or "SSD"; also the name of a disk in the menu.
         return device?.startsWith('nvme') ? 'SSD' : _('Disk');
-    case 'net':
-        // Translators: short tag before the values of a network interface
-        // in the top bar, like "CPU" or "RAM".
-        return _('Net');
     case 'hwmon':
         // Translators: short tags before the speed of a fan and before a
         // temperature of the board in the top bar, like "CPU" or "RAM".
@@ -307,8 +204,6 @@ export function shortTag(metric) {
         // Translators: short tag before the charge of the battery in the
         // top bar, like "CPU" or "RAM".
         return _('Bat');
-    case 'peripheral':
-        return shortDeviceName(batteryDevice(metric.label) ?? metric.label);
     case 'hwpulse':
         return 'HwPulse';
     default:
@@ -367,18 +262,17 @@ export function resolve(patterns, metrics) {
 const WARNING_MARGIN = 10;
 
 /**
- * Which metrics each alert rule of the daemon watches, and in which
- * direction. The colours follow the same thresholds as the notifications,
- * so the panel never disagrees with an alert.
+ * Which metrics each alert rule of the daemon watches. The colours follow
+ * the same thresholds as the notifications, so the panel never disagrees
+ * with an alert.
  */
 const COLOURED_RULES = [
     // The same patterns as the daemon's rules (alerts.rs), and no more: a
     // core or junction temperature runs hotter than the one the alert
     // watches, and would turn red with no alert (ADR 0014).
-    {rule: 'cpu_temp', patterns: ['cpu.package.temp'], high: true, fallback: 95},
-    {rule: 'gpu_temp', patterns: ['gpu.*.temp'], high: true, fallback: 87},
-    {rule: 'ssd_temp', patterns: ['disk.*.temp'], high: true, fallback: 70},
-    {rule: 'peripheral_battery', patterns: ['peripheral.*.battery'], high: false, fallback: 15},
+    {rule: 'cpu_temp', patterns: ['cpu.package.temp'], fallback: 95},
+    {rule: 'gpu_temp', patterns: ['gpu.*.temp'], fallback: 87},
+    {rule: 'ssd_temp', patterns: ['disk.*.temp'], fallback: 70},
 ];
 
 /** The laptop battery has no HwPulse alert (GNOME warns); amber at 15 %. */
@@ -397,14 +291,14 @@ export function colourThresholds(rules) {
         const rule = rules?.find(r => r.id === spec.rule);
         if (rule && !rule.enabled)
             return [];
-        return [{patterns: spec.patterns, high: spec.high, threshold: rule ? rule.threshold : spec.fallback}];
+        return [{patterns: spec.patterns, threshold: rule ? rule.threshold : spec.fallback}];
     });
 }
 
 /**
  * Style class for a value near or past its alert threshold, or null:
- * temperatures turn amber 10 °C before the alert and red at it; batteries
- * turn amber at or below it.
+ * temperatures turn amber 10 °C before the alert and red at it; the
+ * battery of the laptop turns amber when it is low.
  *
  * @param {object} metric `{id, unit}`
  * @param {number|string|undefined} value
@@ -414,11 +308,9 @@ export function colourThresholds(rules) {
 export function alertClass(metric, value, thresholds) {
     if (typeof value !== 'number')
         return null;
-    for (const {patterns, high, threshold} of thresholds) {
+    for (const {patterns, threshold} of thresholds) {
         if (!patterns.some(p => matches(p, metric.id)))
             continue;
-        if (!high)
-            return value <= threshold ? 'hwpulse-warning' : null;
         if (value >= threshold)
             return 'hwpulse-critical';
         return value >= threshold - WARNING_MARGIN ? 'hwpulse-warning' : null;
@@ -429,12 +321,12 @@ export function alertClass(metric, value, thresholds) {
 }
 
 /** Groups whose devices each get their own tag in the panel. */
-const PER_DEVICE_GROUPS = new Set(['gpu', 'disk', 'net']);
+const PER_DEVICE_GROUPS = new Set(['gpu', 'disk']);
 
 /**
- * Key that groups consecutive panel metrics under one tag. GPUs, disks and
- * network interfaces also group by device, so two of them never share a
- * tag (their values could not be told apart).
+ * Key that groups consecutive panel metrics under one tag. GPUs and disks
+ * also group by device, so two of them never share a tag (their values
+ * could not be told apart).
  *
  * @param {object} metric `{id, label}`
  * @returns {string}
@@ -492,7 +384,7 @@ const VENDORS = new Map([
  * - `device`: one row per device of `group` (`gpu.nvidia0`, `disk.sda`),
  *   each arranged on its own; fields are what follows `<group>.<device>.`.
  * - `group`: one row per device of `group`, all arranged together
- *   (batteries, peripherals); fields as for `device`.
+ *   (batteries); fields as for `device`.
  *
  * The rows of different kinds never share a metric.
  */
@@ -524,10 +416,9 @@ const MENU_ROWS = [
         fields: ['hwmon.*.fan*'],
         owns: id => matches('hwmon.*.fan*', id),
     },
-    {key: 'peripheral', kind: 'group', group: 'peripheral', title: N_('Peripherals'), fields: ['battery']},
 ];
 
-function deviceTitle(group, device, metric, count) {
+function deviceTitle(group, device, count) {
     const suffix = count > 1 ? ` ${device}` : '';
     switch (group) {
     case 'gpu': {
@@ -544,9 +435,6 @@ function deviceTitle(group, device, metric, count) {
         const name = _('Battery');
         return `${name}${suffix}`;
     }
-    case 'peripheral':
-        // "Battery: MX Master 4" or "MX Master 4: connection".
-        return shortDeviceName((batteryDevice(metric.label) ?? metric.label).replace(/: .*$/, ''));
     default:
         return device;
     }
@@ -581,7 +469,7 @@ function sameKind(group, device, devices) {
  * The menu's rows for the available metrics, arranged as the `menu-rows`
  * setting says: `[{key, spec, device, title, shown, fields}]`, in menu
  * order. `key` names the row in the setting (`cpu`, `gpu.nvidia0`,
- * `peripheral`); `device` is set for a row of one device. Rows the setting
+ * `battery`); `device` is set for a row of one device. Rows the setting
  * does not name (every row by default, a device plugged in later) are shown
  * with their default values, after the named ones and in their default
  * order.
@@ -604,13 +492,12 @@ export function menuLayout(metrics, saved = []) {
                 rows.push({key: spec.key, spec, device: null, title: _(spec.title)});
             continue;
         }
-        for (const [device, fields] of devices) {
-            const first = fields.values().next().value;
+        for (const device of devices.keys()) {
             rows.push({
                 key: `${spec.group}.${device}`,
                 spec,
                 device,
-                title: deviceTitle(spec.group, device, first, sameKind(spec.group, device, devices)),
+                title: deviceTitle(spec.group, device, sameKind(spec.group, device, devices)),
             });
         }
     }
@@ -665,23 +552,6 @@ export function menuCandidates(row, metrics) {
 }
 
 /**
- * The name of a value in the preferences. A peripheral's metrics name the
- * device ("Battery: MX Master 4"), but the row stands for all of them.
- *
- * @param {object} row from menuLayout
- * @param {object} metric `{label}`
- * @returns {string}
- */
-export function candidateLabel(row, metric) {
-    if (row.spec.key !== 'peripheral')
-        return metric.label;
-    if (batteryDevice(metric.label) !== null)
-        return _('Battery');
-    const rest = metric.label.split(': ').slice(1).join(': ');
-    return rest ? rest[0].toUpperCase() + rest.slice(1) : metric.label;
-}
-
-/**
  * The values a row shows, as candidate fields in its order (its patterns
  * are expanded).
  *
@@ -715,7 +585,7 @@ export function toggleField(row, candidates, field) {
 
 /**
  * The `menu-rows` value for `layout`. Rows of devices that are not here now
- * (an external disk, a peripheral) keep what was saved for them.
+ * (an external disk) keep what was saved for them.
  *
  * @param {object[]} layout from menuLayout, possibly rearranged
  * @param {Array} [saved] the setting it came from
@@ -747,7 +617,7 @@ export function summaryRows(metrics, saved = []) {
                 title,
                 items,
                 state,
-                icon: tagIcon(items[0], metrics),
+                icon: tagIcon(items[0]),
                 bar: items[0].unit === 'percent' ? items[0] : null,
             });
         }
@@ -766,7 +636,7 @@ export function summaryRows(metrics, saved = []) {
             const fields = devices.get(device);
             const items = row.fields.map(field => fields.get(field)).filter(Boolean);
             const title = row.device === null && items.length > 0
-                ? deviceTitle(spec.group, device, items[0], sameKind(spec.group, device, devices))
+                ? deviceTitle(spec.group, device, sameKind(spec.group, device, devices))
                 : row.title;
             push(title, items, spec.group === 'gpu' ? fields.get('state') ?? null : null);
         }

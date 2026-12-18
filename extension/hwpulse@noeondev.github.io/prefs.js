@@ -16,7 +16,7 @@ import {ExtensionPreferences, gettext as _} from 'resource:///org/gnome/Shell/Ex
 
 import {DaemonClient} from './dbus.js';
 import {
-    ICON_DIR, candidateLabel, chosenFields, fill, fitsPanel, foldText, formatValue, groupForPanel, layoutValue, matches,
+    ICON_DIR, chosenFields, fill, fitsPanel, foldText, formatValue, groupForPanel, layoutValue, matches,
     menuCandidates, menuLayout, panelGroupKey, resolve, setTranslator, shortTag, tagIcon, toggleField,
 } from './format.js';
 
@@ -32,9 +32,7 @@ const PREVIEW_INTERVAL_S = 2;
 /** Section titles of the metric picker, in order, by daemon category. */
 const CATEGORIES = [
     ['cpu', N_('Processor')], ['memory', N_('Memory')], ['gpu', N_('Graphics')], ['storage', N_('Storage')],
-    ['sensors', N_('Sensors')], ['power', N_('Power')], ['peripherals', N_('Peripherals')],
-    ['network', N_('Network')], ['audio', N_('Audio')], ['displays', N_('Displays')], ['devices', N_('Devices')],
-    ['system', N_('System')], ['hwpulse', 'HwPulse'],
+    ['sensors', N_('Sensors')], ['power', N_('Power')], ['hwpulse', 'HwPulse'],
 ];
 const CATEGORY_TITLES = new Map(CATEGORIES);
 
@@ -167,7 +165,7 @@ class Preview {
                 key = panelGroupKey(metric);
                 group = new Gtk.Box({spacing: 5});
                 if (style === 'icons') {
-                    const {name, custom} = tagIcon(metric, this._metrics);
+                    const {name, custom} = tagIcon(metric);
                     const image = custom
                         ? Gtk.Image.new_from_gicon(Gio.FileIcon.new(this._dir.resolve_relative_path(`${ICON_DIR}/${name}.svg`)))
                         : Gtk.Image.new_from_icon_name(name);
@@ -488,7 +486,7 @@ class MenuPage {
     _icon(candidates) {
         if (candidates.length === 0)
             return null;
-        const {name, custom} = tagIcon(candidates[0].metric, this._metrics);
+        const {name, custom} = tagIcon(candidates[0].metric);
         const image = custom
             ? Gtk.Image.new_from_gicon(Gio.FileIcon.new(this._dir.resolve_relative_path(`${ICON_DIR}/${name}.svg`)))
             : Gtk.Image.new_from_icon_name(name);
@@ -503,7 +501,7 @@ class MenuPage {
         const chosen = chosenFields(entry, candidates);
         if (chosen.length === 0)
             return _('No values: not shown in the menu');
-        return chosen.map(field => candidateLabel(entry, candidates.find(c => c.field === field).metric)).join(' · ');
+        return chosen.map(field => candidates.find(c => c.field === field).metric.label).join(' · ');
     }
 
     _rebuild() {
@@ -554,7 +552,7 @@ class MenuPage {
             const chosen = chosenFields(entry, candidates);
             for (const {field, metric} of candidates) {
                 const value = new Adw.SwitchRow({
-                    title: candidateLabel(entry, metric),
+                    title: metric.label,
                     active: chosen.includes(field),
                     use_markup: false,
                 });
@@ -625,8 +623,7 @@ function alertsGroup() {
     // notifications always agree; they are changed in one place, the app.
     return new Adw.PreferencesGroup({
         title: _('Warning colors'),
-        description: _('Temperatures turn amber 10 °C before their alert and red on reaching it; '
-            + 'peripheral batteries turn amber on dropping below theirs. '
+        description: _('Temperatures turn amber 10 °C before their alert and red on reaching it. '
             + 'The thresholds are changed in the HwPulse app: menu ☰ → Preferences → Alerts.'),
     });
 }

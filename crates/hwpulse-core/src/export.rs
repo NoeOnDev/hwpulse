@@ -168,8 +168,8 @@ mod tests {
                 samples: &[(1_764_264_217_399, 61.0), (1_764_264_218_399, 62.5)],
             },
             Series {
-                id: "peripheral.mx.battery",
-                label: "Batería: MX, \"Master\"",
+                id: "battery.bat0.percent",
+                label: "Carga, \"batería\"",
                 unit: Unit::Percent,
                 samples: &[(1_764_264_217_900, 45.0)],
             },
@@ -189,7 +189,7 @@ mod tests {
             csv(&sample_series()),
             "time,timestamp_ms,metric,label,unit,value\n\
              2025-11-27T17:23:37.399Z,1764264217399,cpu.package.temp,Temperatura del paquete,celsius,61\n\
-             2025-11-27T17:23:37.900Z,1764264217900,peripheral.mx.battery,\"Batería: MX, \"\"Master\"\"\",percent,45\n\
+             2025-11-27T17:23:37.900Z,1764264217900,battery.bat0.percent,\"Carga, \"\"batería\"\"\",percent,45\n\
              2025-11-27T17:23:38.399Z,1764264218399,cpu.package.temp,Temperatura del paquete,celsius,62.5\n"
         );
     }
@@ -199,7 +199,7 @@ mod tests {
         let text = json(&sample_series());
         assert!(text.starts_with("{\"metrics\":[\n{\"id\":\"cpu.package.temp\""));
         assert!(text.contains("\"samples\":[[1764264217399,61],[1764264218399,62.5]]"));
-        assert!(text.contains("\"label\":\"Batería: MX, \\\"Master\\\"\""));
+        assert!(text.contains("\"label\":\"Carga, \\\"batería\\\"\""));
         assert!(text.ends_with("]}\n"));
         assert_eq!(Format::for_file_name("a.JSON"), Format::Json);
         assert_eq!(Format::for_file_name("a.csv"), Format::Csv);

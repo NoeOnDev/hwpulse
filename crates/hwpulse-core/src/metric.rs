@@ -19,8 +19,6 @@ pub enum Unit {
     Percent,
     /// Megahertz.
     Megahertz,
-    /// Memory transfer rate, in megatransfers per second.
-    MegatransfersPerSecond,
     /// Watts.
     Watts,
     /// Watt-hours.
@@ -33,10 +31,6 @@ pub enum Unit {
     Bytes,
     /// Bytes per second.
     BytesPerSecond,
-    /// Link speed, in megabits per second.
-    MegabitsPerSecond,
-    /// Radio signal level, in dBm.
-    Dbm,
     /// Revolutions per minute.
     Rpm,
     /// Seconds.
@@ -48,19 +42,16 @@ pub enum Unit {
 }
 
 impl Unit {
-    const ALL: [Unit; 16] = [
+    const ALL: [Unit; 13] = [
         Unit::Celsius,
         Unit::Percent,
         Unit::Megahertz,
-        Unit::MegatransfersPerSecond,
         Unit::Watts,
         Unit::WattHours,
         Unit::Volts,
         Unit::Amperes,
         Unit::Bytes,
         Unit::BytesPerSecond,
-        Unit::MegabitsPerSecond,
-        Unit::Dbm,
         Unit::Rpm,
         Unit::Seconds,
         Unit::Count,
@@ -73,15 +64,12 @@ impl Unit {
             Unit::Celsius => "celsius",
             Unit::Percent => "percent",
             Unit::Megahertz => "megahertz",
-            Unit::MegatransfersPerSecond => "megatransfers_per_second",
             Unit::Watts => "watts",
             Unit::WattHours => "watt_hours",
             Unit::Volts => "volts",
             Unit::Amperes => "amperes",
             Unit::Bytes => "bytes",
             Unit::BytesPerSecond => "bytes_per_second",
-            Unit::MegabitsPerSecond => "megabits_per_second",
-            Unit::Dbm => "dbm",
             Unit::Rpm => "rpm",
             Unit::Seconds => "seconds",
             Unit::Count => "count",
@@ -112,16 +100,12 @@ impl Unit {
             // "3.49 GHz" reads faster than "3494 MHz".
             Unit::Megahertz if value >= 1000.0 => format!("{:.2} GHz", value / 1000.0),
             Unit::Megahertz => format!("{value:.0} MHz"),
-            Unit::MegatransfersPerSecond => format!("{value:.0} MT/s"),
             Unit::Watts => format!("{value:.1} W"),
             Unit::WattHours => format!("{value:.2} Wh"),
             Unit::Volts => format!("{value:.2} V"),
             Unit::Amperes => format!("{value:.2} A"),
             Unit::Bytes => format_bytes(value, ""),
             Unit::BytesPerSecond => format_bytes(value, "/s"),
-            Unit::MegabitsPerSecond if value >= 1000.0 => format!("{:.1} Gb/s", value / 1000.0),
-            Unit::MegabitsPerSecond => format!("{value:.0} Mb/s"),
-            Unit::Dbm => format!("{value:.0} dBm"),
             Unit::Rpm => format!("{value:.0} RPM"),
             Unit::Seconds => format_duration(value),
             Unit::Count | Unit::None => {
@@ -182,36 +166,18 @@ pub enum Category {
     Sensors,
     /// System battery and power adapters.
     Power,
-    /// Wireless peripherals (mice, keyboards, headsets) and Bluetooth.
-    Peripherals,
-    /// Network interfaces.
-    Network,
-    /// Audio devices and streams.
-    Audio,
-    /// Monitors and the built-in panel.
-    Displays,
-    /// USB and PCI devices.
-    Devices,
-    /// Machine, operating system and firmware.
-    System,
     /// HwPulse itself.
     HwPulse,
 }
 
 impl Category {
-    const ALL: [Category; 13] = [
+    const ALL: [Category; 7] = [
         Category::Cpu,
         Category::Memory,
         Category::Gpu,
         Category::Storage,
         Category::Sensors,
         Category::Power,
-        Category::Peripherals,
-        Category::Network,
-        Category::Audio,
-        Category::Displays,
-        Category::Devices,
-        Category::System,
         Category::HwPulse,
     ];
 
@@ -224,12 +190,6 @@ impl Category {
             Category::Storage => "storage",
             Category::Sensors => "sensors",
             Category::Power => "power",
-            Category::Peripherals => "peripherals",
-            Category::Network => "network",
-            Category::Audio => "audio",
-            Category::Displays => "displays",
-            Category::Devices => "devices",
-            Category::System => "system",
             Category::HwPulse => "hwpulse",
         }
     }
@@ -368,9 +328,6 @@ mod tests {
         assert_eq!(Unit::Watts.format(19.58), "19.6 W");
         assert_eq!(Unit::Megahertz.format(800.0), "800 MHz");
         assert_eq!(Unit::Megahertz.format(3494.0), "3.49 GHz");
-        assert_eq!(Unit::MegabitsPerSecond.format(1000.0), "1.0 Gb/s");
-        assert_eq!(Unit::MegabitsPerSecond.format(480.0), "480 Mb/s");
-        assert_eq!(Unit::Dbm.format(-61.0), "-61 dBm");
         assert_eq!(Unit::Percent.format(0.083), "0.08 %");
         assert_eq!(Unit::Percent.format(0.0), "0.0 %");
     }
